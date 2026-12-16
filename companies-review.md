@@ -1,6 +1,6 @@
 # Companies Review Document (SRS 3.0 Section 4.2)
 
-This file lists all community-reported company tags associated with LeetCode questions in the Chainline roadmap. Tags are unverified and reported by candidates. The owner can inspect and edit tags directly in `public/data/questions.json`.
+This file lists all community-reported company tags associated with LeetCode questions in the EdgeCase roadmap. Tags are unverified and reported by candidates. The owner can inspect and edit tags directly in `public/data/questions.json`.
 
 | Seq | LC# | Title | Difficulty | Tagged Companies |
 | --- | --- | --- | --- | --- |

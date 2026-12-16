@@ -100,7 +100,7 @@ export default function Dashboard({ onOpenAuth }) {
             {greeting}, <span style={{ fontStyle: 'italic', fontWeight: 800 }}>{displayName}</span>
           </h1>
           <p style={{ fontSize: '0.95rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-            Chainline DSA roadmap · Solve {totalQuestions} curated questions in order.
+            EdgeCase DSA roadmap · Solve {totalQuestions} curated questions in order.
           </p>
         </div>
 

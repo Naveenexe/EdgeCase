@@ -1,6 +1,6 @@
-# Chainline · DSA Roadmap Tracker
+# EdgeCase · DSA Roadmap Tracker
 
-**Solve in order.** Chainline is a curated, sequential Data Structures & Algorithms (DSA) practice tracker built around **500 LeetCode problems** organized across **32 chapters** and **30 company prep tracks**, with spaced-repetition reviews, progressive hints, solve timing, and topic notes.
+**Solve in order.** EdgeCase is a curated, sequential Data Structures & Algorithms (DSA) practice tracker built around **500 LeetCode problems** organized across **32 chapters** and **30 company prep tracks**, with spaced-repetition reviews, progressive hints, solve timing, and topic notes.
 
 ---
 

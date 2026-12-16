@@ -1060,7 +1060,7 @@ export function AppProvider({ children }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `chainline-${user?.username || 'progress'}-${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `edgecase-${user?.username || 'progress'}-${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Progress exported to JSON file', 'info');

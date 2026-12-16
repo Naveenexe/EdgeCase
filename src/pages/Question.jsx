@@ -1829,7 +1829,7 @@ export default function Question() {
 
       {/* Legal disclaimer footer (SRS 3.0 Section 4.2 item 3) */}
       <footer style={{ textAlign: 'center', padding: '1.5rem 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-        Company names and logos belong to their owners. Chainline is not affiliated with them.
+        Company names and logos belong to their owners. EdgeCase is not affiliated with them.
       </footer>
 
     </div>

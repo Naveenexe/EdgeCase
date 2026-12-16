@@ -881,7 +881,7 @@ export default function Roadmap() {
 
         {/* Legal & Attribution Disclaimer Footer */}
         <footer style={{ textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)', padding: '24px 0 16px 0', borderTop: '1px solid var(--glass-border)', marginTop: '24px' }}>
-          Company names and logos belong to their owners. Chainline is not affiliated with them. Tags reported by candidates.
+          Company names and logos belong to their owners. EdgeCase is not affiliated with them. Tags reported by candidates.
         </footer>
       </main>
 

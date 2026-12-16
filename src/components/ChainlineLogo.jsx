@@ -36,7 +36,7 @@ export default function ChainlineLogo({ size = 26, showText = true, className = 
           letterSpacing: '-0.025em', 
           color: 'var(--text-color)' 
         }}>
-          Chainline
+          EdgeCase
         </span>
       )}
     </div>

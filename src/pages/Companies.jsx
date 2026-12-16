@@ -153,7 +153,7 @@ export default function Companies() {
 
       {/* Legal & Attribution Disclaimer Footer */}
       <footer style={{ textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)', padding: '16px 0 32px 0', borderTop: '1px solid var(--glass-border)' }}>
-        Company names and logos belong to their owners. Chainline is not affiliated with them. Tags reported by candidates.
+        Company names and logos belong to their owners. EdgeCase is not affiliated with them. Tags reported by candidates.
       </footer>
     </div>
   );
