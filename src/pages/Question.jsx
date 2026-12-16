@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
@@ -23,13 +23,21 @@ import {
   ChevronDown,
   ChevronUp,
   X,
-  Briefcase
+  Briefcase,
+  Eye,
+  Pencil
 } from 'lucide-react';
 import Prism from 'prismjs';
 import 'prismjs/components/prism-java';
 import 'prismjs/components/prism-python';
 import CompanyLogo from '../components/CompanyLogo';
 import SolveTimer from '../components/SolveTimer';
+
+const NoteRenderer = lazy(() => import('../components/notes/NoteRenderer'));
+const NoteEditor = lazy(() => import('../components/notes/NoteEditor'));
+
+// Verified supabase/schema.sql & supabase/functions.sql: progress.notes is unbounded text and save_progress has no length check.
+const QUESTION_NOTES_MAX = 10000;
 
 const STATUS_OPTIONS = [
   { value: 'todo', label: 'Todo', icon: Circle, color: 'var(--text-muted)' },
@@ -311,7 +319,11 @@ export default function Question() {
 
   // Local form states
   const [notes, setNotes] = useState(currentProgress?.notes || '');
+  const [notesViewMode, setNotesViewMode] = useState(() =>
+    (currentProgress?.notes || '').trim() ? 'preview' : 'edit'
+  );
   const [notesSaved, setNotesSaved] = useState(true);
+  const notesTextareaRef = useRef(null);
   const [remindOnDone, setRemindOnDone] = useState(true);
   const [revisitDate, setRevisitDate] = useState(() => {
     const d = new Date();
@@ -320,11 +332,9 @@ export default function Question() {
   });
 
   useEffect(() => {
-    if (currentProgress) {
-      setNotes(currentProgress.notes || '');
-    } else {
-      setNotes('');
-    }
+    const initialNotes = currentProgress?.notes || '';
+    setNotes(initialNotes);
+    setNotesViewMode(initialNotes.trim() ? 'preview' : 'edit');
     setLocalStatus(null);
     // Reset view panel or sync with URL / saved hints
     try {
@@ -394,7 +404,7 @@ export default function Question() {
       updateProgress({
         questionSeq: seq,
         status: currentProgress?.status || 'todo',
-        notes: notes.slice(0, 2000)
+        notes: notes.slice(0, QUESTION_NOTES_MAX)
       });
       setNotesSaved(true);
     }, 800);
@@ -1671,26 +1681,58 @@ export default function Question() {
 
         {/* Body of Notes - only rendered while open per Part 4 */}
         {!notesCollapsed && (
-          <div id="question-notes-body" className="question-notes-body" style={{ width: '100%', paddingTop: '8px' }}>
-            <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value.slice(0, 2000))}
-              placeholder="Record your edge cases, pitfalls, or takeaways here (auto-saved)..."
-              rows={4}
-              className="glass-input"
-              style={{ 
-                width: '100%', 
-                resize: 'vertical', 
-                lineHeight: 1.5, 
-                fontFamily: 'var(--font-sans)', 
-                fontSize: '16px',
-                borderRadius: 'var(--radius-inner)',
-                boxSizing: 'border-box'
-              }}
-            />
-            <div style={{ textAlign: 'right', fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-              {notes.length}/2000 characters
-            </div>
+          <div id="question-notes-body" className="question-notes-body" style={{ width: '100%', paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <Suspense fallback={<div className="skeleton" style={{ height: '140px', borderRadius: 'var(--radius-inner)' }} />}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+                  {notes.length}/{QUESTION_NOTES_MAX} characters
+                </span>
+
+                <div className="nv-mode-switch" role="tablist" aria-label="Question notes view mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={notesViewMode === 'preview'}
+                    onClick={() => setNotesViewMode('preview')}
+                    className={`nv-mode-btn ${notesViewMode === 'preview' ? 'is-active' : ''}`}
+                  >
+                    <Eye size={13} />
+                    <span>Preview</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={notesViewMode === 'edit'}
+                    onClick={() => {
+                      setNotesViewMode('edit');
+                      requestAnimationFrame(() => notesTextareaRef.current?.focus());
+                    }}
+                    className={`nv-mode-btn ${notesViewMode === 'edit' ? 'is-active' : ''}`}
+                  >
+                    <Pencil size={13} />
+                    <span>Edit</span>
+                  </button>
+                </div>
+              </div>
+
+              {notesViewMode === 'preview' ? (
+                <NoteRenderer
+                  value={notes}
+                  title={question?.title || ''}
+                  compact={true}
+                />
+              ) : (
+                <NoteEditor
+                  id={`question-note-${seq}`}
+                  ariaLabel={`Personal notes for ${question?.title || `question ${seq}`}`}
+                  value={notes}
+                  onChange={(nextVal) => setNotes(String(nextVal ?? '').slice(0, QUESTION_NOTES_MAX))}
+                  placeholder="Record your edge cases, pitfalls, or takeaways here (auto-saved)..."
+                  compact={true}
+                  textareaRef={notesTextareaRef}
+                />
+              )}
+            </Suspense>
           </div>
         )}
       </div>
