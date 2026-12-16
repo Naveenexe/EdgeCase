@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import MermaidDiagram from './MermaidDiagram';
-import { loadSdNotesMap, saveSdModuleNote } from './sdStorage';
+import { loadSdNotesMap } from './sdStorage';
 import NoteRenderer from '../notes/NoteRenderer';
 import NoteEditor from '../notes/NoteEditor';
 
@@ -75,7 +75,7 @@ export default function ModuleReader({
   prevModule = null,
   nextModule = null
 }) {
-  const { user } = useApp();
+  const { user, sdNotesMap, updateSdNote, notesSyncStatus } = useApp();
   const slug = module?.slug;
   const userKey = user?.username ? user.username.toLowerCase() : 'guest';
 
@@ -87,9 +87,12 @@ export default function ModuleReader({
   const [revealedSet, setRevealedSet] = useState(() => new Set());
 
   // Personal note state for active module + user
-  const [noteText, setNoteText] = useState(() => (slug ? loadSdNotesMap(user)[slug] || '' : ''));
+  const [noteText, setNoteText] = useState(() => {
+    if (!slug) return '';
+    return sdNotesMap?.[slug] ?? loadSdNotesMap(user)[slug] ?? '';
+  });
   const [noteViewMode, setNoteViewMode] = useState(() => {
-    const initial = slug ? loadSdNotesMap(user)[slug] || '' : '';
+    const initial = slug ? (sdNotesMap?.[slug] ?? loadSdNotesMap(user)[slug] ?? '') : '';
     return initial.trim() ? 'preview' : 'edit';
   });
   const [noteSaveState, setNoteSaveState] = useState('saved'); // 'saved' | 'saving'
@@ -149,23 +152,32 @@ export default function ModuleReader({
     if (!slug) return;
     noteDirtyRef.current = false;
     const savedMap = loadSdNotesMap(user);
-    const initial = savedMap[slug] || '';
+    const initial = sdNotesMap?.[slug] ?? savedMap[slug] ?? '';
     setNoteText(initial);
     setNoteViewMode(initial.trim() ? 'preview' : 'edit');
     setNoteSaveState('saved');
   }, [slug, userKey]);
 
+  // Apply cloud SD note updates when not actively editing locally
+  useEffect(() => {
+    if (!slug || noteDirtyRef.current) return;
+    const synced = sdNotesMap?.[slug] ?? '';
+    if (synced !== noteText) {
+      setNoteText(synced);
+      setNoteViewMode(synced.trim() ? 'preview' : 'edit');
+    }
+  }, [slug, sdNotesMap]);
+
   // Debounced auto-save scoped to the specific (user, slug) pair
   useEffect(() => {
     if (!slug || !noteDirtyRef.current) return;
 
-    const targetUser = user;
     const targetSlug = slug;
     const textToSave = noteText;
     setNoteSaveState('saving');
 
     const timer = setTimeout(() => {
-      saveSdModuleNote(targetUser, targetSlug, textToSave);
+      updateSdNote(targetSlug, textToSave);
       noteDirtyRef.current = false;
       setNoteSaveState('saved');
     }, 350);
@@ -173,11 +185,11 @@ export default function ModuleReader({
     return () => {
       clearTimeout(timer);
       if (noteDirtyRef.current) {
-        saveSdModuleNote(targetUser, targetSlug, textToSave);
+        updateSdNote(targetSlug, textToSave);
         noteDirtyRef.current = false;
       }
     };
-  }, [noteText, slug, userKey]);
+  }, [noteText, slug, userKey, updateSdNote]);
 
   const handleNoteChange = (nextValue) => {
     noteDirtyRef.current = true;
@@ -186,7 +198,7 @@ export default function ModuleReader({
 
   const handleNoteBlur = () => {
     if (slug && noteDirtyRef.current) {
-      saveSdModuleNote(user, slug, noteText);
+      updateSdNote(slug, noteText);
       noteDirtyRef.current = false;
       setNoteSaveState('saved');
     }
@@ -358,7 +370,13 @@ export default function ModuleReader({
                 <div>
                   <h3 className="sd-section-heading">Personal Notes</h3>
                   <p className="sd-section-subheading">
-                    Saved locally on this device for {user?.username ? `@${user.username}` : 'guest'}
+                    {user?.username
+                      ? notesSyncStatus === 'migration-needed'
+                        ? `Saved locally for @${user.username} (run v4 SQL for cloud sync)`
+                        : notesSyncStatus === 'offline'
+                          ? `Saved locally for @${user.username} (offline — will sync)`
+                          : `Synced to Supabase & cached locally for @${user.username}`
+                      : 'Saved locally on this device for guest'}
                   </p>
                 </div>
               </div>

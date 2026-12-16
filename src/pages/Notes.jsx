@@ -46,10 +46,12 @@ const TOPIC_ICON_COMPONENTS = {
 
 export default function Notes() {
   const {
+    user,
     topicNotes,
     createTopicNote,
     updateTopicNote,
     deleteTopicNote,
+    notesSyncStatus,
     chapters,
     showToast
   } = useApp();
@@ -61,6 +63,7 @@ export default function Notes() {
     return topicNotes.length > 0 ? topicNotes[0].id : null;
   });
   const [isCreating, setIsCreating] = useState(() => topicNotes.length === 0);
+  const autoCreateEmptyRef = useRef(topicNotes.length === 0);
   const [mobileView, setMobileView] = useState(() => (topicNotes.length === 0 ? 'detail' : 'list'));
   const [collapsedGroups, setCollapsedGroups] = useState(() => new Set());
   const pendingSelectNewestRef = useRef(false);
@@ -166,12 +169,32 @@ export default function Notes() {
     }
   }, [activeNote?.id, isCreating]);
 
+  // Apply incoming cloud updates if activeNote changed remotely and user is not mid-debounce
+  useEffect(() => {
+    if (activeNote && !isCreating && !debounceTimerRef.current) {
+      setEditTopic(activeNote.topic || '');
+      setEditTitle(activeNote.title || '');
+      setEditContent(activeNote.content || '');
+    }
+  }, [activeNote?.updatedAt]);
+
+  // If cloud sync arrives when page initially opened in empty auto-create state, switch to synced notes
+  useEffect(() => {
+    if (autoCreateEmptyRef.current && topicNotes.length > 0) {
+      autoCreateEmptyRef.current = false;
+      setIsCreating(false);
+      setSelectedNoteId(topicNotes[0].id);
+      setMobileView('list');
+    }
+  }, [topicNotes]);
+
   // If all notes are deleted or account changes, keep selection valid
   useEffect(() => {
     if (!isCreating && !activeNote) {
       if (topicNotes.length > 0) {
         setSelectedNoteId(topicNotes[0].id);
       } else {
+        autoCreateEmptyRef.current = true;
         setIsCreating(true);
         setMobileView('detail');
       }
@@ -299,6 +322,7 @@ export default function Notes() {
 
   const handleOpenNewNote = () => {
     flushPendingEdit();
+    autoCreateEmptyRef.current = false;
     setIsCreating(true);
     setCreateError('');
     setNewTopic(selectedTopicFilter !== 'all' ? selectedTopicFilter : '');
@@ -708,7 +732,15 @@ export default function Notes() {
                           ? 'Not saved — browser storage is full'
                           : saveState === 'saving'
                             ? 'Saving...'
-                            : 'Saved'}
+                            : user?.username
+                              ? notesSyncStatus === 'syncing'
+                                ? 'Saved · Syncing...'
+                                : notesSyncStatus === 'offline'
+                                  ? 'Saved locally · Offline'
+                                  : notesSyncStatus === 'migration-needed'
+                                    ? 'Saved locally · Run v4 SQL'
+                                    : 'Saved · Cloud synced'
+                              : 'Saved'}
                       </span>
                     </span>
 

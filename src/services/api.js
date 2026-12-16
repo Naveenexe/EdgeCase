@@ -232,5 +232,57 @@ export const api = {
       p_date: date || null,
       p_company: company || null
     });
+  },
+
+  // Cross-device notes sync (migration-v4-notes.sql)
+  async getNotes(username, pinHash) {
+    const cleanUser = username.trim().toLowerCase();
+    return await callRpc('get_notes', {
+      p_username: cleanUser,
+      p_pin_hash: pinHash || null
+    });
+  },
+
+  async saveTopicNote({ username, pinHash, note }) {
+    const cleanUser = username.trim().toLowerCase();
+    return await callRpc('save_topic_note', {
+      p_username: cleanUser,
+      p_pin_hash: pinHash || null,
+      p_id: note.id,
+      p_topic: note.topic,
+      p_title: note.title,
+      p_content: note.content || '',
+      p_created_at: note.createdAt || null,
+      p_updated_at: note.updatedAt || null
+    });
+  },
+
+  async deleteTopicNote({ username, pinHash, id }) {
+    const cleanUser = username.trim().toLowerCase();
+    return await callRpc('delete_topic_note', {
+      p_username: cleanUser,
+      p_pin_hash: pinHash || null,
+      p_id: id
+    });
+  },
+
+  async saveSdNote({ username, pinHash, slug, content }) {
+    const cleanUser = username.trim().toLowerCase();
+    return await callRpc('save_sd_note', {
+      p_username: cleanUser,
+      p_pin_hash: pinHash || null,
+      p_slug: slug,
+      p_content: content || ''
+    });
+  },
+
+  async syncLocalNotes({ username, pinHash, topicNotes = [], sdNotes = {} }) {
+    const cleanUser = username.trim().toLowerCase();
+    return await callRpc('sync_local_notes', {
+      p_username: cleanUser,
+      p_pin_hash: pinHash || null,
+      p_topic_notes: Array.isArray(topicNotes) ? topicNotes : [],
+      p_sd_notes: sdNotes && typeof sdNotes === 'object' ? sdNotes : {}
+    });
   }
 };

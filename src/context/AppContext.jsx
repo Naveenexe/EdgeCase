@@ -1,6 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { api, getNextReviewDate, getFriendlyErrorMessage } from '../services/api';
 import { FEATURES } from '../config/features';
+import {
+  getSdNotesStorageKey,
+  loadSdNotesMap,
+  saveSdModuleNote
+} from '../components/system-design/sdStorage';
 
 const AppContext = createContext(null);
 
@@ -83,10 +88,18 @@ export function AppProvider({ children }) {
     }
   });
 
-  // Topic Notes (User-scoped / Guest-persisted in localStorage)
-  const notesStorageKey = useMemo(() => {
-    return `chainline_topic_notes_${user?.username ? user.username.toLowerCase() : 'guest'}`;
+  // Topic Notes & System Design Notes (User-scoped localStorage cache + Supabase sync)
+  const notesUserPrefix = useMemo(() => {
+    return user?.username ? user.username.toLowerCase() : 'guest';
   }, [user?.username]);
+
+  const notesStorageKey = useMemo(() => {
+    return `chainline_topic_notes_${notesUserPrefix}`;
+  }, [notesUserPrefix]);
+
+  const sdNotesStorageKey = useMemo(() => {
+    return `chainline_sd_notes_${notesUserPrefix}`;
+  }, [notesUserPrefix]);
 
   const [topicNotes, setTopicNotes] = useState(() => {
     try {
@@ -98,10 +111,18 @@ export function AppProvider({ children }) {
     }
   });
 
+  const [sdNotesMap, setSdNotesMap] = useState(() => loadSdNotesMap(user));
+  const [notesSyncStatus, setNotesSyncStatus] = useState(() => (user ? 'syncing' : 'local')); // 'local' | 'syncing' | 'synced' | 'offline' | 'migration-needed'
+
   const topicNotesRef = useRef(topicNotes);
   useEffect(() => {
     topicNotesRef.current = topicNotes;
   }, [topicNotes]);
+
+  const sdNotesRef = useRef(sdNotesMap);
+  useEffect(() => {
+    sdNotesRef.current = sdNotesMap;
+  }, [sdNotesMap]);
 
   useEffect(() => {
     try {
@@ -114,7 +135,13 @@ export function AppProvider({ children }) {
       topicNotesRef.current = [];
       setTopicNotes([]);
     }
-  }, [notesStorageKey]);
+    const loadedSd = loadSdNotesMap(user);
+    sdNotesRef.current = loadedSd;
+    setSdNotesMap(loadedSd);
+    if (!user) {
+      setNotesSyncStatus('local');
+    }
+  }, [notesStorageKey, sdNotesStorageKey, user]);
 
   // Load static questions, chapters and companies
   useEffect(() => {
@@ -153,6 +180,151 @@ export function AppProvider({ children }) {
     loadStaticData();
   }, []);
 
+  const getPendingKey = (username) => `chainline_notes_pending_${username.toLowerCase()}`;
+  const getMigratedKey = (username) => `chainline_notes_migrated_${username.toLowerCase()}`;
+
+  const readPendingQueue = (username) => {
+    try {
+      const raw = localStorage.getItem(getPendingKey(username));
+      const parsed = raw ? JSON.parse(raw) : null;
+      return {
+        upsertIds: Array.isArray(parsed?.upsertIds) ? parsed.upsertIds : [],
+        deleteIds: Array.isArray(parsed?.deleteIds) ? parsed.deleteIds : [],
+        sdSlugs: Array.isArray(parsed?.sdSlugs) ? parsed.sdSlugs : []
+      };
+    } catch (_) {
+      return { upsertIds: [], deleteIds: [], sdSlugs: [] };
+    }
+  };
+
+  const writePendingQueue = (username, queue) => {
+    try {
+      const isEmpty =
+        queue.upsertIds.length === 0 &&
+        queue.deleteIds.length === 0 &&
+        queue.sdSlugs.length === 0;
+      if (isEmpty) {
+        localStorage.removeItem(getPendingKey(username));
+      } else {
+        localStorage.setItem(getPendingKey(username), JSON.stringify(queue));
+      }
+    } catch (_) { }
+  };
+
+  const syncNotesWithCloud = useCallback(async (username, hash) => {
+    if (!username) return;
+    const cleanUser = username.trim().toLowerCase();
+    const tKey = `chainline_topic_notes_${cleanUser}`;
+    const sKey = getSdNotesStorageKey({ username: cleanUser });
+    const migratedKey = getMigratedKey(cleanUser);
+
+    setNotesSyncStatus('syncing');
+
+    try {
+      const isMigrated = localStorage.getItem(migratedKey) === '1';
+      let localTopics = [];
+      try {
+        const rawT = localStorage.getItem(tKey);
+        const parsedT = rawT ? JSON.parse(rawT) : [];
+        if (Array.isArray(parsedT)) localTopics = parsedT;
+      } catch (_) { }
+
+      let localSd = {};
+      try {
+        const rawS = localStorage.getItem(sKey);
+        const parsedS = rawS ? JSON.parse(rawS) : {};
+        if (parsedS && typeof parsedS === 'object' && !Array.isArray(parsedS)) localSd = parsedS;
+      } catch (_) { }
+
+      // Flush any pending offline mutations first
+      const pending = readPendingQueue(cleanUser);
+      const remaining = { upsertIds: [], deleteIds: [], sdSlugs: [] };
+
+      for (const id of pending.upsertIds) {
+        const note = localTopics.find((n) => n.id === id);
+        if (!note) continue;
+        try {
+          await api.saveTopicNote({ username: cleanUser, pinHash: hash, note });
+        } catch (err) {
+          remaining.upsertIds.push(id);
+          throw err;
+        }
+      }
+
+      for (const id of pending.deleteIds) {
+        try {
+          await api.deleteTopicNote({ username: cleanUser, pinHash: hash, id });
+        } catch (err) {
+          remaining.deleteIds.push(id);
+          throw err;
+        }
+      }
+
+      for (const slug of pending.sdSlugs) {
+        try {
+          await api.saveSdNote({
+            username: cleanUser,
+            pinHash: hash,
+            slug,
+            content: localSd[slug] || ''
+          });
+        } catch (err) {
+          remaining.sdSlugs.push(slug);
+          throw err;
+        }
+      }
+
+      writePendingQueue(cleanUser, remaining);
+
+      let notesPayload = null;
+      if (!isMigrated && (localTopics.length > 0 || Object.keys(localSd).length > 0)) {
+        notesPayload = await api.syncLocalNotes({
+          username: cleanUser,
+          pinHash: hash,
+          topicNotes: localTopics,
+          sdNotes: localSd
+        });
+      } else {
+        notesPayload = await api.getNotes(cleanUser, hash);
+      }
+
+      localStorage.setItem(migratedKey, '1');
+
+      const serverTopics = Array.isArray(notesPayload?.topic_notes)
+        ? notesPayload.topic_notes
+        : [];
+      const serverSd =
+        notesPayload?.sd_notes &&
+        typeof notesPayload.sd_notes === 'object' &&
+        !Array.isArray(notesPayload.sd_notes)
+          ? notesPayload.sd_notes
+          : {};
+
+      topicNotesRef.current = serverTopics;
+      setTopicNotes(serverTopics);
+      try {
+        localStorage.setItem(tKey, JSON.stringify(serverTopics));
+      } catch (_) { }
+
+      sdNotesRef.current = serverSd;
+      setSdNotesMap(serverSd);
+      try {
+        localStorage.setItem(sKey, JSON.stringify(serverSd));
+      } catch (_) { }
+
+      setNotesSyncStatus('synced');
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (msg.includes('404') || msg.includes('PGRST202') || msg.includes('Could not find the function')) {
+        console.warn('Supabase notes RPCs not installed yet. Run supabase/migration-v4-notes.sql in Supabase SQL Editor.');
+        setNotesSyncStatus('migration-needed');
+      } else {
+        console.warn('Failed to sync notes from Supabase:', msg);
+        setNotesSyncStatus('offline');
+      }
+    }
+  }, []);
+
   // Sync state directly from Supabase
   const syncUserState = useCallback(async (username, hash) => {
     if (!username) return;
@@ -162,7 +334,8 @@ export function AppProvider({ children }) {
         api.getExtras(username, hash).catch(err => {
           console.warn('Failed to load extras:', err.message);
           return null;
-        })
+        }),
+        syncNotesWithCloud(username, hash)
       ]);
 
       const pMap = {};
@@ -284,8 +457,15 @@ export function AppProvider({ children }) {
   // Delete User Account (Section 7.2 & Acceptance #14)
   const deleteAccount = async () => {
     if (!user) return;
+    const cleanUser = user.username.toLowerCase();
     try {
       await api.deleteUser({ username: user.username, pinHash });
+      try {
+        localStorage.removeItem(`chainline_topic_notes_${cleanUser}`);
+        localStorage.removeItem(getSdNotesStorageKey({ username: cleanUser }));
+        localStorage.removeItem(getMigratedKey(cleanUser));
+        localStorage.removeItem(getPendingKey(cleanUser));
+      } catch (_) { }
       logout();
       showToast('Account and all progress successfully deleted.', 'info');
     } catch (err) {
@@ -676,6 +856,48 @@ export function AppProvider({ children }) {
     await updateInterviewPlan(null, null);
   }, [updateInterviewPlan]);
 
+  // Auto-retry cloud sync when browser regains connectivity
+  useEffect(() => {
+    if (!user?.username) return;
+    const handleOnline = () => {
+      syncNotesWithCloud(user.username, pinHash);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [user?.username, pinHash, syncNotesWithCloud]);
+
+  const markNotesPending = useCallback((username, updater) => {
+    if (!username) return;
+    const clean = username.toLowerCase();
+    const cur = readPendingQueue(clean);
+    updater(cur);
+    writePendingQueue(clean, cur);
+  }, []);
+
+  const syncTopicNoteToCloud = useCallback(async (note) => {
+    if (!user?.username || !note) return;
+    const cleanUser = user.username.toLowerCase();
+    markNotesPending(cleanUser, (q) => {
+      if (!q.upsertIds.includes(note.id)) q.upsertIds.push(note.id);
+      q.deleteIds = q.deleteIds.filter((id) => id !== note.id);
+    });
+    setNotesSyncStatus('syncing');
+    try {
+      await api.saveTopicNote({ username: cleanUser, pinHash, note });
+      markNotesPending(cleanUser, (q) => {
+        q.upsertIds = q.upsertIds.filter((id) => id !== note.id);
+      });
+      setNotesSyncStatus('synced');
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (msg.includes('404') || msg.includes('PGRST202') || msg.includes('Could not find the function')) {
+        setNotesSyncStatus('migration-needed');
+      } else {
+        setNotesSyncStatus('offline');
+      }
+    }
+  }, [user?.username, pinHash, markNotesPending]);
+
   // Topic Notes CRUD
   const createTopicNote = useCallback(({ topic, title, content = '' }) => {
     const cleanTopic = (topic || '').trim();
@@ -698,36 +920,50 @@ export function AppProvider({ children }) {
     topicNotesRef.current = next;
     setTopicNotes(next);
 
+    let localOk = true;
     try {
       localStorage.setItem(notesStorageKey, JSON.stringify(next));
-      return true;
     } catch (_) {
-      return false;
+      localOk = false;
     }
-  }, [notesStorageKey]);
+
+    if (user?.username) {
+      syncTopicNoteToCloud(newNote);
+    }
+
+    return localOk;
+  }, [notesStorageKey, user?.username, syncTopicNoteToCloud]);
 
   const updateTopicNote = useCallback((id, updates) => {
     if (!id) return false;
+    let updatedNote = null;
     const next = (topicNotesRef.current || []).map(note => {
       if (note.id !== id) return note;
-      return {
+      updatedNote = {
         ...note,
         topic: updates.topic !== undefined ? updates.topic.trim() || note.topic : note.topic,
         title: updates.title !== undefined ? updates.title.trim() || note.title : note.title,
         content: updates.content !== undefined ? updates.content : note.content,
         updatedAt: new Date().toISOString()
       };
+      return updatedNote;
     });
     topicNotesRef.current = next;
     setTopicNotes(next);
 
+    let localOk = true;
     try {
       localStorage.setItem(notesStorageKey, JSON.stringify(next));
-      return true;
     } catch (_) {
-      return false;
+      localOk = false;
     }
-  }, [notesStorageKey]);
+
+    if (user?.username && updatedNote) {
+      syncTopicNoteToCloud(updatedNote);
+    }
+
+    return localOk;
+  }, [notesStorageKey, user?.username, syncTopicNoteToCloud]);
 
   const deleteTopicNote = useCallback((id) => {
     if (!id) return;
@@ -737,12 +973,73 @@ export function AppProvider({ children }) {
     try {
       localStorage.setItem(notesStorageKey, JSON.stringify(next));
     } catch (_) { }
-  }, [notesStorageKey]);
+
+    if (user?.username) {
+      const cleanUser = user.username.toLowerCase();
+      markNotesPending(cleanUser, (q) => {
+        q.upsertIds = q.upsertIds.filter((x) => x !== id);
+        if (!q.deleteIds.includes(id)) q.deleteIds.push(id);
+      });
+      setNotesSyncStatus('syncing');
+      api.deleteTopicNote({ username: cleanUser, pinHash, id })
+        .then(() => {
+          markNotesPending(cleanUser, (q) => {
+            q.deleteIds = q.deleteIds.filter((x) => x !== id);
+          });
+          setNotesSyncStatus('synced');
+        })
+        .catch((err) => {
+          const msg = String(err?.message || '');
+          if (msg.includes('404') || msg.includes('PGRST202') || msg.includes('Could not find the function')) {
+            setNotesSyncStatus('migration-needed');
+          } else {
+            setNotesSyncStatus('offline');
+          }
+        });
+    }
+  }, [notesStorageKey, user?.username, pinHash, markNotesPending]);
+
+  // System Design Personal Notes CRUD (localStorage cache + Supabase sync)
+  const updateSdNote = useCallback((slug, content) => {
+    if (!slug) return;
+    const nextMap = { ...(sdNotesRef.current || {}) };
+    if (content && content.length > 0) {
+      nextMap[slug] = content;
+    } else {
+      delete nextMap[slug];
+    }
+    sdNotesRef.current = nextMap;
+    setSdNotesMap(nextMap);
+    saveSdModuleNote(user, slug, content);
+
+    if (user?.username) {
+      const cleanUser = user.username.toLowerCase();
+      markNotesPending(cleanUser, (q) => {
+        if (!q.sdSlugs.includes(slug)) q.sdSlugs.push(slug);
+      });
+      setNotesSyncStatus('syncing');
+      api.saveSdNote({ username: cleanUser, pinHash, slug, content: content || '' })
+        .then(() => {
+          markNotesPending(cleanUser, (q) => {
+            q.sdSlugs = q.sdSlugs.filter((s) => s !== slug);
+          });
+          setNotesSyncStatus('synced');
+        })
+        .catch((err) => {
+          const msg = String(err?.message || '');
+          if (msg.includes('404') || msg.includes('PGRST202') || msg.includes('Could not find the function')) {
+            setNotesSyncStatus('migration-needed');
+          } else {
+            setNotesSyncStatus('offline');
+          }
+        });
+    }
+  }, [user, pinHash, markNotesPending]);
 
   // Export & Import progress
   const exportData = () => {
     const data = {
-      version: 3,
+      version: 4,
       user: {
         username: user?.username,
         display_name: user?.display_name,
@@ -756,6 +1053,7 @@ export function AppProvider({ children }) {
       stats: Object.entries(statsMap).map(([seq, s]) => ({ question_seq: Number(seq), ...s })),
       interview: interviewPlan,
       topicNotes,
+      sdNotes: sdNotesMap,
       exported_at: new Date().toISOString()
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -801,12 +1099,46 @@ export function AppProvider({ children }) {
           company: parsed.interview.company || null
         });
       }
-      if (parsed.topicNotes && Array.isArray(parsed.topicNotes)) {
-        topicNotesRef.current = parsed.topicNotes;
-        setTopicNotes(parsed.topicNotes);
+      const importedTopics = Array.isArray(parsed.topicNotes) ? parsed.topicNotes : null;
+      if (importedTopics) {
+        topicNotesRef.current = importedTopics;
+        setTopicNotes(importedTopics);
         try {
-          localStorage.setItem(notesStorageKey, JSON.stringify(parsed.topicNotes));
+          localStorage.setItem(notesStorageKey, JSON.stringify(importedTopics));
         } catch (_) { }
+      }
+      const importedSd =
+        parsed.sdNotes && typeof parsed.sdNotes === 'object' && !Array.isArray(parsed.sdNotes)
+          ? parsed.sdNotes
+          : null;
+      if (importedSd) {
+        sdNotesRef.current = importedSd;
+        setSdNotesMap(importedSd);
+        try {
+          localStorage.setItem(sdNotesStorageKey, JSON.stringify(importedSd));
+        } catch (_) { }
+      }
+      if (user?.username && (importedTopics || importedSd)) {
+        api.syncLocalNotes({
+          username: user.username,
+          pinHash,
+          topicNotes: importedTopics || [],
+          sdNotes: importedSd || {}
+        })
+          .then((res) => {
+            if (Array.isArray(res?.topic_notes)) {
+              topicNotesRef.current = res.topic_notes;
+              setTopicNotes(res.topic_notes);
+              try { localStorage.setItem(notesStorageKey, JSON.stringify(res.topic_notes)); } catch (_) { }
+            }
+            if (res?.sd_notes && typeof res.sd_notes === 'object') {
+              sdNotesRef.current = res.sd_notes;
+              setSdNotesMap(res.sd_notes);
+              try { localStorage.setItem(sdNotesStorageKey, JSON.stringify(res.sd_notes)); } catch (_) { }
+            }
+            setNotesSyncStatus('synced');
+          })
+          .catch(() => { });
       }
       showToast('Progress imported successfully', 'info');
     } catch (e) {
@@ -842,6 +1174,10 @@ export function AppProvider({ children }) {
     createTopicNote,
     updateTopicNote,
     deleteTopicNote,
+    sdNotesMap,
+    updateSdNote,
+    notesSyncStatus,
+    syncNotesNow: () => syncNotesWithCloud(user?.username, pinHash),
     toast,
     showToast,
     login,
