@@ -98,12 +98,20 @@ export function AppProvider({ children }) {
     }
   });
 
+  const topicNotesRef = useRef(topicNotes);
+  useEffect(() => {
+    topicNotesRef.current = topicNotes;
+  }, [topicNotes]);
+
   useEffect(() => {
     try {
       const saved = localStorage.getItem(notesStorageKey);
       const parsed = saved ? JSON.parse(saved) : [];
-      setTopicNotes(Array.isArray(parsed) ? parsed : []);
+      const list = Array.isArray(parsed) ? parsed : [];
+      topicNotesRef.current = list;
+      setTopicNotes(list);
     } catch (_) {
+      topicNotesRef.current = [];
       setTopicNotes([]);
     }
   }, [notesStorageKey]);
@@ -672,7 +680,7 @@ export function AppProvider({ children }) {
   const createTopicNote = useCallback(({ topic, title, content = '' }) => {
     const cleanTopic = (topic || '').trim();
     const cleanTitle = (title || '').trim();
-    if (!cleanTopic || !cleanTitle) return null;
+    if (!cleanTopic || !cleanTitle) return false;
 
     const now = new Date().toISOString();
     const newNote = {
@@ -686,46 +694,49 @@ export function AppProvider({ children }) {
       updatedAt: now
     };
 
-    setTopicNotes(prev => {
-      const next = [newNote, ...prev];
-      try {
-        localStorage.setItem(notesStorageKey, JSON.stringify(next));
-      } catch (_) { }
-      return next;
-    });
+    const next = [newNote, ...(topicNotesRef.current || [])];
+    topicNotesRef.current = next;
+    setTopicNotes(next);
 
-    return newNote;
+    try {
+      localStorage.setItem(notesStorageKey, JSON.stringify(next));
+      return true;
+    } catch (_) {
+      return false;
+    }
   }, [notesStorageKey]);
 
   const updateTopicNote = useCallback((id, updates) => {
-    if (!id) return;
-    setTopicNotes(prev => {
-      const next = prev.map(note => {
-        if (note.id !== id) return note;
-        return {
-          ...note,
-          topic: updates.topic !== undefined ? updates.topic.trim() || note.topic : note.topic,
-          title: updates.title !== undefined ? updates.title.trim() || note.title : note.title,
-          content: updates.content !== undefined ? updates.content : note.content,
-          updatedAt: new Date().toISOString()
-        };
-      });
-      try {
-        localStorage.setItem(notesStorageKey, JSON.stringify(next));
-      } catch (_) { }
-      return next;
+    if (!id) return false;
+    const next = (topicNotesRef.current || []).map(note => {
+      if (note.id !== id) return note;
+      return {
+        ...note,
+        topic: updates.topic !== undefined ? updates.topic.trim() || note.topic : note.topic,
+        title: updates.title !== undefined ? updates.title.trim() || note.title : note.title,
+        content: updates.content !== undefined ? updates.content : note.content,
+        updatedAt: new Date().toISOString()
+      };
     });
+    topicNotesRef.current = next;
+    setTopicNotes(next);
+
+    try {
+      localStorage.setItem(notesStorageKey, JSON.stringify(next));
+      return true;
+    } catch (_) {
+      return false;
+    }
   }, [notesStorageKey]);
 
   const deleteTopicNote = useCallback((id) => {
     if (!id) return;
-    setTopicNotes(prev => {
-      const next = prev.filter(note => note.id !== id);
-      try {
-        localStorage.setItem(notesStorageKey, JSON.stringify(next));
-      } catch (_) { }
-      return next;
-    });
+    const next = (topicNotesRef.current || []).filter(note => note.id !== id);
+    topicNotesRef.current = next;
+    setTopicNotes(next);
+    try {
+      localStorage.setItem(notesStorageKey, JSON.stringify(next));
+    } catch (_) { }
   }, [notesStorageKey]);
 
   // Export & Import progress
@@ -791,6 +802,7 @@ export function AppProvider({ children }) {
         });
       }
       if (parsed.topicNotes && Array.isArray(parsed.topicNotes)) {
+        topicNotesRef.current = parsed.topicNotes;
         setTopicNotes(parsed.topicNotes);
         try {
           localStorage.setItem(notesStorageKey, JSON.stringify(parsed.topicNotes));

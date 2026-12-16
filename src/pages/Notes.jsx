@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import {
   NotebookPen,
@@ -9,8 +10,39 @@ import {
   Tag,
   FileText,
   ArrowRight,
-  FolderOpen
+  ArrowLeft,
+  FolderOpen,
+  Folder,
+  ChevronRight,
+  ChevronDown,
+  Home,
+  Eye,
+  Pencil,
+  AlertCircle,
+  TreePine,
+  Network,
+  Layers,
+  Table,
+  Code,
+  Database,
+  Cpu
 } from 'lucide-react';
+import { parseSections, stripMarkdown, getTopicIconName } from '../components/notes/parseNote';
+import NoteRenderer from '../components/notes/NoteRenderer';
+import NoteEditor from '../components/notes/NoteEditor';
+import NoteToc from '../components/notes/NoteToc';
+import '../components/notes/notes-view.css';
+
+const TOPIC_ICON_COMPONENTS = {
+  TreePine,
+  Network,
+  Layers,
+  Table,
+  Code,
+  Database,
+  Cpu,
+  Folder
+};
 
 export default function Notes() {
   const {
@@ -29,33 +61,107 @@ export default function Notes() {
     return topicNotes.length > 0 ? topicNotes[0].id : null;
   });
   const [isCreating, setIsCreating] = useState(() => topicNotes.length === 0);
+  const [mobileView, setMobileView] = useState(() => (topicNotes.length === 0 ? 'detail' : 'list'));
+  const [collapsedGroups, setCollapsedGroups] = useState(() => new Set());
+  const pendingSelectNewestRef = useRef(false);
 
   // Create Note form state (Topic -> Title -> Start Writing)
   const [newTopic, setNewTopic] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [createError, setCreateError] = useState('');
 
-  // Active note editor state
+  // Active note editor / preview state
   const activeNote = useMemo(() => {
-    return topicNotes.find(n => n.id === selectedNoteId) || null;
+    return topicNotes.find((n) => n.id === selectedNoteId) || null;
   }, [topicNotes, selectedNoteId]);
 
   const [editTopic, setEditTopic] = useState('');
   const [editTitle, setEditTitle] = useState('');
   const [editContent, setEditContent] = useState('');
-  const [saveState, setSaveState] = useState('saved'); // 'saved' | 'saving'
+  const [viewMode, setViewMode] = useState(() => {
+    const first = topicNotes[0];
+    return first && (first.content || '').trim() ? 'preview' : 'edit';
+  });
+  const [saveState, setSaveState] = useState('saved'); // 'saved' | 'saving' | 'error'
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
   const editorTextareaRef = useRef(null);
   const titleInputRef = useRef(null);
+  const debounceTimerRef = useRef(null);
+  const latestEditRef = useRef({
+    isCreating: true,
+    activeNote: null,
+    editTopic: '',
+    editTitle: '',
+    editContent: '',
+    updateTopicNote: null
+  });
 
-  // Sync editor fields when selected note changes
+  useEffect(() => {
+    latestEditRef.current = {
+      isCreating,
+      activeNote,
+      editTopic,
+      editTitle,
+      editContent,
+      updateTopicNote
+    };
+  }, [isCreating, activeNote, editTopic, editTitle, editContent, updateTopicNote]);
+
+  const flushPendingEdit = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const {
+      isCreating: creatingNow,
+      activeNote: noteNow,
+      editTopic: topicNow,
+      editTitle: titleNow,
+      editContent: contentNow,
+      updateTopicNote: updater
+    } = latestEditRef.current;
+
+    if (creatingNow || !noteNow || !updater) return;
+
+    const topicUnchanged = topicNow.trim() === (noteNow.topic || '');
+    const titleUnchanged = titleNow.trim() === (noteNow.title || '');
+    const contentUnchanged = contentNow === (noteNow.content || '');
+    if (topicUnchanged && titleUnchanged && contentUnchanged) return;
+
+    const ok = updater(noteNow.id, {
+      topic: topicNow.trim() || noteNow.topic,
+      title: titleNow.trim() || noteNow.title,
+      content: contentNow
+    });
+    setSaveState(ok ? 'saved' : 'error');
+  }, []);
+
+  // Select newly created note cleanly after state updates
+  useEffect(() => {
+    if (pendingSelectNewestRef.current && topicNotes.length > 0) {
+      pendingSelectNewestRef.current = false;
+      const newest = topicNotes[0];
+      setSelectedNoteId(newest.id);
+      setIsCreating(false);
+      setViewMode('edit');
+      setEditTopic(newest.topic || '');
+      setEditTitle(newest.title || '');
+      setEditContent(newest.content || '');
+      setTimeout(() => {
+        editorTextareaRef.current?.focus();
+      }, 40);
+    }
+  }, [topicNotes]);
+
+  // Sync editor fields & default Preview/Edit mode when selected note changes
   useEffect(() => {
     if (activeNote && !isCreating) {
       setEditTopic(activeNote.topic || '');
       setEditTitle(activeNote.title || '');
       setEditContent(activeNote.content || '');
-      setSaveState('saved');
+      setViewMode((activeNote.content || '').trim() ? 'preview' : 'edit');
+      setSaveState((prev) => (prev === 'error' ? 'error' : 'saved'));
       setConfirmDeleteId(null);
     }
   }, [activeNote?.id, isCreating]);
@@ -67,11 +173,12 @@ export default function Notes() {
         setSelectedNoteId(topicNotes[0].id);
       } else {
         setIsCreating(true);
+        setMobileView('detail');
       }
     }
   }, [topicNotes, activeNote, isCreating]);
 
-  // Debounced auto-save for active note edits
+  // Debounced auto-save for active note edits (350 ms)
   useEffect(() => {
     if (isCreating || !activeNote) return;
 
@@ -80,27 +187,53 @@ export default function Notes() {
     const contentUnchanged = editContent === (activeNote.content || '');
 
     if (topicUnchanged && titleUnchanged && contentUnchanged) {
-      setSaveState('saved');
+      setSaveState((prev) => (prev === 'error' ? 'error' : 'saved'));
       return;
     }
 
     setSaveState('saving');
-    const timer = setTimeout(() => {
-      updateTopicNote(activeNote.id, {
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      const ok = updateTopicNote(activeNote.id, {
         topic: editTopic.trim() || activeNote.topic,
         title: editTitle.trim() || activeNote.title,
         content: editContent
       });
-      setSaveState('saved');
+      setSaveState(ok ? 'saved' : 'error');
     }, 350);
 
-    return () => clearTimeout(timer);
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
   }, [editTopic, editTitle, editContent, activeNote, isCreating, updateTopicNote]);
+
+  // Flush pending edits on unmount, pagehide, or tab hidden
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingEdit();
+      }
+    };
+    const handlePageHide = () => {
+      flushPendingEdit();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+      flushPendingEdit();
+    };
+  }, [flushPendingEdit]);
 
   // Distinct topics from user's saved notes with counts
   const topicStats = useMemo(() => {
     const map = new Map();
-    topicNotes.forEach(note => {
+    topicNotes.forEach((note) => {
       const t = note.topic || 'General';
       map.set(t, (map.get(t) || 0) + 1);
     });
@@ -119,8 +252,8 @@ export default function Notes() {
       'Dynamic Programming',
       'System Design'
     ];
-    const fromChapters = (chapters || []).slice(0, 10).map(c => c.name);
-    const existing = topicStats.map(t => t.name);
+    const fromChapters = (chapters || []).slice(0, 10).map((c) => c.name);
+    const existing = topicStats.map((t) => t.name);
     const merged = [...new Set([...existing, ...fromChapters, ...defaults])];
     return merged.slice(0, 10);
   }, [topicStats, chapters]);
@@ -128,7 +261,7 @@ export default function Notes() {
   // Filtered notes list
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return topicNotes.filter(note => {
+    return topicNotes.filter((note) => {
       const matchesTopic =
         selectedTopicFilter === 'all' || note.topic === selectedTopicFilter;
       if (!matchesTopic) return false;
@@ -141,12 +274,37 @@ export default function Notes() {
     });
   }, [topicNotes, selectedTopicFilter, searchQuery]);
 
+  // Group filtered notes by topic (preserving insertion order of topics)
+  const groupedNotes = useMemo(() => {
+    const groups = new Map();
+    filteredNotes.forEach((note) => {
+      const topicName = note.topic || 'General';
+      if (!groups.has(topicName)) groups.set(topicName, []);
+      groups.get(topicName).push(note);
+    });
+    return Array.from(groups.entries()).map(([topic, items]) => ({ topic, items }));
+  }, [filteredNotes]);
+
+  // Parsed sections & TOC for active note
+  const parsedActiveNote = useMemo(() => {
+    if (!activeNote || isCreating) return null;
+    return parseSections(editContent, editTitle || activeNote.title);
+  }, [activeNote, isCreating, editContent, editTitle]);
+
+  const showToc =
+    !isCreating &&
+    Boolean(activeNote) &&
+    viewMode === 'preview' &&
+    Boolean(parsedActiveNote?.toc?.length >= 2);
+
   const handleOpenNewNote = () => {
+    flushPendingEdit();
     setIsCreating(true);
     setCreateError('');
     setNewTopic(selectedTopicFilter !== 'all' ? selectedTopicFilter : '');
     setNewTitle('');
     setConfirmDeleteId(null);
+    setMobileView('detail');
   };
 
   const handleCreateAndWrite = (e) => {
@@ -164,45 +322,47 @@ export default function Notes() {
       return;
     }
 
-    const created = createTopicNote({
+    pendingSelectNewestRef.current = true;
+    const ok = createTopicNote({
       topic: cleanTopic,
       title: cleanTitle,
       content: ''
     });
 
-    if (created) {
-      setCreateError('');
-      setSelectedTopicFilter('all');
-      setSelectedNoteId(created.id);
-      setIsCreating(false);
-      setEditTopic(created.topic);
-      setEditTitle(created.title);
-      setEditContent('');
+    setCreateError('');
+    setSelectedTopicFilter('all');
+    setSaveState(ok ? 'saved' : 'error');
+    setMobileView('detail');
+    if (ok) {
       showToast('Note created — start writing!', 'success');
-      setTimeout(() => {
-        editorTextareaRef.current?.focus();
-      }, 40);
+    } else {
+      showToast('Created in memory, but browser storage is full.', 'error');
     }
   };
 
   const handleSelectNote = (note) => {
-    // Flush pending edit if needed before switching
-    if (!isCreating && activeNote && (editContent !== activeNote.content || editTitle.trim() !== activeNote.title || editTopic.trim() !== activeNote.topic)) {
-      updateTopicNote(activeNote.id, {
-        topic: editTopic.trim() || activeNote.topic,
-        title: editTitle.trim() || activeNote.title,
-        content: editContent
-      });
-    }
+    flushPendingEdit();
     setIsCreating(false);
     setSelectedNoteId(note.id);
+    setSaveState('saved');
     setConfirmDeleteId(null);
+    setMobileView('detail');
   };
 
   const handleDeleteNote = (id) => {
     deleteTopicNote(id);
     setConfirmDeleteId(null);
     showToast('Note deleted', 'info');
+  };
+
+  const toggleGroup = (topicName) => {
+    if (!isCreating && activeNote?.topic === topicName) return; // Keep active note's group expanded
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(topicName)) next.delete(topicName);
+      else next.add(topicName);
+      return next;
+    });
   };
 
   const formatTimestamp = (iso) => {
@@ -215,57 +375,26 @@ export default function Notes() {
     }
   };
 
+  const displayTopic = editTopic || activeNote?.topic || 'General';
+  const TopicIcon = TOPIC_ICON_COMPONENTS[getTopicIconName(displayTopic)] || Folder;
+
   return (
-    <div className="notes-page-root" style={{ display: 'flex', flexDirection: 'column', gap: '20px', width: '100%' }}>
+    <div className="nv-page-root">
       {/* Header Banner */}
-      <div
-        className="glass-card notes-header-card"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '16px',
-          padding: '22px 24px'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
-          <div
-            style={{
-              width: 46,
-              height: 46,
-              borderRadius: '14px',
-              background: 'var(--accent-soft)',
-              color: 'var(--accent-soft-text)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0
-            }}
-          >
+      <div className="glass-card nv-header-card">
+        <div className="nv-header-left">
+          <div className="nv-header-icon">
             <NotebookPen size={22} />
           </div>
           <div style={{ minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <h1 style={{ fontSize: 'clamp(1.35rem, 2.5vw, 1.75rem)', fontWeight: 800, color: 'var(--text-color)', margin: 0, letterSpacing: '-0.02em' }}>
-                Topic Notes
-              </h1>
-              <span
-                style={{
-                  fontSize: '0.76rem',
-                  fontFamily: 'var(--font-mono)',
-                  fontWeight: 700,
-                  padding: '3px 10px',
-                  borderRadius: 'var(--radius-pill)',
-                  background: 'var(--progress-track)',
-                  color: 'var(--text-muted)'
-                }}
-              >
+            <div className="nv-header-title-row">
+              <h1 className="nv-header-title">Topic Notes</h1>
+              <span className="nv-header-count-pill">
                 {topicNotes.length} {topicNotes.length === 1 ? 'note' : 'notes'} · {topicStats.length} {topicStats.length === 1 ? 'topic' : 'topics'}
               </span>
             </div>
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', margin: '2px 0 0 0' }}>
-              Create notes for any topic, give each a title, and build your personal study handbook.
+            <p className="nv-header-subtitle">
+              Create notes for any topic, paste ChatGPT or Claude markdown cleanly, and build your personal study handbook.
             </p>
           </div>
         </div>
@@ -273,181 +402,120 @@ export default function Notes() {
         <button
           type="button"
           onClick={handleOpenNewNote}
-          className="btn-primary notes-new-btn"
-          style={{ flexShrink: 0 }}
+          className="btn-primary nv-new-btn"
         >
           <Plus size={18} />
           <span>New Note</span>
         </button>
       </div>
 
-      {/* Main Two-Column Workspace */}
-      <div className="notes-workspace-grid">
-        {/* LEFT COLUMN: Topic Filter + Saved Notes List */}
-        <aside className="glass-card notes-sidebar-card">
-          {/* Search Input */}
-          <div style={{ position: 'relative' }}>
-            <Search
-              size={16}
-              style={{
-                position: 'absolute',
-                left: '14px',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--text-muted)',
-                pointerEvents: 'none'
-              }}
-            />
+      {/* Main Workspace Grid */}
+      <div
+        className={`nv-workspace-grid ${showToc ? 'has-toc' : ''} ${
+          mobileView === 'detail' ? 'nv-mobile-detail' : 'nv-mobile-list'
+        }`}
+      >
+        {/* LEFT COLUMN: Search + Topic Filter Chips + Collapsible Topic Groups */}
+        <aside className="glass-card nv-sidebar-card" aria-label="Saved notes navigation">
+          <div className="nv-search-wrap">
+            <Search size={16} className="nv-search-icon" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search notes or topics..."
-              className="glass-input"
-              style={{
-                width: '100%',
-                paddingLeft: '40px',
-                height: '44px'
-              }}
+              aria-label="Search notes or topics"
+              className="glass-input nv-search-input"
             />
           </div>
 
-          {/* Topic Filter Pills */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <span
-              style={{
-                fontSize: '0.74rem',
-                fontWeight: 700,
-                color: 'var(--text-muted)',
-                textTransform: 'uppercase',
-                letterSpacing: '0.07em'
-              }}
-            >
-              Topics
-            </span>
-            <div className="notes-topic-chips">
+          <div>
+            <span className="nv-sidebar-section-label">Topics</span>
+            <div className="nv-topic-chips-row">
               <button
                 type="button"
                 onClick={() => setSelectedTopicFilter('all')}
-                className={`notes-topic-chip ${selectedTopicFilter === 'all' ? 'active' : ''}`}
+                className={`nv-topic-chip ${selectedTopicFilter === 'all' ? 'is-active' : ''}`}
               >
                 <span>All</span>
-                <span className="notes-topic-count">{topicNotes.length}</span>
+                <span className="nv-topic-chip-count">{topicNotes.length}</span>
               </button>
-              {topicStats.map(t => (
+              {topicStats.map((t) => (
                 <button
                   key={t.name}
                   type="button"
                   onClick={() => setSelectedTopicFilter(t.name)}
-                  className={`notes-topic-chip ${selectedTopicFilter === t.name ? 'active' : ''}`}
+                  className={`nv-topic-chip ${selectedTopicFilter === t.name ? 'is-active' : ''}`}
                 >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '140px' }}>
-                    {t.name}
-                  </span>
-                  <span className="notes-topic-count">{t.count}</span>
+                  <span>{t.name}</span>
+                  <span className="nv-topic-chip-count">{t.count}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Notes List */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: 1, minHeight: 0 }}>
-            <span
-              style={{
-                fontSize: '0.74rem',
-                fontWeight: 700,
-                color: 'var(--text-muted)',
-                textTransform: 'uppercase',
-                letterSpacing: '0.07em'
-              }}
-            >
+          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+            <span className="nv-sidebar-section-label">
               Saved Notes ({filteredNotes.length})
             </span>
 
-            {filteredNotes.length > 0 ? (
-              <div className="notes-list-scroll">
-                {filteredNotes.map(note => {
-                  const isActive = !isCreating && activeNote?.id === note.id;
+            {groupedNotes.length > 0 ? (
+              <div className="nv-groups-scroll">
+                {groupedNotes.map(({ topic, items }) => {
+                  const containsActive = !isCreating && items.some((n) => n.id === activeNote?.id);
+                  const isExpanded = containsActive || !collapsedGroups.has(topic);
+
                   return (
-                    <button
-                      key={note.id}
-                      type="button"
-                      onClick={() => handleSelectNote(note)}
-                      className={`notes-list-item ${isActive ? 'active' : ''}`}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', width: '100%' }}>
-                        <span
-                          className="notes-item-topic-badge"
-                          style={{
-                            fontSize: '0.7rem',
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: 'var(--radius-pill)',
-                            background: isActive ? 'transparent' : 'var(--accent-soft)',
-                            border: isActive ? '1px solid currentColor' : '1px solid transparent',
-                            color: isActive ? 'var(--accent-text)' : 'var(--accent-soft-text)',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            maxWidth: '72%'
-                          }}
-                        >
-                          {note.topic}
-                        </span>
-                        <span style={{ fontSize: '0.7rem', fontFamily: 'var(--font-mono)', opacity: isActive ? 0.85 : 0.65, flexShrink: 0 }}>
-                          {formatTimestamp(note.updatedAt)}
-                        </span>
-                      </div>
-
-                      <div
-                        style={{
-                          fontWeight: 700,
-                          fontSize: '0.94rem',
-                          textAlign: 'left',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          width: '100%'
-                        }}
+                    <div key={topic} className="nv-group-block">
+                      <button
+                        type="button"
+                        onClick={() => toggleGroup(topic)}
+                        className="nv-group-toggle"
+                        aria-expanded={isExpanded}
                       >
-                        {note.title}
-                      </div>
+                        <span className="nv-group-toggle-left">
+                          {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                          <span className="nv-group-name">{topic}</span>
+                        </span>
+                        <span className="nv-group-count">{items.length}</span>
+                      </button>
 
-                      <div
-                        style={{
-                          fontSize: '0.78rem',
-                          opacity: isActive ? 0.88 : 0.72,
-                          textAlign: 'left',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          width: '100%'
-                        }}
-                      >
-                        {note.content?.trim() ? note.content.trim() : 'No content written yet...'}
-                      </div>
-                    </button>
+                      {isExpanded && (
+                        <div className="nv-group-items">
+                          {items.map((note) => {
+                            const isActive = !isCreating && activeNote?.id === note.id;
+                            const cleanPreview = stripMarkdown(note.content || '', note.title);
+                            return (
+                              <button
+                                key={note.id}
+                                type="button"
+                                onClick={() => handleSelectNote(note)}
+                                className={`nv-note-item ${isActive ? 'is-active' : ''}`}
+                              >
+                                <div className="nv-note-item-top">
+                                  <span className="nv-note-item-title">{note.title}</span>
+                                  <span className="nv-note-item-date">
+                                    {formatTimestamp(note.updatedAt)}
+                                  </span>
+                                </div>
+                                <div className="nv-note-item-preview">
+                                  {cleanPreview || 'No content written yet...'}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
             ) : (
-              <div
-                style={{
-                  padding: '24px 12px',
-                  textAlign: 'center',
-                  borderRadius: 'var(--radius-inner)',
-                  background: 'var(--glass-surface)',
-                  border: '1px dashed var(--glass-border)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  gap: '8px'
-                }}
-              >
-                <FolderOpen size={24} style={{ color: 'var(--text-muted)', opacity: 0.7 }} />
-                <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', margin: 0 }}>
+              <div className="nv-sidebar-empty">
+                <FolderOpen size={24} style={{ opacity: 0.7 }} />
+                <p style={{ margin: 0 }}>
                   {topicNotes.length === 0
-                    ? 'No notes yet. Create your first topic note on the right!'
+                    ? 'No notes yet. Create your first topic note!'
                     : 'No notes match your search or topic filter.'}
                 </p>
               </div>
@@ -455,53 +523,40 @@ export default function Notes() {
           </div>
         </aside>
 
-        {/* RIGHT COLUMN: Create Note Flow OR Write/Edit Notes Section */}
-        <section className="glass-card notes-editor-card">
+        {/* CENTER COLUMN: Create Note Form OR Preview / Edit Workspace */}
+        <section className="glass-card nv-main-card">
+          {topicNotes.length > 0 && (
+            <div className="nv-mobile-back-row">
+              <button
+                type="button"
+                onClick={() => {
+                  flushPendingEdit();
+                  setMobileView('list');
+                }}
+                className="btn-secondary nv-mobile-back-btn"
+              >
+                <ArrowLeft size={15} />
+                <span>All notes</span>
+              </button>
+            </div>
+          )}
+
           {isCreating ? (
-            <form onSubmit={handleCreateAndWrite} style={{ display: 'flex', flexDirection: 'column', gap: '20px', height: '100%' }}>
-              <div style={{ borderBottom: '1px solid var(--glass-border)', paddingBottom: '14px' }}>
-                <span
-                  style={{
-                    fontSize: '0.74rem',
-                    fontFamily: 'var(--font-mono)',
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.08em',
-                    color: 'var(--accent)',
-                    background: 'var(--accent-soft)',
-                    padding: '4px 10px',
-                    borderRadius: 'var(--radius-pill)',
-                    display: 'inline-block',
-                    marginBottom: '10px'
-                  }}
-                >
-                  Create New Note
-                </span>
-                <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--text-color)', margin: 0 }}>
-                  Pick a topic and give your note a title
-                </h2>
-                <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', margin: '4px 0 0 0' }}>
+            <form onSubmit={handleCreateAndWrite} className="nv-create-form">
+              <div className="nv-create-header">
+                <span className="nv-create-badge">Create New Note</span>
+                <h2 className="nv-create-heading">Pick a topic and give your note a title</h2>
+                <p className="nv-create-subtext">
                   Once you set a topic and title, your writing workspace will open immediately.
                 </p>
               </div>
 
-              {/* 1. Topic */}
               <div>
                 <label htmlFor="new-note-topic" className="input-label">
                   1. Topic
                 </label>
-                <div style={{ position: 'relative' }}>
-                  <Tag
-                    size={16}
-                    style={{
-                      position: 'absolute',
-                      left: '14px',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      color: 'var(--text-muted)',
-                      pointerEvents: 'none'
-                    }}
-                  />
+                <div className="nv-field-icon-wrap">
+                  <Tag size={16} className="nv-field-icon" />
                   <input
                     id="new-note-topic"
                     type="text"
@@ -510,16 +565,14 @@ export default function Notes() {
                       setNewTopic(e.target.value);
                       if (createError) setCreateError('');
                     }}
-                    placeholder="Type any topic (e.g. Dynamic Programming, System Design, Graphs...)"
-                    className="glass-input"
-                    style={{ width: '100%', paddingLeft: '40px', height: '48px' }}
+                    placeholder="Type any topic (e.g. Dynamic Programming, Binary Trees, System Design...)"
+                    className="glass-input nv-field-input-icon"
                     autoFocus
                   />
                 </div>
 
-                {/* Quick Topic Suggestions */}
-                <div style={{ marginTop: '10px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  {suggestedTopics.map(topic => (
+                <div className="nv-suggestion-pills">
+                  {suggestedTopics.map((topic) => (
                     <button
                       key={topic}
                       type="button"
@@ -527,7 +580,7 @@ export default function Notes() {
                         setNewTopic(topic);
                         if (createError) setCreateError('');
                       }}
-                      className={`notes-suggestion-pill ${newTopic.trim() === topic ? 'active' : ''}`}
+                      className={`nv-suggestion-pill ${newTopic.trim() === topic ? 'is-active' : ''}`}
                     >
                       {topic}
                     </button>
@@ -535,23 +588,12 @@ export default function Notes() {
                 </div>
               </div>
 
-              {/* 2. Note Title */}
               <div>
                 <label htmlFor="new-note-title" className="input-label">
                   2. Note Title
                 </label>
-                <div style={{ position: 'relative' }}>
-                  <FileText
-                    size={16}
-                    style={{
-                      position: 'absolute',
-                      left: '14px',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      color: 'var(--text-muted)',
-                      pointerEvents: 'none'
-                    }}
-                  />
+                <div className="nv-field-icon-wrap">
+                  <FileText size={16} className="nv-field-icon" />
                   <input
                     id="new-note-title"
                     ref={titleInputRef}
@@ -561,30 +603,15 @@ export default function Notes() {
                       setNewTitle(e.target.value);
                       if (createError) setCreateError('');
                     }}
-                    placeholder="Give your note a clear title (e.g. Kadane's Algorithm Intuition)"
-                    className="glass-input"
-                    style={{ width: '100%', paddingLeft: '40px', height: '48px' }}
+                    placeholder="Give your note a clear title (e.g. Left View of Binary Tree)"
+                    className="glass-input nv-field-input-icon"
                   />
                 </div>
               </div>
 
-              {createError && (
-                <div
-                  style={{
-                    padding: '10px 14px',
-                    borderRadius: 'var(--radius-inner)',
-                    background: 'var(--revisit-bg)',
-                    color: 'var(--revisit-color)',
-                    fontSize: '0.85rem',
-                    fontWeight: 600
-                  }}
-                >
-                  {createError}
-                </div>
-              )}
+              {createError && <div className="nv-create-error">{createError}</div>}
 
-              {/* Actions */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginTop: '4px' }}>
+              <div className="nv-create-actions">
                 <button type="submit" className="btn-primary" style={{ minHeight: '48px', padding: '0 24px' }}>
                   <span>Create &amp; Write Notes</span>
                   <ArrowRight size={16} />
@@ -608,65 +635,125 @@ export default function Notes() {
               </div>
             </form>
           ) : activeNote ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', height: '100%' }}>
-              {/* Top Editor Metadata Row */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: '12px',
-                  borderBottom: '1px solid var(--glass-border)',
-                  paddingBottom: '14px'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flex: 1, minWidth: '200px' }}>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    <Tag size={14} style={{ color: 'var(--accent)' }} />
+            <>
+              {/* Breadcrumb */}
+              <nav className="nv-breadcrumb" aria-label="Breadcrumb">
+                <Link to="/" className="nv-breadcrumb-home" aria-label="Home">
+                  <Home size={13} />
+                </Link>
+                <ChevronRight size={13} aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() => setSelectedTopicFilter('all')}
+                  style={{ color: 'inherit', fontWeight: 'inherit' }}
+                >
+                  Notes
+                </button>
+                <ChevronRight size={13} aria-hidden="true" />
+                <span style={{ color: 'var(--text-color)' }}>{displayTopic}</span>
+              </nav>
+
+              {/* Top Title, Topic Chip, Save State, Mode Switch & Delete */}
+              <div className="nv-note-top-bar">
+                <div className="nv-note-title-block">
+                  {viewMode === 'edit' ? (
                     <input
+                      id="active-note-title"
                       type="text"
-                      aria-label="Note topic"
-                      value={editTopic}
-                      onChange={(e) => setEditTopic(e.target.value)}
-                      className="notes-inline-topic-input"
-                      placeholder="Topic"
+                      aria-label="Note title"
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      placeholder="Note title..."
+                      className="glass-input nv-title-edit-input"
                     />
+                  ) : (
+                    <h1 className="nv-note-heading-display">
+                      {editTitle.trim() || activeNote.title}
+                    </h1>
+                  )}
+
+                  <div className="nv-note-meta-chips">
+                    {viewMode === 'edit' ? (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <TopicIcon size={14} style={{ color: 'var(--accent-soft-text)' }} />
+                        <input
+                          type="text"
+                          aria-label="Note topic"
+                          value={editTopic}
+                          onChange={(e) => setEditTopic(e.target.value)}
+                          className="nv-topic-inline-input"
+                          placeholder="Topic"
+                        />
+                      </div>
+                    ) : (
+                      <span className="nv-topic-badge">
+                        <TopicIcon size={13} aria-hidden="true" />
+                        <span>{displayTopic}</span>
+                      </span>
+                    )}
+
+                    <span
+                      className={`nv-save-pill ${
+                        saveState === 'error'
+                          ? 'is-error'
+                          : saveState === 'saving'
+                            ? 'is-saving'
+                            : 'is-saved'
+                      }`}
+                    >
+                      {saveState === 'saved' ? <Check size={13} /> : null}
+                      {saveState === 'error' ? <AlertCircle size={13} /> : null}
+                      <span>
+                        {saveState === 'error'
+                          ? 'Not saved — browser storage is full'
+                          : saveState === 'saving'
+                            ? 'Saving...'
+                            : 'Saved'}
+                      </span>
+                    </span>
+
+                    <span className="nv-char-count">{editContent.length} chars</span>
                   </div>
-                  <span
-                    style={{
-                      fontSize: '0.75rem',
-                      fontWeight: 700,
-                      color: saveState === 'saved' ? '#10B981' : 'var(--revisit-color)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      padding: '4px 10px',
-                      borderRadius: 'var(--radius-pill)',
-                      background: saveState === 'saved' ? 'rgba(16, 185, 129, 0.12)' : 'var(--revisit-bg)'
-                    }}
-                  >
-                    {saveState === 'saved' ? <Check size={13} /> : null}
-                    <span>{saveState === 'saved' ? 'Saved' : 'Saving...'}</span>
-                  </span>
                 </div>
 
-                {/* Delete Controls */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div className="nv-controls-right">
+                  {/* Single Preview / Edit Segmented Toggle */}
+                  <div className="nv-mode-switch" role="tablist" aria-label="Note view mode">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={viewMode === 'preview'}
+                      onClick={() => {
+                        flushPendingEdit();
+                        setViewMode('preview');
+                      }}
+                      className={`nv-mode-btn ${viewMode === 'preview' ? 'is-active' : ''}`}
+                    >
+                      <Eye size={14} />
+                      <span>Preview</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={viewMode === 'edit'}
+                      onClick={() => {
+                        setViewMode('edit');
+                        requestAnimationFrame(() => editorTextareaRef.current?.focus());
+                      }}
+                      className={`nv-mode-btn ${viewMode === 'edit' ? 'is-active' : ''}`}
+                    >
+                      <Pencil size={14} />
+                      <span>Edit</span>
+                    </button>
+                  </div>
+
+                  {/* Two-step Delete Confirmation */}
                   {confirmDeleteId === activeNote.id ? (
                     <>
                       <button
                         type="button"
                         onClick={() => handleDeleteNote(activeNote.id)}
-                        style={{
-                          padding: '8px 14px',
-                          minHeight: '38px',
-                          borderRadius: 'var(--radius-pill)',
-                          background: '#EF4444',
-                          color: '#FFFFFF',
-                          fontWeight: 700,
-                          fontSize: '0.82rem'
-                        }}
+                        className="nv-confirm-delete-btn"
                       >
                         Confirm Delete
                       </button>
@@ -683,8 +770,7 @@ export default function Notes() {
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(activeNote.id)}
-                      className="btn-secondary"
-                      style={{ minHeight: '38px', padding: '6px 12px', fontSize: '0.82rem', color: '#EF4444' }}
+                      className="btn-secondary nv-delete-btn"
                       aria-label="Delete note"
                     >
                       <Trash2 size={15} />
@@ -694,43 +780,29 @@ export default function Notes() {
                 </div>
               </div>
 
-              {/* Editable Title */}
-              <div>
-                <label htmlFor="active-note-title" className="input-label">
-                  Title
-                </label>
-                <input
-                  id="active-note-title"
-                  type="text"
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  placeholder="Note title..."
-                  className="glass-input notes-title-input"
-                />
-              </div>
-
-              {/* Writing Workspace */}
-              <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: '280px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                  <label htmlFor="active-note-body" className="input-label" style={{ margin: 0 }}>
-                    Notes
-                  </label>
-                  <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
-                    {editContent.length} chars
-                  </span>
-                </div>
-                <textarea
-                  id="active-note-body"
-                  ref={editorTextareaRef}
+              {/* Body: Preview Cards OR Markdown Editor */}
+              {viewMode === 'preview' ? (
+                <NoteRenderer
                   value={editContent}
-                  onChange={(e) => setEditContent(e.target.value)}
-                  placeholder="Write your notes, key patterns, edge cases, complexity takeaways, or code snippets here..."
-                  className="glass-input notes-body-textarea"
+                  title={editTitle || activeNote.title}
+                  parsed={parsedActiveNote}
                 />
-              </div>
-            </div>
+              ) : (
+                <NoteEditor
+                  id="active-note-body"
+                  ariaLabel="Notes content"
+                  value={editContent}
+                  onChange={setEditContent}
+                  onBlur={flushPendingEdit}
+                  textareaRef={editorTextareaRef}
+                />
+              )}
+            </>
           ) : null}
         </section>
+
+        {/* RIGHT COLUMN / TOP CHIPS: Table of Contents */}
+        {showToc && <NoteToc items={parsedActiveNote.toc} />}
       </div>
     </div>
   );

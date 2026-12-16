@@ -13,9 +13,9 @@ import Settings from './pages/Settings';
 import Companies from './pages/Companies';
 import CompanyDetail from './pages/CompanyDetail';
 import Stats from './pages/Stats';
-import Notes from './pages/Notes';
 import { AlertCircle, CheckCircle, Info } from 'lucide-react';
 
+const Notes = lazy(() => import('./pages/Notes'));
 const SystemDesign = lazy(() => import('./pages/SystemDesign'));
 
 export default function App() {
@@ -51,7 +51,14 @@ export default function App() {
           <Route path="/companies" element={<Companies />} />
           <Route path="/companies/:slug" element={<CompanyDetail />} />
           <Route path="/stats" element={<Stats />} />
-          <Route path="/notes" element={<Notes />} />
+          <Route
+            path="/notes"
+            element={
+              <Suspense fallback={<div className="glass-card skeleton" style={{ height: '420px', borderRadius: 'var(--radius-card)' }} />}>
+                <Notes />
+              </Suspense>
+            }
+          />
           {FEATURES.systemDesign && (
             <>
               <Route
