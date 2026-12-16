@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../context/AppContext';
-import ChainlineLogo from './ChainlineLogo';
+import BrandMark from './BrandMark';
 import { 
   Flame, 
   CheckCircle2, 
@@ -246,7 +246,7 @@ export default function AuthView({ isOpen, onClose, initialTab = 'signin' }) {
         {/* LEFT / HEADER HALF: Logo, Heading "Solve 300, in order.", preview cards */}
         <div className="auth-hero-half">
           <div className="auth-brand-row">
-            <ChainlineLogo size={32} showText={true} />
+            <BrandMark size={32} showText={true} />
           </div>
 
           <div>

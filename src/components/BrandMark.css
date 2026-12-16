@@ -1,0 +1,47 @@
+/* Scoped EdgeCase BrandMark theme tokens & styles */
+.brand-mark {
+  --brand-tile: #1E1B4B;
+  --brand-glyph: #FFFFFF;
+  --brand-node: #A5B4FC;
+  --brand-ring: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+[data-theme='light'] .brand-mark {
+  --brand-tile: #1E1B4B;
+  --brand-glyph: #FFFFFF;
+  --brand-node: #A5B4FC;
+  --brand-ring: transparent;
+}
+
+[data-theme='evening'] .brand-mark {
+  --brand-tile: #2D1F4E;
+  --brand-glyph: #FFF3E8;
+  --brand-node: #FFC38A;
+  --brand-ring: rgba(255, 255, 255, 0.22);
+}
+
+[data-theme='dark'] .brand-mark {
+  --brand-tile: #1A2142;
+  --brand-glyph: #FFFFFF;
+  --brand-node: #A5A6FF;
+  --brand-ring: rgba(255, 255, 255, 0.16);
+}
+
+.brand-mark-svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.brand-wordmark {
+  font-family: var(--font-sans);
+  font-weight: 700;
+  font-size: 1.15rem;
+  letter-spacing: -0.01em;
+  color: var(--text-color);
+  line-height: 1.5;
+  white-space: nowrap;
+}

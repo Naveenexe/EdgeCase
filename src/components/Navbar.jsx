@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
-import ChainlineLogo from './ChainlineLogo';
+import BrandMark from './BrandMark';
 import { 
   Flame, 
   Sun, 
@@ -432,7 +432,7 @@ export default function Navbar({ onOpenAuth }) {
       <div className={`topbar-pill ${isScrolled ? 'is-scrolled' : ''}`}>
         {/* Brand Link */}
         <Link to="/" style={{ display: 'inline-flex', alignItems: 'center' }}>
-          <ChainlineLogo size={28} showText={true} />
+          <BrandMark size={28} showText={true} />
         </Link>
 
         {/* Central Navigation Pills (Desktop only, hidden on mobile) */}
