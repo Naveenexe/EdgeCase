@@ -11,11 +11,15 @@ import {
   ChevronRight,
   HelpCircle,
   NotebookPen,
-  Check
+  Check,
+  Eye,
+  Pencil
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import MermaidDiagram from './MermaidDiagram';
 import { loadSdNotesMap, saveSdModuleNote } from './sdStorage';
+import NoteRenderer from '../notes/NoteRenderer';
+import NoteEditor from '../notes/NoteEditor';
 
 const moduleContentCache = new Map();
 
@@ -84,8 +88,13 @@ export default function ModuleReader({
 
   // Personal note state for active module + user
   const [noteText, setNoteText] = useState(() => (slug ? loadSdNotesMap(user)[slug] || '' : ''));
+  const [noteViewMode, setNoteViewMode] = useState(() => {
+    const initial = slug ? loadSdNotesMap(user)[slug] || '' : '';
+    return initial.trim() ? 'preview' : 'edit';
+  });
   const [noteSaveState, setNoteSaveState] = useState('saved'); // 'saved' | 'saving'
   const noteDirtyRef = useRef(false);
+  const noteTextareaRef = useRef(null);
   const latestNoteContextRef = useRef({ user, slug, noteText });
 
   useEffect(() => {
@@ -140,7 +149,9 @@ export default function ModuleReader({
     if (!slug) return;
     noteDirtyRef.current = false;
     const savedMap = loadSdNotesMap(user);
-    setNoteText(savedMap[slug] || '');
+    const initial = savedMap[slug] || '';
+    setNoteText(initial);
+    setNoteViewMode(initial.trim() ? 'preview' : 'edit');
     setNoteSaveState('saved');
   }, [slug, userKey]);
 
@@ -168,9 +179,9 @@ export default function ModuleReader({
     };
   }, [noteText, slug, userKey]);
 
-  const handleNoteChange = (e) => {
+  const handleNoteChange = (nextValue) => {
     noteDirtyRef.current = true;
-    setNoteText(e.target.value);
+    setNoteText(typeof nextValue === 'string' ? nextValue : nextValue?.target?.value ?? '');
   };
 
   const handleNoteBlur = () => {
@@ -352,24 +363,62 @@ export default function ModuleReader({
                 </div>
               </div>
 
-              <div className="sd-notes-meta">
+              <div className="sd-notes-meta" style={{ flexWrap: 'wrap' }}>
                 <span className={`sd-save-badge ${noteSaveState === 'saved' ? 'is-saved' : 'is-saving'}`}>
                   {noteSaveState === 'saved' ? <Check size={13} /> : null}
                   <span>{noteSaveState === 'saved' ? 'Saved' : 'Saving...'}</span>
                 </span>
                 <span className="sd-notes-char-count">{noteText.length} chars</span>
+
+                <div className="nv-mode-switch" role="tablist" aria-label="Personal notes view mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={noteViewMode === 'preview'}
+                    onClick={() => {
+                      handleNoteBlur();
+                      setNoteViewMode('preview');
+                    }}
+                    className={`nv-mode-btn ${noteViewMode === 'preview' ? 'is-active' : ''}`}
+                  >
+                    <Eye size={13} />
+                    <span>Preview</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={noteViewMode === 'edit'}
+                    onClick={() => {
+                      setNoteViewMode('edit');
+                      requestAnimationFrame(() => noteTextareaRef.current?.focus());
+                    }}
+                    className={`nv-mode-btn ${noteViewMode === 'edit' ? 'is-active' : ''}`}
+                  >
+                    <Pencil size={13} />
+                    <span>Edit</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            <textarea
-              id={`sd-note-${slug}`}
-              aria-label={`Personal notes for ${module.title}`}
-              value={noteText}
-              onChange={handleNoteChange}
-              onBlur={handleNoteBlur}
-              placeholder="Write your own summary, Spring Boot takeaways, or interview reminders for this module..."
-              className="glass-input sd-notes-textarea"
-            />
+            {noteViewMode === 'preview' ? (
+              <NoteRenderer
+                value={noteText}
+                title={module.title}
+                compact={true}
+              />
+            ) : (
+              <NoteEditor
+                id={`sd-note-${slug}`}
+                ariaLabel={`Personal notes for ${module.title}`}
+                value={noteText}
+                onChange={handleNoteChange}
+                onBlur={handleNoteBlur}
+                placeholder="Write your own summary, Spring Boot takeaways, or interview reminders for this module..."
+                compact={true}
+                textareaRef={noteTextareaRef}
+              />
+            )}
           </section>
 
           {/* Bottom Mark as Read + Previous / Next Footer */}
