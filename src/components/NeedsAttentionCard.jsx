@@ -71,14 +71,14 @@ export default function NeedsAttentionCard() {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <AlertCircle size={18} color="var(--accent)" />
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-color)', margin: 0 }}>
+          <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)', margin: 0 }}>
             Needs Attention
           </h3>
         </div>
         <Link 
           to="/stats" 
           style={{ 
-            fontSize: '0.8rem', 
+            fontSize: 'var(--text-sm)', 
             fontWeight: 600, 
             color: 'var(--accent)', 
             display: 'flex', 
@@ -111,23 +111,23 @@ export default function NeedsAttentionCard() {
               }}
             >
               <div style={{ minWidth: 0, flex: '1 1 200px' }}>
-                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-color)', marginBottom: '4px' }}>
+                <div style={{ fontWeight: 700, fontSize: 'var(--text-base)', color: 'var(--text-color)', marginBottom: '4px' }}>
                   {ch.order}. {ch.name}
                 </div>
                 {/* Reason chips */}
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                   {ch.mistakeCount > 0 && (
-                    <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: 'var(--radius-pill)', background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444', fontWeight: 600 }}>
+                    <span style={{ fontSize: 'var(--text-xs)', padding: '2px 8px', borderRadius: 'var(--radius-pill)', background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444', fontWeight: 600 }}>
                       {ch.mistakeCount} {ch.mistakeCount === 1 ? 'mistake' : 'mistakes'}
                     </span>
                   )}
                   {ch.forgotCount > 0 && (
-                    <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: 'var(--radius-pill)', background: 'rgba(245, 158, 11, 0.12)', color: 'var(--revisit-color)', fontWeight: 600 }}>
+                    <span style={{ fontSize: 'var(--text-xs)', padding: '2px 8px', borderRadius: 'var(--radius-pill)', background: 'rgba(245, 158, 11, 0.12)', color: 'var(--revisit-color)', fontWeight: 600 }}>
                       {ch.forgotCount} forgot
                     </span>
                   )}
                   {ch.slowCount > 0 && (
-                    <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: 'var(--radius-pill)', background: 'rgba(59, 130, 246, 0.12)', color: '#3b82f6', fontWeight: 600 }}>
+                    <span style={{ fontSize: 'var(--text-xs)', padding: '2px 8px', borderRadius: 'var(--radius-pill)', background: 'rgba(59, 130, 246, 0.12)', color: '#3b82f6', fontWeight: 600 }}>
                       {ch.slowCount} slow
                     </span>
                   )}
@@ -137,7 +137,7 @@ export default function NeedsAttentionCard() {
               <Link 
                 to={`/roadmap#${ch.id}`}
                 className="btn-secondary"
-                style={{ padding: '6px 12px', fontSize: '0.8rem', minHeight: '36px', whiteSpace: 'nowrap' }}
+                style={{ padding: '6px 12px', fontSize: 'var(--text-sm)', minHeight: '36px', whiteSpace: 'nowrap' }}
               >
                 Open chapter
               </Link>
@@ -146,14 +146,14 @@ export default function NeedsAttentionCard() {
         </div>
       ) : (
         <div style={{ textAlign: 'center', padding: '16px 8px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0, maxWidth: '280px', lineHeight: 1.5 }}>
+          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', margin: 0, maxWidth: '280px', lineHeight: 1.5 }}>
             Solve a few questions and your weak spots will show here.
           </p>
           {nextUp && (
             <button 
               onClick={() => navigate(`/question/${nextUp.seq}`)} 
               className="btn-secondary"
-              style={{ fontSize: '0.825rem', padding: '6px 14px', minHeight: '38px' }}
+              style={{ fontSize: 'var(--text-sm)', padding: '6px 14px', minHeight: '38px' }}
             >
               Start Next Up
             </button>

@@ -429,8 +429,8 @@ export default function Question() {
   if (!question) {
     return (
       <div className="glass-card" style={{ textAlign: 'center', padding: '3rem', margin: '3rem auto', maxWidth: '540px' }}>
-        <h2 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '0.5rem' }}>Question not found</h2>
-        <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem', fontSize: '0.9rem' }}>
+        <h2 style={{ fontSize: 'var(--text-xl)', fontWeight: 700, marginBottom: '0.5rem' }}>Question not found</h2>
+        <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem', fontSize: 'var(--text-base)' }}>
           Sequence #{seq} does not exist in the roadmap.
         </p>
         <Link to="/roadmap" className="btn-primary" style={{ display: 'inline-flex', minHeight: '44px' }}>
@@ -560,7 +560,7 @@ export default function Question() {
             }}>
               <div style={{ 
                 fontFamily: 'var(--font-mono)', 
-                fontSize: '0.8rem', 
+                fontSize: 'var(--text-sm)', 
                 fontWeight: 600, 
                 color: 'var(--text-muted)',
                 letterSpacing: '0.04em'
@@ -574,11 +574,11 @@ export default function Question() {
             </div>
 
             <div>
-              <div className="question-chapter-label" style={{ fontSize: '0.825rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '0.25rem' }}>
+              <div className="question-chapter-label" style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '0.25rem' }}>
                 {chapter ? chapter.name : `Chapter ${question.chapter}`}
               </div>
               <h1 className="question-title-heading" style={{ 
-                fontSize: '1.65rem', 
+                fontSize: 'var(--text-2xl)', 
                 fontWeight: 700, 
                 lineHeight: 1.25, 
                 letterSpacing: '-0.02em', 
@@ -595,7 +595,7 @@ export default function Question() {
             display: 'flex',
             flexDirection: 'column',
             gap: '0.65rem',
-            fontSize: '0.85rem',
+            fontSize: 'var(--text-sm)',
             width: '100%',
             boxSizing: 'border-box'
           }}>
@@ -628,7 +628,7 @@ export default function Question() {
               )}
             </div>
 
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.825rem', lineHeight: 1.45, margin: 0 }}>
+            <p style={{ color: 'var(--text-muted)', fontSize: 'var(--text-sm)', lineHeight: 1.45, margin: 0 }}>
               <strong style={{ color: 'var(--text-color)' }}>Why it follows: </strong>
               {richSolution?.whyNext || `Directly reinforces algorithmic techniques from #${buildsOnQuestion ? buildsOnQuestion.seq : 'core concepts'}.`}
             </p>
@@ -645,7 +645,7 @@ export default function Question() {
               width: '100%',
               boxSizing: 'border-box'
             }}>
-              <span style={{ fontSize: '0.825rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+              <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-muted)' }}>
                 Asked at:
               </span>
               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
@@ -663,11 +663,11 @@ export default function Question() {
               href={`https://leetcode.com/problems/${question.slug}/`}
               target="_blank"
               rel="noopener noreferrer"
-              className="btn-secondary question-leetcode-btn"
+              className="btn-primary question-leetcode-btn"
               style={{ 
                 width: '100%', 
                 minHeight: '48px', 
-                fontSize: '0.925rem',
+                fontSize: 'var(--text-base)',
                 justifyContent: 'center',
                 gap: '0.5rem'
               }}
@@ -675,6 +675,14 @@ export default function Question() {
               <span>Open on LeetCode</span>
               <ExternalLink size={16} />
             </a>
+
+            {/* Solve timer sits right under the LeetCode button (keyed by seq) */}
+            <SolveTimer 
+              key={seq}
+              seq={seq} 
+              difficulty={question.difficulty} 
+              isDone={currentStatus === 'done'}
+            />
 
             {/* Row with status dropdown and Mistake button side by side */}
             <div className="question-status-mistake-row" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', width: '100%' }}>
@@ -696,7 +704,7 @@ export default function Question() {
                     minHeight: '48px',
                     height: '48px',
                     padding: '0.5rem 0.85rem',
-                    fontSize: '0.85rem',
+                    fontSize: 'var(--text-sm)',
                     fontWeight: 600,
                     justifyContent: 'space-between',
                     borderRadius: 'var(--radius-pill)',
@@ -773,7 +781,7 @@ export default function Question() {
                     {/* Date picker for Revisit (quick picks: tomorrow, 3 days, 1 week) per Bug 1 #2 */}
                     {(desktopRevisitOpen || currentStatus === 'revisit') && (
                       <div className="status-portal-revisit-section">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--revisit-color)', fontWeight: 600, fontSize: '0.8rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--revisit-color)', fontWeight: 600, fontSize: 'var(--text-sm)' }}>
                           <Clock size={14} />
                           <span>Select due date:</span>
                         </div>
@@ -785,7 +793,7 @@ export default function Question() {
                             handleStatusChange('revisit', e.target.value);
                           }}
                           className="glass-input"
-                          style={{ width: '100%', height: '38px', fontSize: '14px', borderRadius: 'var(--radius-inner)', padding: '0 8px' }}
+                          style={{ width: '100%', height: '38px', fontSize: 'var(--text-sm)', borderRadius: 'var(--radius-inner)', padding: '0 8px' }}
                         />
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
                           <button
@@ -795,7 +803,7 @@ export default function Question() {
                               setStatusDropdownOpen(false);
                             }}
                             className="btn-secondary"
-                            style={{ height: '34px', minHeight: '34px', fontSize: '0.78rem', padding: '0 4px', justifyContent: 'center' }}
+                            style={{ height: '34px', minHeight: '34px', fontSize: 'var(--text-xs)', padding: '0 4px', justifyContent: 'center' }}
                           >
                             Tomorrow
                           </button>
@@ -806,7 +814,7 @@ export default function Question() {
                               setStatusDropdownOpen(false);
                             }}
                             className="btn-secondary"
-                            style={{ height: '34px', minHeight: '34px', fontSize: '0.78rem', padding: '0 4px', justifyContent: 'center' }}
+                            style={{ height: '34px', minHeight: '34px', fontSize: 'var(--text-xs)', padding: '0 4px', justifyContent: 'center' }}
                           >
                             3 days
                           </button>
@@ -817,7 +825,7 @@ export default function Question() {
                               setStatusDropdownOpen(false);
                             }}
                             className="btn-secondary"
-                            style={{ height: '34px', minHeight: '34px', fontSize: '0.78rem', padding: '0 4px', justifyContent: 'center' }}
+                            style={{ height: '34px', minHeight: '34px', fontSize: 'var(--text-xs)', padding: '0 4px', justifyContent: 'center' }}
                           >
                             1 week
                           </button>
@@ -826,7 +834,7 @@ export default function Question() {
                           type="button"
                           onClick={() => setStatusDropdownOpen(false)}
                           className="btn-primary"
-                          style={{ width: '100%', height: '36px', minHeight: '36px', fontSize: '0.825rem', fontWeight: 700, justifyContent: 'center' }}
+                          style={{ width: '100%', height: '36px', minHeight: '36px', fontSize: 'var(--text-sm)', fontWeight: 700, justifyContent: 'center' }}
                         >
                           Done
                         </button>
@@ -847,7 +855,7 @@ export default function Question() {
                   minHeight: '48px',
                   height: '48px',
                   padding: '0.5rem 0.85rem',
-                  fontSize: '0.85rem',
+                  fontSize: 'var(--text-sm)',
                   borderColor: isMistake ? '#EF4444' : 'var(--glass-border)',
                   background: isMistake ? 'rgba(239, 68, 68, 0.15)' : 'var(--glass-surface)',
                   color: isMistake ? '#EF4444' : 'var(--text-muted)',
@@ -918,7 +926,7 @@ export default function Question() {
                   {/* If currentStatus is revisit, render date picker inside sheet (SRS 1.0 FR-19) */}
                   {currentStatus === 'revisit' && (
                     <div className="status-sheet-revisit-picker">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--revisit-color)', fontWeight: 600, fontSize: '0.85rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--revisit-color)', fontWeight: 600, fontSize: 'var(--text-sm)' }}>
                         <Clock size={16} />
                         <span>Select Due Date:</span>
                       </div>
@@ -933,15 +941,15 @@ export default function Question() {
                         style={{ width: '100%', height: '48px', fontSize: '16px', borderRadius: 'var(--radius-inner)', padding: '0 12px' }}
                       />
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
-                        <button type="button" onClick={() => handleQuickRevisit(1)} className="btn-secondary" style={{ height: '44px', minHeight: '44px', fontSize: '0.85rem', justifyContent: 'center' }}>+1 Day</button>
-                        <button type="button" onClick={() => handleQuickRevisit(3)} className="btn-secondary" style={{ height: '44px', minHeight: '44px', fontSize: '0.85rem', justifyContent: 'center' }}>+3 Days</button>
-                        <button type="button" onClick={() => handleQuickRevisit(7)} className="btn-secondary" style={{ height: '44px', minHeight: '44px', fontSize: '0.85rem', justifyContent: 'center' }}>+7 Days</button>
+                        <button type="button" onClick={() => handleQuickRevisit(1)} className="btn-secondary" style={{ height: '44px', minHeight: '44px', fontSize: 'var(--text-sm)', justifyContent: 'center' }}>+1 Day</button>
+                        <button type="button" onClick={() => handleQuickRevisit(3)} className="btn-secondary" style={{ height: '44px', minHeight: '44px', fontSize: 'var(--text-sm)', justifyContent: 'center' }}>+3 Days</button>
+                        <button type="button" onClick={() => handleQuickRevisit(7)} className="btn-secondary" style={{ height: '44px', minHeight: '44px', fontSize: 'var(--text-sm)', justifyContent: 'center' }}>+7 Days</button>
                       </div>
                       <button
                         type="button"
                         onClick={() => setStatusDropdownOpen(false)}
                         className="btn-primary"
-                        style={{ width: '100%', height: '48px', minHeight: '48px', marginTop: '4px', fontSize: '0.9rem', fontWeight: 700, justifyContent: 'center' }}
+                        style={{ width: '100%', height: '48px', minHeight: '48px', marginTop: '4px', fontSize: 'var(--text-base)', fontWeight: 700, justifyContent: 'center' }}
                       >
                         Done
                       </button>
@@ -964,7 +972,7 @@ export default function Question() {
                 justifyContent: 'space-between',
                 flexWrap: 'wrap',
                 gap: '0.5rem',
-                fontSize: '0.8rem'
+                fontSize: 'var(--text-sm)'
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--revisit-color)', fontWeight: 600 }}>
                   <Clock size={14} />
@@ -981,16 +989,16 @@ export default function Question() {
                   />
                 </div>
                 <div style={{ display: 'flex', gap: '0.35rem' }}>
-                  <button type="button" onClick={() => handleQuickRevisit(1)} className="btn-secondary" style={{ fontSize: '0.78rem', padding: '0.2rem 0.6rem', minHeight: '36px' }}>+1d</button>
-                  <button type="button" onClick={() => handleQuickRevisit(3)} className="btn-secondary" style={{ fontSize: '0.78rem', padding: '0.2rem 0.6rem', minHeight: '36px' }}>+3d</button>
-                  <button type="button" onClick={() => handleQuickRevisit(7)} className="btn-secondary" style={{ fontSize: '0.78rem', padding: '0.2rem 0.6rem', minHeight: '36px' }}>+7d</button>
+                  <button type="button" onClick={() => handleQuickRevisit(1)} className="btn-secondary" style={{ fontSize: 'var(--text-xs)', padding: '0.2rem 0.6rem', minHeight: '36px' }}>+1d</button>
+                  <button type="button" onClick={() => handleQuickRevisit(3)} className="btn-secondary" style={{ fontSize: 'var(--text-xs)', padding: '0.2rem 0.6rem', minHeight: '36px' }}>+3d</button>
+                  <button type="button" onClick={() => handleQuickRevisit(7)} className="btn-secondary" style={{ fontSize: 'var(--text-xs)', padding: '0.2rem 0.6rem', minHeight: '36px' }}>+7d</button>
                 </div>
               </div>
             )}
 
             {/* Remind on Done Checkbox */}
             {currentStatus === 'done' && (
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '0 4px' }}>
+              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', padding: '0 4px' }}>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
@@ -1008,7 +1016,7 @@ export default function Question() {
 
         </div>
 
-        {/* RIGHT 7 COLUMNS: Button Row + Dynamic Panels (Approach/Code/Hints) + Timer at bottom */}
+        {/* RIGHT 7 COLUMNS: Button Row + Dynamic Panels (Approach/Code/Hints) */}
         <div className="question-col-7" style={{
           gridColumn: 'span 7',
           display: 'flex',
@@ -1161,7 +1169,7 @@ export default function Question() {
                 textAlign: 'center',
                 gap: '16px',
                 width: '100%',
-                padding: '0'
+                margin: 'auto 0'
               }}>
                 <div style={{
                   width: 52,
@@ -1177,34 +1185,14 @@ export default function Question() {
                   <Sparkles size={26} />
                 </div>
                 <div style={{ maxWidth: '420px' }}>
-                  <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-color)', marginBottom: '0.35rem' }}>
-                    Solution Guidance
+                  <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)', marginBottom: '0.35rem' }}>
+                    Stuck on this one?
                   </h3>
-                  <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', lineHeight: 1.55, margin: 0 }}>
-                    Select an option above to inspect hints, approach, or code.
+                  <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', lineHeight: 1.55, margin: 0 }}>
+                    Try it yourself first, then start with Hint 1. The full approach and code are there when you need them.
                   </p>
                 </div>
 
-                <div className="guidance-buttons-group" style={{ display: 'flex', flexDirection: 'column', gap: '12px', width: '100%', marginTop: '4px' }}>
-                  <button
-                    type="button"
-                    onClick={() => handleHintClick(1)}
-                    className="btn-primary"
-                    style={{ width: '100%', height: '48px', minHeight: '48px', fontSize: '0.9rem', fontWeight: 700, justifyContent: 'center', gap: '0.5rem' }}
-                  >
-                    <Lightbulb size={16} />
-                    <span>Reveal Hint 1</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCodeClick}
-                    className="btn-secondary"
-                    style={{ width: '100%', height: '48px', minHeight: '48px', fontSize: '0.9rem', fontWeight: 700, justifyContent: 'center', gap: '0.5rem' }}
-                  >
-                    <Code2 size={16} />
-                    <span>Go Straight to Code</span>
-                  </button>
-                </div>
               </div>
             )}
 
@@ -1224,11 +1212,11 @@ export default function Question() {
                       transition: 'all 150ms ease'
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-color)', fontWeight: 700, fontSize: '0.875rem', marginBottom: '0.45rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-color)', fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: '0.45rem' }}>
                       <Lightbulb size={16} color="var(--accent)" />
                       <span>Hint 1: Conceptual Nudge</span>
                     </div>
-                    <p style={{ fontSize: '0.925rem', color: 'var(--text-color)', lineHeight: 1.55 }}>
+                    <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-color)', lineHeight: 1.55 }}>
                       {hints[0]}
                     </p>
                   </div>
@@ -1247,11 +1235,11 @@ export default function Question() {
                       transition: 'all 150ms ease'
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-color)', fontWeight: 700, fontSize: '0.875rem', marginBottom: '0.45rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-color)', fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: '0.45rem' }}>
                       <Lightbulb size={16} color="var(--accent)" />
                       <span>Hint 2: Pattern Identification</span>
                     </div>
-                    <p style={{ fontSize: '0.925rem', color: 'var(--text-color)', lineHeight: 1.55 }}>
+                    <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-color)', lineHeight: 1.55 }}>
                       {hints[1]}
                     </p>
                   </div>
@@ -1270,11 +1258,11 @@ export default function Question() {
                       transition: 'all 150ms ease'
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-color)', fontWeight: 700, fontSize: '0.875rem', marginBottom: '0.45rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-color)', fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: '0.45rem' }}>
                       <Lightbulb size={16} color="var(--accent)" />
                       <span>Hint 3: Invariant & State Formulation</span>
                     </div>
-                    <p style={{ fontSize: '0.925rem', color: 'var(--text-color)', lineHeight: 1.55 }}>
+                    <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-color)', lineHeight: 1.55 }}>
                       {hints[2]}
                     </p>
                   </div>
@@ -1288,7 +1276,7 @@ export default function Question() {
                         type="button"
                         onClick={() => handleHintClick(2)}
                         className="btn-primary"
-                        style={{ fontSize: '0.85rem', padding: '0.5rem 1rem', minHeight: '44px', gap: '0.4rem' }}
+                        style={{ fontSize: 'var(--text-sm)', padding: '0.5rem 1rem', minHeight: '44px', gap: '0.4rem' }}
                       >
                         <span>Reveal Hint 2</span>
                         <ArrowRight size={14} />
@@ -1299,7 +1287,7 @@ export default function Question() {
                         type="button"
                         onClick={() => handleHintClick(3)}
                         className="btn-primary"
-                        style={{ fontSize: '0.85rem', padding: '0.5rem 1rem', minHeight: '44px', gap: '0.4rem' }}
+                        style={{ fontSize: 'var(--text-sm)', padding: '0.5rem 1rem', minHeight: '44px', gap: '0.4rem' }}
                       >
                         <span>Reveal Hint 3</span>
                         <ArrowRight size={14} />
@@ -1336,7 +1324,7 @@ export default function Question() {
                       background: approachSubTab === 'brute' ? 'var(--accent)' : 'transparent',
                       color: approachSubTab === 'brute' ? 'var(--accent-text)' : 'var(--text-color)',
                       fontWeight: 700,
-                      fontSize: '0.85rem',
+                      fontSize: 'var(--text-sm)',
                       cursor: 'pointer',
                       transition: 'all 150ms ease'
                     }}
@@ -1355,7 +1343,7 @@ export default function Question() {
                       background: approachSubTab === 'optimal' ? 'var(--accent)' : 'transparent',
                       color: approachSubTab === 'optimal' ? 'var(--accent-text)' : 'var(--text-color)',
                       fontWeight: 700,
-                      fontSize: '0.85rem',
+                      fontSize: 'var(--text-sm)',
                       cursor: 'pointer',
                       transition: 'all 150ms ease'
                     }}
@@ -1371,7 +1359,7 @@ export default function Question() {
                     borderRadius: 'var(--radius-pill)',
                     background: 'var(--glass-surface)',
                     border: '1px solid var(--glass-border)',
-                    fontSize: '0.85rem',
+                    fontSize: 'var(--text-sm)',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '0.45rem'
@@ -1387,7 +1375,7 @@ export default function Question() {
                     borderRadius: 'var(--radius-pill)',
                     background: 'var(--glass-surface)',
                     border: '1px solid var(--glass-border)',
-                    fontSize: '0.85rem',
+                    fontSize: 'var(--text-sm)',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '0.45rem'
@@ -1406,7 +1394,7 @@ export default function Question() {
                     borderRadius: 'var(--radius-inner)',
                     background: 'rgba(245, 158, 11, 0.12)',
                     border: '1px solid rgba(245, 158, 11, 0.35)',
-                    fontSize: '0.875rem',
+                    fontSize: 'var(--text-sm)',
                     color: 'var(--text-color)',
                     lineHeight: 1.5
                   }}>
@@ -1417,10 +1405,10 @@ export default function Question() {
 
                 {/* Core Idea */}
                 <div>
-                  <h4 style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem' }}>
+                  <h4 style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.45rem' }}>
                     Core Idea
                   </h4>
-                  <p style={{ fontSize: '0.95rem', color: 'var(--text-color)', lineHeight: 1.6 }}>
+                  <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-color)', lineHeight: 1.6 }}>
                     {approachData?.idea}
                   </p>
                 </div>
@@ -1428,10 +1416,10 @@ export default function Question() {
                 {/* Algorithmic Steps */}
                 {approachData?.steps && approachData.steps.length > 0 && (
                   <div>
-                    <h4 style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.5rem' }}>
+                    <h4 style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.5rem' }}>
                       Algorithmic Steps
                     </h4>
-                    <ol style={{ paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.45rem', fontSize: '0.9rem', color: 'var(--text-color)', lineHeight: 1.55 }}>
+                    <ol style={{ paddingLeft: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.45rem', fontSize: 'var(--text-base)', color: 'var(--text-color)', lineHeight: 1.55 }}>
                       {approachData.steps.map((st, idx) => (
                         <li key={idx}>{st}</li>
                       ))}
@@ -1448,7 +1436,7 @@ export default function Question() {
                       setActivePanel('code');
                     }}
                     className="btn-primary"
-                    style={{ fontSize: '0.85rem', padding: '0.5rem 1.1rem', minHeight: '44px' }}
+                    style={{ fontSize: 'var(--text-sm)', padding: '0.5rem 1.1rem', minHeight: '44px' }}
                   >
                     <span>View Solution Code</span>
                     <ArrowRight size={14} />
@@ -1483,7 +1471,7 @@ export default function Question() {
                       background: codeSubTab === 'brute' ? 'var(--accent)' : 'transparent',
                       color: codeSubTab === 'brute' ? 'var(--accent-text)' : 'var(--text-color)',
                       fontWeight: 700,
-                      fontSize: '0.85rem',
+                      fontSize: 'var(--text-sm)',
                       cursor: 'pointer',
                       transition: 'all 150ms ease'
                     }}
@@ -1502,7 +1490,7 @@ export default function Question() {
                       background: codeSubTab === 'optimal' ? 'var(--accent)' : 'transparent',
                       color: codeSubTab === 'optimal' ? 'var(--accent-text)' : 'var(--text-color)',
                       fontWeight: 700,
-                      fontSize: '0.85rem',
+                      fontSize: 'var(--text-sm)',
                       cursor: 'pointer',
                       transition: 'all 150ms ease'
                     }}
@@ -1527,7 +1515,7 @@ export default function Question() {
                       style={{
                         padding: '6px 14px',
                         minHeight: '38px',
-                        fontSize: '0.8rem',
+                        fontSize: 'var(--text-sm)',
                         fontWeight: 700,
                         border: 'none',
                         borderRadius: 'var(--radius-pill)',
@@ -1545,7 +1533,7 @@ export default function Question() {
                       style={{
                         padding: '6px 14px',
                         minHeight: '38px',
-                        fontSize: '0.8rem',
+                        fontSize: 'var(--text-sm)',
                         fontWeight: 700,
                         border: 'none',
                         borderRadius: 'var(--radius-pill)',
@@ -1566,7 +1554,7 @@ export default function Question() {
                     className="btn-secondary"
                     style={{ 
                       padding: '6px 14px', 
-                      fontSize: '0.8rem', 
+                      fontSize: 'var(--text-sm)', 
                       gap: '0.35rem', 
                       borderRadius: 'var(--radius-pill)',
                       minHeight: '38px' 
@@ -1585,7 +1573,7 @@ export default function Question() {
                     borderRadius: 'var(--radius-pill)',
                     background: 'var(--glass-surface)',
                     border: '1px solid var(--glass-border)',
-                    fontSize: '0.78rem',
+                    fontSize: 'var(--text-xs)',
                     fontFamily: 'var(--font-mono)'
                   }}>
                     Time: {codeData?.time || 'O(n)'}
@@ -1595,7 +1583,7 @@ export default function Question() {
                     borderRadius: 'var(--radius-pill)',
                     background: 'var(--glass-surface)',
                     border: '1px solid var(--glass-border)',
-                    fontSize: '0.78rem',
+                    fontSize: 'var(--text-xs)',
                     fontFamily: 'var(--font-mono)'
                   }}>
                     Space: {codeData?.space || 'O(1)'}
@@ -1615,7 +1603,7 @@ export default function Question() {
                     margin: 0,
                     padding: '16px',
                     fontFamily: 'var(--font-code)',
-                    fontSize: '13px',
+                    fontSize: 'var(--text-sm)',
                     lineHeight: '20px',
                     overflowX: 'auto',
                     whiteSpace: 'pre',
@@ -1633,14 +1621,6 @@ export default function Question() {
             )}
 
           </div>
-
-          {/* SECTION C.2: Solve Timer Card at bottom of right column (Part 3 & Part 5, keyed by seq) */}
-          <SolveTimer 
-            key={seq}
-            seq={seq} 
-            difficulty={question.difficulty} 
-            isDone={currentStatus === 'done'}
-          />
 
         </div>
 
@@ -1665,10 +1645,10 @@ export default function Question() {
           className="question-notes-toggle-header"
         >
           <FileText size={18} color="var(--accent)" style={{ flexShrink: 0 }} />
-          <span style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-color)' }}>
+          <span style={{ fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--text-color)' }}>
             Personal Notes
           </span>
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: 'auto', flexShrink: 0 }}>
+          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginLeft: 'auto', flexShrink: 0 }}>
             {notesSaved ? 'Saved' : 'Saving...'}
           </span>
           <span 
@@ -1684,7 +1664,7 @@ export default function Question() {
           <div id="question-notes-body" className="question-notes-body" style={{ width: '100%', paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <Suspense fallback={<div className="skeleton" style={{ height: '140px', borderRadius: 'var(--radius-inner)' }} />}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+                <span style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
                   {notes.length}/{QUESTION_NOTES_MAX} characters
                 </span>
 
@@ -1749,7 +1729,7 @@ export default function Question() {
             type="button"
             onClick={() => navigate(`/question/${prevQuestion.seq}`)}
             className="btn-secondary"
-            style={{ width: '100%', minHeight: '48px', padding: '0.6rem 0.85rem', fontSize: '0.85rem', gap: '0.4rem', justifyContent: 'center' }}
+            style={{ width: '100%', minHeight: '48px', padding: '0.6rem 0.85rem', fontSize: 'var(--text-sm)', gap: '0.4rem', justifyContent: 'center' }}
             title={`Previous: #${prevQuestion.seq} ${prevQuestion.title}`}
           >
             <ChevronLeft size={16} />
@@ -1766,7 +1746,7 @@ export default function Question() {
             type="button"
             onClick={() => navigate(`/question/${nextQuestion.seq}`)}
             className="btn-primary"
-            style={{ width: '100%', minHeight: '48px', padding: '0.6rem 0.85rem', fontSize: '0.85rem', gap: '0.4rem', justifyContent: 'center' }}
+            style={{ width: '100%', minHeight: '48px', padding: '0.6rem 0.85rem', fontSize: 'var(--text-sm)', gap: '0.4rem', justifyContent: 'center' }}
             title={`Next: #${nextQuestion.seq} ${nextQuestion.title}`}
           >
             <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -1802,7 +1782,7 @@ export default function Question() {
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <Clock size={18} color="var(--accent)" style={{ flexShrink: 0 }} />
-            <span style={{ fontSize: '0.925rem', fontWeight: 700, color: 'var(--text-color)' }}>
+            <span style={{ fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--text-color)' }}>
               That took a while. Add it to Revisit?
             </span>
           </div>
@@ -1811,7 +1791,7 @@ export default function Question() {
               type="button"
               onClick={handleSlowNo}
               className="btn-secondary"
-              style={{ minHeight: '38px', height: '38px', padding: '0 16px', fontSize: '0.85rem' }}
+              style={{ minHeight: '38px', height: '38px', padding: '0 16px', fontSize: 'var(--text-sm)' }}
             >
               No
             </button>
@@ -1819,7 +1799,7 @@ export default function Question() {
               type="button"
               onClick={handleSlowYes}
               className="btn-primary"
-              style={{ minHeight: '38px', height: '38px', padding: '0 16px', fontSize: '0.85rem' }}
+              style={{ minHeight: '38px', height: '38px', padding: '0 16px', fontSize: 'var(--text-sm)' }}
             >
               Yes
             </button>
@@ -1828,7 +1808,7 @@ export default function Question() {
       )}
 
       {/* Legal disclaimer footer (SRS 3.0 Section 4.2 item 3) */}
-      <footer style={{ textAlign: 'center', padding: '1.5rem 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+      <footer style={{ textAlign: 'center', padding: '1.5rem 0', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
         Company names and logos belong to their owners. EdgeCase is not affiliated with them.
       </footer>
 

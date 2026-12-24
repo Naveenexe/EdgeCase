@@ -142,22 +142,14 @@ export default function SolveTimer({ seq, difficulty, isDone }) {
 
   return (
     <div 
-      className="glass-card question-timer-card"
-      style={{
-        padding: '14px 18px',
-        width: '100%',
-        boxSizing: 'border-box',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px',
-        marginTop: 'auto'
-      }}
+      className="question-timer"
+      style={{ width: '100%' }}
     >
       {/* Desktop Layout: One row (Time, Start/Pause/Resume, Reset, Attempts) */}
       <div className="timer-row-desktop" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <Clock size={18} color="var(--accent)" />
-          <span className="timer-display-time" style={{ fontSize: '1.4rem', fontWeight: 800, fontFamily: 'var(--font-mono)', letterSpacing: '0.02em', color: 'var(--text-color)', minWidth: '80px' }}>
+          <span className="timer-display-time" style={{ fontSize: 'var(--text-xl)', fontWeight: 800, fontFamily: 'var(--font-mono)', letterSpacing: '0.02em', color: 'var(--text-color)', minWidth: '80px' }}>
             {formatTime(seconds)}
           </span>
           {timerState === 'running' && (
@@ -171,7 +163,7 @@ export default function SolveTimer({ seq, difficulty, isDone }) {
               type="button"
               onClick={handlePause}
               className="btn-secondary timer-action-btn timer-btn-pause"
-              style={{ minHeight: '40px', padding: '0 14px', fontSize: '0.85rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              style={{ minHeight: '40px', padding: '0 14px', fontSize: 'var(--text-sm)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <Pause size={15} />
               <span>Pause</span>
@@ -180,8 +172,8 @@ export default function SolveTimer({ seq, difficulty, isDone }) {
             <button
               type="button"
               onClick={handleResume}
-              className="btn-primary timer-action-btn timer-btn-resume"
-              style={{ minHeight: '40px', padding: '0 16px', fontSize: '0.85rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              className="btn-secondary timer-action-btn timer-btn-resume"
+              style={{ minHeight: '40px', padding: '0 16px', fontSize: 'var(--text-sm)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <Play size={15} />
               <span>Resume</span>
@@ -190,8 +182,8 @@ export default function SolveTimer({ seq, difficulty, isDone }) {
             <button
               type="button"
               onClick={handleStart}
-              className="btn-primary timer-action-btn timer-btn-start"
-              style={{ minHeight: '40px', padding: '0 16px', fontSize: '0.85rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              className="btn-secondary timer-action-btn timer-btn-start"
+              style={{ minHeight: '40px', padding: '0 16px', fontSize: 'var(--text-sm)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <Play size={15} />
               <span>Start</span>
@@ -202,7 +194,7 @@ export default function SolveTimer({ seq, difficulty, isDone }) {
             type="button"
             onClick={handleReset}
             className="btn-secondary timer-reset-btn"
-            style={{ minHeight: '40px', padding: '0 12px', fontSize: '0.85rem' }}
+            style={{ minHeight: '40px', padding: '0 12px', fontSize: 'var(--text-sm)' }}
             title="Reset timer"
             aria-label="Reset timer"
           >
@@ -210,7 +202,7 @@ export default function SolveTimer({ seq, difficulty, isDone }) {
           </button>
         </div>
 
-        <div style={{ fontSize: '0.825rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
+        <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
           Attempts: {attemptsCount}
         </div>
       </div>
@@ -220,14 +212,14 @@ export default function SolveTimer({ seq, difficulty, isDone }) {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Clock size={16} color="var(--accent)" />
-            <span className="timer-display-time" style={{ fontSize: '1.4rem', fontWeight: 800, fontFamily: 'var(--font-mono)', color: 'var(--text-color)' }}>
+            <span className="timer-display-time" style={{ fontSize: 'var(--text-xl)', fontWeight: 800, fontFamily: 'var(--font-mono)', color: 'var(--text-color)' }}>
               {formatTime(seconds)}
             </span>
             {timerState === 'running' && (
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981', display: 'inline-block' }} />
             )}
           </div>
-          <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
+          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
             Attempts: {attemptsCount}
           </span>
         </div>
@@ -238,7 +230,7 @@ export default function SolveTimer({ seq, difficulty, isDone }) {
               type="button"
               onClick={handlePause}
               className="btn-secondary timer-action-btn timer-btn-pause"
-              style={{ minHeight: '48px', height: '48px', justifyContent: 'center', fontSize: '0.9rem', gap: '6px' }}
+              style={{ minHeight: '48px', height: '48px', justifyContent: 'center', fontSize: 'var(--text-base)', gap: '6px' }}
             >
               <Pause size={16} />
               <span>Pause</span>
@@ -247,8 +239,8 @@ export default function SolveTimer({ seq, difficulty, isDone }) {
             <button
               type="button"
               onClick={handleResume}
-              className="btn-primary timer-action-btn timer-btn-resume"
-              style={{ minHeight: '48px', height: '48px', justifyContent: 'center', fontSize: '0.9rem', gap: '6px' }}
+              className="btn-secondary timer-action-btn timer-btn-resume"
+              style={{ minHeight: '48px', height: '48px', justifyContent: 'center', fontSize: 'var(--text-base)', gap: '6px' }}
             >
               <Play size={16} />
               <span>Resume</span>
@@ -257,8 +249,8 @@ export default function SolveTimer({ seq, difficulty, isDone }) {
             <button
               type="button"
               onClick={handleStart}
-              className="btn-primary timer-action-btn timer-btn-start"
-              style={{ minHeight: '48px', height: '48px', justifyContent: 'center', fontSize: '0.9rem', gap: '6px' }}
+              className="btn-secondary timer-action-btn timer-btn-start"
+              style={{ minHeight: '48px', height: '48px', justifyContent: 'center', fontSize: 'var(--text-base)', gap: '6px' }}
             >
               <Play size={16} />
               <span>Start</span>
@@ -269,7 +261,7 @@ export default function SolveTimer({ seq, difficulty, isDone }) {
             type="button"
             onClick={handleReset}
             className="btn-secondary timer-reset-btn"
-            style={{ minHeight: '48px', height: '48px', justifyContent: 'center', fontSize: '0.9rem', gap: '6px' }}
+            style={{ minHeight: '48px', height: '48px', justifyContent: 'center', fontSize: 'var(--text-base)', gap: '6px' }}
           >
             <RotateCcw size={16} />
             <span>Reset</span>

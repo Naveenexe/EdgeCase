@@ -277,15 +277,15 @@ export default function AuthView({ isOpen, onClose, initialTab = 'signin' }) {
                     transform="rotate(-90 28 28)" 
                   />
                 </svg>
-                <span style={{ position: 'absolute', fontSize: '0.78rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                <span style={{ position: 'absolute', fontSize: 'var(--text-xs)', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
                   28%
                 </span>
               </div>
               <div>
-                <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-color)' }}>
+                <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text-color)' }}>
                   {Math.round(totalQuestions * 0.28)} of {totalQuestions} Questions Solved
                 </div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                   Contiguous algorithmic chain from Foundation to Advanced
                 </div>
               </div>
@@ -298,7 +298,7 @@ export default function AuthView({ isOpen, onClose, initialTab = 'signin' }) {
                   <Flame size={15} fill="currentColor" />
                   <span>5 days</span>
                 </div>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-color)' }}>
+                <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-color)' }}>
                   Daily Recall Maintained
                 </span>
               </div>
@@ -308,12 +308,12 @@ export default function AuthView({ isOpen, onClose, initialTab = 'signin' }) {
             {/* Preview Card 3: Row of Roadmap List */}
             <div className="glass-card" style={{ padding: '12px 18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', overflow: 'hidden' }}>
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem', color: 'var(--text-muted)' }}>#1</span>
-                <span style={{ fontWeight: 600, fontSize: '0.88rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>#1</span>
+                <span style={{ fontWeight: 600, fontSize: 'var(--text-sm)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   Contains Duplicate
                 </span>
               </div>
-              <span className="diff-pill diff-pill-easy" style={{ width: 68, height: 24, fontSize: '0.72rem' }}>
+              <span className="diff-pill diff-pill-easy" style={{ width: 68, height: 24, fontSize: 'var(--text-xs)' }}>
                 Easy
               </span>
             </div>
@@ -403,7 +403,7 @@ export default function AuthView({ isOpen, onClose, initialTab = 'signin' }) {
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
                     <label className="input-label" style={{ margin: 0 }}>4-digit PIN</label>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Enter your 4 digits</span>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>Enter your 4 digits</span>
                   </div>
                   <div className="auth-pin-grid">
                     {[0, 1, 2, 3].map(i => (
@@ -482,7 +482,7 @@ export default function AuthView({ isOpen, onClose, initialTab = 'signin' }) {
                     />
                   ))}
                 </div>
-                <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.35rem', lineHeight: 1.35 }}>
+                <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: '0.35rem', lineHeight: 1.35 }}>
                   A PIN keeps others from accessing your progress. Remember it!
                 </p>
               </div>
@@ -538,7 +538,7 @@ export default function AuthView({ isOpen, onClose, initialTab = 'signin' }) {
                         background: language === l ? 'var(--accent)' : 'var(--glass-surface)',
                         color: language === l ? 'var(--accent-text)' : 'var(--text-color)',
                         fontWeight: 700,
-                        fontSize: '0.85rem',
+                        fontSize: 'var(--text-sm)',
                         textTransform: 'uppercase'
                       }}
                     >
@@ -567,7 +567,7 @@ export default function AuthView({ isOpen, onClose, initialTab = 'signin' }) {
                         background: dailyGoal === n ? 'var(--accent)' : 'var(--glass-surface)',
                         color: dailyGoal === n ? 'var(--accent-text)' : 'var(--text-color)',
                         fontWeight: 700,
-                        fontSize: '0.9rem'
+                        fontSize: 'var(--text-base)'
                       }}
                     >
                       {n}
@@ -591,7 +591,7 @@ export default function AuthView({ isOpen, onClose, initialTab = 'signin' }) {
 
           {/* Under-card honest security note */}
           <div style={{
-            fontSize: '0.75rem',
+            fontSize: 'var(--text-xs)',
             color: 'var(--text-muted)',
             lineHeight: 1.45,
             borderTop: '1px solid var(--glass-border)',

@@ -128,7 +128,7 @@ export default function Today() {
       }}>
         <div>
           <h1 style={{ 
-            fontSize: '1.85rem', 
+            fontSize: 'var(--text-2xl)', 
             fontWeight: 800, 
             letterSpacing: '-0.03em', 
             color: 'var(--text-color)',
@@ -136,7 +136,7 @@ export default function Today() {
           }}>
             Today’s Reviews
           </h1>
-          <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+          <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
             Spaced repetition recall: 1 → 3 → 7 → 21 days
           </p>
         </div>
@@ -148,7 +148,7 @@ export default function Today() {
             borderRadius: 'var(--radius-pill)',
             background: 'var(--glass-surface)',
             border: '1px solid var(--glass-border)',
-            fontSize: '0.85rem',
+            fontSize: 'var(--text-sm)',
             fontWeight: 700,
             color: 'var(--text-color)'
           }}>
@@ -161,7 +161,7 @@ export default function Today() {
               borderRadius: 'var(--radius-pill)',
               background: 'var(--revisit-bg)',
               border: '1px solid var(--revisit-color)',
-              fontSize: '0.85rem',
+              fontSize: 'var(--text-sm)',
               fontWeight: 700,
               color: 'var(--revisit-color)'
             }}>
@@ -188,15 +188,15 @@ export default function Today() {
                   strokeLinecap="round" fill="none" 
                 />
               </svg>
-              <span style={{ position: 'absolute', fontSize: '0.75rem', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>
+              <span style={{ position: 'absolute', fontSize: 'var(--text-xs)', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>
                 {todaySolvedCount}/{dailyGoal}
               </span>
             </div>
             <div>
-              <div style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--text-color)' }}>
+              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text-color)' }}>
                 Today's Daily Goal
               </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                 {todaySolvedCount >= dailyGoal ? "Goal completed!" : `${dailyGoal - todaySolvedCount} questions remaining`}
               </div>
             </div>
@@ -250,14 +250,14 @@ export default function Today() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <CalendarIcon size={18} color="var(--accent)" />
-                  <h2 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-color)', margin: 0 }}>
+                  <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 800, color: 'var(--text-color)', margin: 0 }}>
                     Plan for today
                   </h2>
                 </div>
                 {!planInfo.isPast && !planInfo.isComplete && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                     <span style={{
-                      fontSize: '0.78rem',
+                      fontSize: 'var(--text-xs)',
                       fontWeight: 700,
                       padding: '3px 10px',
                       borderRadius: 'var(--radius-pill)',
@@ -266,7 +266,7 @@ export default function Today() {
                     }}>
                       Daily target: {planInfo.dailyTarget} {planInfo.dailyTarget === 1 ? 'question' : 'questions'}
                     </span>
-                    <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                       · {planInfo.daysLeft} {planInfo.daysLeft === 1 ? 'day' : 'days'} left
                     </span>
                   </div>
@@ -285,14 +285,14 @@ export default function Today() {
                   flexWrap: 'wrap',
                   gap: '8px'
                 }}>
-                  <span style={{ fontSize: '0.85rem', color: '#EF4444', fontWeight: 600 }}>
+                  <span style={{ fontSize: 'var(--text-sm)', color: '#EF4444', fontWeight: 600 }}>
                     Your interview date has passed.
                   </span>
                   <button
                     type="button"
                     onClick={clearInterviewPlan}
                     className="btn-secondary"
-                    style={{ padding: '4px 12px', minHeight: '36px', height: '36px', fontSize: '0.8rem' }}
+                    style={{ padding: '4px 12px', minHeight: '36px', height: '36px', fontSize: 'var(--text-sm)' }}
                   >
                     Clear plan
                   </button>
@@ -304,7 +304,7 @@ export default function Today() {
                   background: 'rgba(16, 185, 129, 0.12)',
                   border: '1px solid rgba(16, 185, 129, 0.35)',
                   color: '#10B981',
-                  fontSize: '0.875rem',
+                  fontSize: 'var(--text-sm)',
                   fontWeight: 600
                 }}>
                   You have covered everything in your plan.
@@ -312,7 +312,7 @@ export default function Today() {
               ) : (
                 <>
                   {planInfo.isOverloaded && (
-                    <div style={{ fontSize: '0.825rem', color: '#F59E0B', fontStyle: 'italic' }}>
+                    <div style={{ fontSize: 'var(--text-sm)', color: '#F59E0B', fontStyle: 'italic' }}>
                       There are not enough days to cover everything. Showing 10 a day.
                     </div>
                   )}
@@ -337,7 +337,7 @@ export default function Today() {
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
                             <span style={{
                               fontFamily: 'var(--font-mono)',
-                              fontSize: '0.75rem',
+                              fontSize: 'var(--text-xs)',
                               fontWeight: 700,
                               color: 'var(--text-muted)',
                               flexShrink: 0
@@ -346,7 +346,7 @@ export default function Today() {
                             </span>
                             <span style={{
                               fontWeight: 600,
-                              fontSize: '0.9rem',
+                              fontSize: 'var(--text-base)',
                               color: 'var(--text-color)',
                               whiteSpace: 'nowrap',
                               overflow: 'hidden',
@@ -367,7 +367,7 @@ export default function Today() {
                               padding: '4px 14px',
                               minHeight: '36px',
                               height: '36px',
-                              fontSize: '0.8rem',
+                              fontSize: 'var(--text-sm)',
                               fontWeight: 700,
                               flexShrink: 0
                             }}
@@ -409,10 +409,10 @@ export default function Today() {
               </div>
 
               <div>
-                <h3 style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--text-color)', marginBottom: '0.35rem' }}>
+                <h3 style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--text-color)', marginBottom: '0.35rem' }}>
                   All caught up
                 </h3>
-                <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', maxWidth: '400px', lineHeight: 1.55 }}>
+                <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', maxWidth: '400px', lineHeight: 1.55 }}>
                   You have completed all scheduled spaced-repetition reviews for today. Continue progressing along the roadmap to schedule new reviews.
                 </p>
               </div>
@@ -422,7 +422,7 @@ export default function Today() {
                   type="button"
                   onClick={() => navigate(`/question/${nextUp.seq}`)}
                   className="btn-primary"
-                  style={{ marginTop: '0.5rem', padding: '0.65rem 1.35rem', fontSize: '0.9rem', minHeight: '44px' }}
+                  style={{ marginTop: '0.5rem', padding: '0.65rem 1.35rem', fontSize: 'var(--text-base)', minHeight: '44px' }}
                 >
                   <span>Open Next Up (#{nextUp.seq})</span>
                   <ArrowRight size={15} />
@@ -455,13 +455,13 @@ export default function Today() {
                     {/* Header info row */}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 700 }}>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontWeight: 700 }}>
                           #{q.seq}
                         </span>
 
                         {ch && (
                           <span style={{
-                            fontSize: '0.75rem',
+                            fontSize: 'var(--text-xs)',
                             fontWeight: 600,
                             padding: '3px 8px',
                             borderRadius: 'var(--radius-pill)',
@@ -487,7 +487,7 @@ export default function Today() {
                             background: 'rgba(239, 68, 68, 0.15)',
                             border: '1px solid rgba(239, 68, 68, 0.35)',
                             color: '#EF4444',
-                            fontSize: '0.72rem',
+                            fontSize: 'var(--text-xs)',
                             fontWeight: 700
                           }}>
                             <AlertTriangle size={11} />
@@ -507,7 +507,7 @@ export default function Today() {
                       <Link
                         to={`/question/${q.seq}`}
                         style={{
-                          fontSize: '1.15rem',
+                          fontSize: 'var(--text-lg)',
                           fontWeight: 700,
                           color: 'var(--text-color)',
                           letterSpacing: '-0.01em',
@@ -516,7 +516,7 @@ export default function Today() {
                       >
                         {q.title}
                       </Link>
-                      <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '4px', lineHeight: 1.45 }}>
+                      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: '4px', lineHeight: 1.45 }}>
                         Step {rev.step + 1} of 4 · Spaced interval: {['1 day', '3 days', '7 days', '21 days'][rev.step] || '21 days'}
                       </p>
                     </div>
@@ -536,7 +536,7 @@ export default function Today() {
                         style={{
                           width: '100%',
                           minHeight: '48px',
-                          fontSize: '0.9rem',
+                          fontSize: 'var(--text-base)',
                           background: '#047857',
                           borderColor: '#047857',
                           color: '#FFFFFF',
@@ -556,7 +556,7 @@ export default function Today() {
                         style={{
                           width: '100%',
                           minHeight: '48px',
-                          fontSize: '0.9rem',
+                          fontSize: 'var(--text-base)',
                           borderColor: '#EF4444',
                           color: '#EF4444',
                           justifyContent: 'center',
@@ -584,7 +584,7 @@ export default function Today() {
         }}>
           {/* Daily Goal Card */}
           <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-            <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-color)', marginBottom: '16px' }}>
+            <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--text-color)', marginBottom: '16px' }}>
               Daily Progress Target
             </h3>
 
@@ -604,16 +604,16 @@ export default function Today() {
               </svg>
 
               <div style={{ position: 'absolute', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <span style={{ fontSize: '1.4rem', fontWeight: 800, lineHeight: 1, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
+                <span style={{ fontSize: 'var(--text-xl)', fontWeight: 800, lineHeight: 1, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
                   {todaySolvedCount}
                 </span>
-                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontWeight: 600 }}>
                   of {dailyGoal}
                 </span>
               </div>
             </div>
 
-            <div style={{ marginTop: '16px', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+            <div style={{ marginTop: '16px', fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
               {todaySolvedCount >= dailyGoal ? (
                 <span style={{ color: '#10B981', fontWeight: 600 }}>✓ Daily goal accomplished!</span>
               ) : (
@@ -625,7 +625,7 @@ export default function Today() {
           {/* Next 7 Days Calendar Card */}
           <div className="glass-card" style={{ padding: '24px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-              <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-color)' }}>
+              <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--text-color)' }}>
                 Next 7 Days Schedule
               </h3>
               <CalendarIcon size={16} color="var(--text-muted)" />
@@ -644,14 +644,14 @@ export default function Today() {
                     background: idx === 0 ? 'var(--accent-soft)' : 'var(--glass-surface)',
                     border: '1px solid',
                     borderColor: idx === 0 ? 'var(--accent)' : 'var(--glass-border)',
-                    fontSize: '0.85rem'
+                    fontSize: 'var(--text-sm)'
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <span style={{ fontWeight: idx === 0 ? 700 : 500, color: idx === 0 ? 'var(--accent-soft-text)' : 'var(--text-color)' }}>
                       {d.dayName}
                     </span>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                       {d.date.toLocaleString('default', { month: 'short' })} {d.dayNum}
                     </span>
                   </div>
@@ -662,7 +662,7 @@ export default function Today() {
                       alignItems: 'center',
                       gap: '4px',
                       fontFamily: 'var(--font-mono)',
-                      fontSize: '0.75rem',
+                      fontSize: 'var(--text-xs)',
                       fontWeight: 700,
                       color: 'var(--revisit-color)'
                     }}>
@@ -670,7 +670,7 @@ export default function Today() {
                       <span>{d.reviewCount} due</span>
                     </span>
                   ) : (
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>—</span>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>—</span>
                   )}
                 </div>
               ))}

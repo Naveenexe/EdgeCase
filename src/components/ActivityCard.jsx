@@ -160,16 +160,16 @@ export default function ActivityCard() {
     >
       {/* Header: Activity & N solved in 12 weeks */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-color)', margin: 0 }}>
+        <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)', margin: 0 }}>
           Activity
         </h3>
-        <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>
+        <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>
           {solvedIn12Weeks} solved in 12 weeks
         </span>
       </div>
 
       {solvedIn12Weeks === 0 && (
-        <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)', margin: '-6px 0 0 0' }}>
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', margin: '-6px 0 0 0' }}>
           Solve a question to light up your first square.
         </p>
       )}
@@ -193,7 +193,7 @@ export default function ActivityCard() {
               key={m.weekIndex} 
               style={{ 
                 gridColumn: m.weekIndex + 2, 
-                fontSize: '0.72rem', 
+                fontSize: 'var(--text-xs)', 
                 fontWeight: 600, 
                 color: 'var(--text-muted)',
                 lineHeight: 1
@@ -216,9 +216,9 @@ export default function ActivityCard() {
           }}
         >
           {/* Weekday labels in column 1, aligned to rows 1, 3, 5 (Mon = 1, Wed = 3, Fri = 5) */}
-          <div style={{ gridColumn: 1, gridRow: 1, fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600 }}>Mon</div>
-          <div style={{ gridColumn: 1, gridRow: 3, fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600 }}>Wed</div>
-          <div style={{ gridColumn: 1, gridRow: 5, fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 600 }}>Fri</div>
+          <div style={{ gridColumn: 1, gridRow: 1, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontWeight: 600 }}>Mon</div>
+          <div style={{ gridColumn: 1, gridRow: 3, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontWeight: 600 }}>Wed</div>
+          <div style={{ gridColumn: 1, gridRow: 5, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontWeight: 600 }}>Fri</div>
 
           {/* 12 columns x 7 rows cells */}
           {grid.map((col, colIdx) => 
@@ -256,7 +256,7 @@ export default function ActivityCard() {
       </div>
 
       {/* Active tooltip line / description */}
-      <div style={{ minHeight: '20px', fontSize: '0.78rem', color: activeTooltip ? 'var(--text-color)' : 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+      <div style={{ minHeight: '20px', fontSize: 'var(--text-xs)', color: activeTooltip ? 'var(--text-color)' : 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
         {activeTooltip ? formatTooltip(activeTooltip) : 'Hover or tap a square for details'}
       </div>
 
@@ -265,35 +265,35 @@ export default function ActivityCard() {
         {/* 3 mini stats */}
         <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
           <div>
-            <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               Active days
             </div>
-            <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-color)' }}>
-              {stats.activeDays} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-muted)' }}>/ 84</span>
+            <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-color)' }}>
+              {stats.activeDays} <span style={{ fontSize: 'var(--text-xs)', fontWeight: 500, color: 'var(--text-muted)' }}>/ 84</span>
             </div>
           </div>
 
           <div>
-            <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               Longest streak
             </div>
-            <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-color)' }}>
-              {stats.longestStreak} <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-muted)' }}>{stats.longestStreak === 1 ? 'day' : 'days'}</span>
+            <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-color)' }}>
+              {stats.longestStreak} <span style={{ fontSize: 'var(--text-xs)', fontWeight: 500, color: 'var(--text-muted)' }}>{stats.longestStreak === 1 ? 'day' : 'days'}</span>
             </div>
           </div>
 
           <div>
-            <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               Best day
             </div>
-            <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-color)' }}>
+            <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-color)' }}>
               {stats.bestDay}
             </div>
           </div>
         </div>
 
         {/* Legend: Less to More */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
           <span>Less</span>
           {[0, 1, 2, 3, 4].map(lvl => (
             <div

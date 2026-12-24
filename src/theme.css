@@ -9,6 +9,15 @@
   --font-mono: 'Geist Mono', 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
   --font-code: 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
 
+  /* Text sizes: use these instead of one-off values */
+  --text-xs: 0.75rem;
+  --text-sm: 0.85rem;
+  --text-base: 0.95rem;
+  --text-lg: 1.1rem;
+  --text-xl: 1.4rem;
+  --text-2xl: clamp(1.5rem, 3vw, 1.85rem);
+  --text-display: 2.5rem;
+
   /* Geometry & Shape Tokens (Section 4.5) */
   --radius-card: 28px;
   --radius-inner: 20px;
@@ -79,6 +88,7 @@
 
   /* Sheet & Menu background (94% opacity + 24px blur per Bug 2) */
   --sheet-bg: rgba(235, 244, 255, 0.94);
+  --sheet-bg-solid: rgb(235, 244, 255);
   --sheet-border: rgba(255, 255, 255, 0.92);
 
   /* Activity Levels 0 to 4 */
@@ -141,6 +151,7 @@
 
   /* Sheet & Menu background (94% opacity + 24px blur per Bug 2) */
   --sheet-bg: rgba(32, 24, 66, 0.94);
+  --sheet-bg-solid: rgb(32, 24, 66);
   --sheet-border: rgba(255, 255, 255, 0.20);
 
   /* Activity Levels 0 to 4 */
@@ -203,6 +214,7 @@
 
   /* Sheet & Menu background (94% opacity + 24px blur per Bug 2) */
   --sheet-bg: rgba(12, 16, 34, 0.94);
+  --sheet-bg-solid: rgb(12, 16, 34);
   --sheet-border: rgba(255, 255, 255, 0.16);
 
   /* Activity Levels 0 to 4 */

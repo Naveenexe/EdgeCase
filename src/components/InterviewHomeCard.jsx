@@ -81,13 +81,13 @@ export default function InterviewHomeCard() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Calendar size={18} color="var(--accent)" />
-            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-color)', margin: 0 }}>
+            <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)', margin: 0 }}>
               Interview Plan
             </h3>
           </div>
           {planInfo.company && (
             <span style={{
-              fontSize: '0.75rem',
+              fontSize: 'var(--text-xs)',
               fontWeight: 700,
               padding: '2px 8px',
               borderRadius: 'var(--radius-pill)',
@@ -101,26 +101,26 @@ export default function InterviewHomeCard() {
 
         {planInfo.isPast ? (
           <div style={{ textAlign: 'center', padding: '12px 0' }}>
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
+            <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', marginBottom: '12px' }}>
               Your interview date has passed.
             </p>
             <button 
               onClick={clearInterviewPlan}
               className="btn-secondary"
-              style={{ fontSize: '0.8rem', padding: '6px 14px', minHeight: '38px' }}
+              style={{ fontSize: 'var(--text-sm)', padding: '6px 14px', minHeight: '38px' }}
             >
               Clear plan
             </button>
           </div>
         ) : planInfo.isComplete ? (
           <div style={{ textAlign: 'center', padding: '12px 0' }}>
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-color)', fontWeight: 600, marginBottom: '12px' }}>
+            <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-color)', fontWeight: 600, marginBottom: '12px' }}>
               🎉 You have covered everything in your plan!
             </p>
             <button 
               onClick={clearInterviewPlan}
               className="btn-secondary"
-              style={{ fontSize: '0.8rem', padding: '6px 14px', minHeight: '38px' }}
+              style={{ fontSize: 'var(--text-sm)', padding: '6px 14px', minHeight: '38px' }}
             >
               Clear plan
             </button>
@@ -130,10 +130,10 @@ export default function InterviewHomeCard() {
             {/* Top row: Days left and mini readiness ring */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
               <div>
-                <div style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-color)', fontFamily: 'var(--font-sans)', lineHeight: 1 }}>
-                  {planInfo.daysLeft} <span style={{ fontSize: '0.95rem', fontWeight: 500, color: 'var(--text-muted)' }}>{planInfo.daysLeft === 1 ? 'day left' : 'days left'}</span>
+                <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text-color)', fontFamily: 'var(--font-sans)', lineHeight: 1 }}>
+                  {planInfo.daysLeft} <span style={{ fontSize: 'var(--text-base)', fontWeight: 500, color: 'var(--text-muted)' }}>{planInfo.daysLeft === 1 ? 'day left' : 'days left'}</span>
                 </div>
-                <div style={{ fontSize: '0.825rem', color: 'var(--accent)', fontWeight: 600, marginTop: '4px' }}>
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--accent)', fontWeight: 600, marginTop: '4px' }}>
                   Target: {planInfo.dailyTarget} / day
                 </div>
               </div>
@@ -162,21 +162,21 @@ export default function InterviewHomeCard() {
                     style={{ transform: 'rotate(-90deg)', transformOrigin: '50% 50%' }}
                   />
                 </svg>
-                <div style={{ position: 'absolute', fontSize: '0.8rem', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>
+                <div style={{ position: 'absolute', fontSize: 'var(--text-sm)', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>
                   {Math.round(planInfo.readinessRatio * 100)}%
                 </div>
               </div>
             </div>
 
             {planInfo.isOverloaded && (
-              <p style={{ fontSize: '0.78rem', color: 'var(--revisit-color)', margin: 0 }}>
+              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--revisit-color)', margin: 0 }}>
                 There are not enough days to cover everything. Showing 10 a day.
               </p>
             )}
 
             {/* Target Questions for today */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
-              <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                 Today's Target ({planInfo.todayTargetList.length})
               </div>
               {planInfo.todayTargetList.map(q => (
@@ -191,7 +191,7 @@ export default function InterviewHomeCard() {
                     borderRadius: 'var(--radius-inner)',
                     background: 'var(--glass-surface)',
                     border: '1px solid var(--glass-border)',
-                    fontSize: '0.825rem'
+                    fontSize: 'var(--text-sm)'
                   }}
                 >
                   <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
@@ -200,7 +200,7 @@ export default function InterviewHomeCard() {
                   <button 
                     onClick={() => navigate(`/question/${q.seq}`)} 
                     className="btn-primary" 
-                    style={{ padding: '4px 10px', fontSize: '0.75rem', minHeight: '32px' }}
+                    style={{ padding: '4px 10px', fontSize: 'var(--text-xs)', minHeight: '32px' }}
                   >
                     Start
                   </button>
@@ -230,11 +230,11 @@ export default function InterviewHomeCard() {
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
           <Briefcase size={18} color="var(--accent)" />
-          <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-color)', margin: 0 }}>
+          <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)', margin: 0 }}>
             Company Preparation
           </h3>
         </div>
-        <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.4, margin: '0 0 12px 0' }}>
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', lineHeight: 1.4, margin: '0 0 12px 0' }}>
           Targeted problem sets for 30 top tech companies (Google, Meta, Amazon, Microsoft, and more).
         </p>
 
@@ -244,7 +244,7 @@ export default function InterviewHomeCard() {
             <span 
               key={name} 
               style={{ 
-                fontSize: '0.75rem', 
+                fontSize: 'var(--text-xs)', 
                 padding: '3px 9px', 
                 borderRadius: 'var(--radius-pill)', 
                 background: 'var(--glass-surface)', 
@@ -263,7 +263,7 @@ export default function InterviewHomeCard() {
         <Link 
           to="/companies" 
           className="btn-primary" 
-          style={{ width: '100%', minHeight: '40px', justifyContent: 'center', fontSize: '0.85rem', textDecoration: 'none' }}
+          style={{ width: '100%', minHeight: '40px', justifyContent: 'center', fontSize: 'var(--text-sm)', textDecoration: 'none' }}
         >
           <span>Explore Companies</span>
           <ArrowRight size={14} />
@@ -271,7 +271,7 @@ export default function InterviewHomeCard() {
         <Link 
           to="/settings" 
           style={{ 
-            fontSize: '0.78rem', 
+            fontSize: 'var(--text-xs)', 
             color: 'var(--accent)', 
             textAlign: 'center', 
             fontWeight: 600, 

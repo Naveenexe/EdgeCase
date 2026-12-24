@@ -42,16 +42,16 @@ export default function Companies() {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
               <Briefcase size={20} color="var(--accent)" />
-              <h1 style={{ fontSize: 'clamp(1.4rem, 3vw, 1.85rem)', fontWeight: 800, color: 'var(--text-color)', margin: 0 }}>
+              <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text-color)', margin: 0 }}>
                 Company Problem Sets
               </h1>
             </div>
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', margin: 0 }}>
+            <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', margin: 0 }}>
               Curated LeetCode problems reported for 30 top tech companies.
             </p>
           </div>
 
-          <Link to="/roadmap" className="btn-secondary" style={{ fontSize: '0.85rem', padding: '8px 16px', minHeight: '44px' }}>
+          <Link to="/roadmap" className="btn-secondary" style={{ fontSize: 'var(--text-sm)', padding: '8px 16px', minHeight: '44px' }}>
             Back to Roadmap
           </Link>
         </div>
@@ -84,10 +84,10 @@ export default function Companies() {
       {filteredList.length === 0 ? (
         <div className="glass-card empty-state-box" style={{ padding: '40px 20px', textAlign: 'center' }}>
           <Briefcase size={36} color="var(--text-muted)" style={{ margin: '0 auto 12px auto' }} />
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-color)', margin: '0 0 6px 0' }}>
+          <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)', margin: '0 0 6px 0' }}>
             No companies found
           </h3>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: '0 0 16px 0' }}>
+          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', margin: '0 0 16px 0' }}>
             No companies match "{search}".
           </p>
           <button onClick={() => setSearch('')} className="btn-secondary" style={{ minHeight: '44px' }}>
@@ -122,10 +122,10 @@ export default function Companies() {
               <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                 <CompanyLogo slug={comp.slug} name={comp.name} domain={comp.domain} size={48} showTooltip={false} />
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-color)', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {comp.name}
                   </h3>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
+                  <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
                     {comp.totalQuestions} questions
                   </div>
                 </div>
@@ -133,7 +133,7 @@ export default function Companies() {
 
               {/* Progress bar with done/N */}
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '6px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginBottom: '6px' }}>
                   <span>Solved</span>
                   <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
                     {comp.doneQuestions} / {comp.totalQuestions}
@@ -152,7 +152,7 @@ export default function Companies() {
       )}
 
       {/* Legal & Attribution Disclaimer Footer */}
-      <footer style={{ textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)', padding: '16px 0 32px 0', borderTop: '1px solid var(--glass-border)' }}>
+      <footer style={{ textAlign: 'center', fontSize: 'var(--text-xs)', color: 'var(--text-muted)', padding: '16px 0 32px 0', borderTop: '1px solid var(--glass-border)' }}>
         Company names and logos belong to their owners. EdgeCase is not affiliated with them. Tags reported by candidates.
       </footer>
     </div>

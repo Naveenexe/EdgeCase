@@ -139,7 +139,7 @@ export default function CompanyDetail() {
             gap: '6px', 
             color: 'var(--accent)', 
             fontWeight: 600, 
-            fontSize: '0.85rem', 
+            fontSize: 'var(--text-sm)', 
             textDecoration: 'none' 
           }}
         >
@@ -156,10 +156,10 @@ export default function CompanyDetail() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
             <CompanyLogo slug={company.slug} name={company.name} domain={company.domain} size={56} showTooltip={false} />
             <div>
-              <h1 style={{ fontSize: 'clamp(1.4rem, 3.5vw, 2rem)', fontWeight: 800, color: 'var(--text-color)', margin: 0, letterSpacing: '-0.02em' }}>
+              <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text-color)', margin: 0, letterSpacing: '-0.02em' }}>
                 {company.name}
               </h1>
-              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
+              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
                 {totalCount} tagged questions · {doneCount} solved
               </div>
             </div>
@@ -193,17 +193,17 @@ export default function CompanyDetail() {
                   />
                 </svg>
                 <div style={{ position: 'absolute', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                  <span style={{ fontSize: '1.25rem', fontWeight: 800, fontFamily: 'var(--font-sans)', lineHeight: 1 }}>
+                  <span style={{ fontSize: 'var(--text-xl)', fontWeight: 800, fontFamily: 'var(--font-sans)', lineHeight: 1 }}>
                     {Math.round(readinessRatio * 100)}%
                   </span>
-                  <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontWeight: 600 }}>
                     readiness
                   </span>
                 </div>
               </div>
 
               {/* Difficulty breakdown */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.8rem' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--text-sm)' }}>
                 <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
                   <span style={{ color: 'var(--easy-pill-text)', fontWeight: 700, minWidth: '40px' }}>Easy</span>
                   <span style={{ fontFamily: 'var(--font-mono)' }}>{diffCounts.Easy.done}/{diffCounts.Easy.total}</span>
@@ -224,13 +224,13 @@ export default function CompanyDetail() {
               <button
                 onClick={() => navigate(`/question/${startNextQuestion.seq}`)}
                 className="btn-primary"
-                style={{ padding: '10px 20px', minHeight: '44px', fontSize: '0.9rem' }}
+                style={{ padding: '10px 20px', minHeight: '44px', fontSize: 'var(--text-base)' }}
               >
                 <span>Start Next (#{startNextQuestion.seq})</span>
                 <ArrowRight size={16} />
               </button>
             ) : (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent)', fontWeight: 700, fontSize: '0.9rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent)', fontWeight: 700, fontSize: 'var(--text-base)' }}>
                 <Sparkles size={18} />
                 <span>All {totalCount} Done!</span>
               </div>
@@ -251,7 +251,7 @@ export default function CompanyDetail() {
               style={{
                 background: filterDifficulty === diff ? 'var(--accent)' : 'var(--glass-surface)',
                 color: filterDifficulty === diff ? 'var(--accent-text)' : 'var(--text-color)',
-                fontSize: '0.8rem',
+                fontSize: 'var(--text-sm)',
                 padding: '6px 14px',
                 minHeight: '38px',
                 textTransform: 'capitalize'
@@ -268,7 +268,7 @@ export default function CompanyDetail() {
             style={{
               background: filterNotDoneOnly ? 'var(--accent-soft)' : 'var(--glass-surface)',
               color: filterNotDoneOnly ? 'var(--accent)' : 'var(--text-color)',
-              fontSize: '0.8rem',
+              fontSize: 'var(--text-sm)',
               padding: '6px 14px',
               minHeight: '38px'
             }}
@@ -281,10 +281,10 @@ export default function CompanyDetail() {
       {/* Empty State: All Completed */}
       {doneCount === totalCount && totalCount > 0 && (
         <div className="glass-card" style={{ padding: '24px', textAlign: 'center', background: 'var(--accent-soft)' }}>
-          <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--accent)', margin: '0 0 6px 0' }}>
+          <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 800, color: 'var(--accent)', margin: '0 0 6px 0' }}>
             🎉 You have solved all questions tagged for {company.name}!
           </h3>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-color)', margin: '0 0 14px 0' }}>
+          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-color)', margin: '0 0 14px 0' }}>
             Keep reviewing due items, or explore the next company.
           </p>
           {nextCompany && (
@@ -301,7 +301,7 @@ export default function CompanyDetail() {
         {groupedByChapter.map(group => (
           <div key={group.chapter.id} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {/* Small chapter heading */}
-            <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '0 4px' }}>
+            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '0 4px' }}>
               Chapter {group.chapter.order}: {group.chapter.name}
             </div>
 
@@ -323,7 +323,7 @@ export default function CompanyDetail() {
                       <div style={{ width: 28, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         {renderStatusIcon(status)}
                       </div>
-                      <div style={{ width: 44, fontFamily: 'var(--font-mono)', fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                      <div style={{ width: 44, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontWeight: 600 }}>
                         #{q.seq}
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
@@ -334,7 +334,7 @@ export default function CompanyDetail() {
                       <span className={`diff-pill diff-pill-${q.difficulty.toLowerCase()}`}>
                         {q.difficulty}
                       </span>
-                      <div style={{ width: 170, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                      <div style={{ width: 170, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
                         {buildsOnQ ? (
                           <Link to={`/question/${buildsOnQ.seq}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--accent)', fontWeight: 600 }}>
                             <Link2 size={12} />
@@ -400,7 +400,7 @@ export default function CompanyDetail() {
       </div>
 
       {/* Legal & Attribution Disclaimer Footer */}
-      <footer style={{ textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)', padding: '16px 0 32px 0', borderTop: '1px solid var(--glass-border)' }}>
+      <footer style={{ textAlign: 'center', fontSize: 'var(--text-xs)', color: 'var(--text-muted)', padding: '16px 0 32px 0', borderTop: '1px solid var(--glass-border)' }}>
         Company names and logos belong to their owners. EdgeCase is not affiliated with them. Tags reported by candidates.
       </footer>
     </div>

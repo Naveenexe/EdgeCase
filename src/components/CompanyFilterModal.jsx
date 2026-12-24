@@ -76,7 +76,7 @@ export default function CompanyFilterModal({
         >
           <div className="bottom-sheet-handle" />
           <div className="bottom-sheet-header">
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-color)', margin: 0 }}>
+            <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 800, color: 'var(--text-color)', margin: 0 }}>
               Filter by Company
             </h3>
             <button
@@ -99,7 +99,7 @@ export default function CompanyFilterModal({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search company..."
               className="glass-input"
-              style={{ paddingLeft: '36px', height: '40px', minHeight: '40px', fontSize: '15px', width: '100%' }}
+              style={{ paddingLeft: '36px', height: '40px', minHeight: '40px', fontSize: 'var(--text-base)', width: '100%' }}
               autoFocus
             />
           </div>
@@ -132,12 +132,12 @@ export default function CompanyFilterModal({
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <CompanyLogo slug={comp.slug} name={comp.name} domain={comp.domain} size={28} showTooltip={false} />
-                  <span style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-color)' }}>
+                  <span style={{ fontWeight: 600, fontSize: 'var(--text-base)', color: 'var(--text-color)' }}>
                     {comp.name}
                   </span>
                 </div>
                 {comp.count > 0 && (
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--accent)', fontWeight: 700 }}>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--accent)', fontWeight: 700 }}>
                     {comp.count}
                   </span>
                 )}
@@ -184,7 +184,7 @@ export default function CompanyFilterModal({
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter companies..."
             className="glass-input"
-            style={{ paddingLeft: '32px', height: '34px', minHeight: '34px', fontSize: '0.8rem', width: '100%' }}
+            style={{ paddingLeft: '32px', height: '34px', minHeight: '34px', fontSize: 'var(--text-sm)', width: '100%' }}
             autoFocus
           />
         </div>
@@ -216,12 +216,12 @@ export default function CompanyFilterModal({
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <CompanyLogo slug={comp.slug} name={comp.name} domain={comp.domain} size={22} showTooltip={false} />
-                <span style={{ fontWeight: 600, fontSize: '0.825rem', color: 'var(--text-color)' }}>
+                <span style={{ fontWeight: 600, fontSize: 'var(--text-sm)', color: 'var(--text-color)' }}>
                   {comp.name}
                 </span>
               </div>
               {comp.count > 0 && (
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: 'var(--accent)', fontWeight: 700 }}>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--accent)', fontWeight: 700 }}>
                   {comp.count}
                 </span>
               )}

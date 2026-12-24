@@ -107,7 +107,7 @@ export default function Dashboard() {
           <h1 className="home-greeting-title">
             {greeting}, <span style={{ fontStyle: 'italic', fontWeight: 800 }}>{displayName}</span>
           </h1>
-          <p style={{ fontSize: '0.95rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+          <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
             EdgeCase DSA roadmap · Solve {totalQuestions} curated questions in order.
           </p>
         </div>
@@ -124,7 +124,7 @@ export default function Dashboard() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem' }}>
                 <span style={{
                   fontFamily: 'var(--font-mono)',
-                  fontSize: '0.75rem',
+                  fontSize: 'var(--text-xs)',
                   fontWeight: 700,
                   textTransform: 'uppercase',
                   letterSpacing: '0.08em',
@@ -140,12 +140,12 @@ export default function Dashboard() {
                 </span>
               </div>
 
-              <h2 className="home-next-up-title" style={{ fontSize: 'clamp(1.25rem, 2.5vw, 1.6rem)', fontWeight: 700, letterSpacing: '-0.02em', marginBottom: '0.5rem', color: 'var(--text-color)' }}>
+              <h2 className="home-next-up-title" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, letterSpacing: '-0.02em', marginBottom: '0.5rem', color: 'var(--text-color)' }}>
                 #{nextUp.seq} {nextUp.title}
               </h2>
 
               {/* Builds on chip */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
                 <span style={{ fontWeight: 600 }}>Builds on:</span>
                 {nextUpBuildsOn ? (
                   <span style={{
@@ -154,7 +154,7 @@ export default function Dashboard() {
                     background: 'var(--glass-surface)',
                     border: '1px solid var(--glass-border)',
                     fontFamily: 'var(--font-mono)',
-                    fontSize: '0.8rem',
+                    fontSize: 'var(--text-sm)',
                     color: 'var(--text-color)'
                   }}>
                     #{nextUpBuildsOn.seq} {nextUpBuildsOn.title}
@@ -166,7 +166,7 @@ export default function Dashboard() {
                 <span>LC #{nextUp.lc}</span>
               </div>
 
-              <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+              <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                 {nextUp.optimal?.idea || nextUp.brute?.idea || 'Focus on the core pattern to optimize asymptotic time and space.'}
               </p>
             </div>
@@ -194,10 +194,10 @@ export default function Dashboard() {
           </div>
         ) : (
           <div className="glass-card empty-state-box home-next-up-card">
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-color)' }}>
+            <h3 style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--text-color)' }}>
               All {totalQuestions} Questions Complete!
             </h3>
-            <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', maxWidth: '340px' }}>
+            <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', maxWidth: '340px' }}>
               You have reached the end of the chain. Keep reviewing due items to lock in long-term mastery.
             </p>
             <Link to="/today" className="btn-primary" style={{ width: '100%', minHeight: '44px' }}>
@@ -235,10 +235,10 @@ export default function Dashboard() {
               </svg>
 
               <div style={{ position: 'absolute', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <span style={{ fontSize: '2.5rem', fontWeight: 800, lineHeight: 1, letterSpacing: '-0.03em', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
+                <span style={{ fontSize: 'var(--text-display)', fontWeight: 800, lineHeight: 1, letterSpacing: '-0.03em', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
                   {doneCount}
                 </span>
-                <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600, marginTop: '2px' }}>
+                <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontWeight: 600, marginTop: '2px' }}>
                   of {totalQuestions} done
                 </span>
               </div>
@@ -270,10 +270,10 @@ export default function Dashboard() {
               </svg>
 
               <div style={{ position: 'absolute', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <span style={{ fontSize: '2.1rem', fontWeight: 800, lineHeight: 1, letterSpacing: '-0.03em', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
+                <span style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, lineHeight: 1, letterSpacing: '-0.03em', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
                   {doneCount}
                 </span>
-                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600, marginTop: '2px' }}>
+                <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontWeight: 600, marginTop: '2px' }}>
                   of {totalQuestions} done
                 </span>
               </div>
@@ -282,20 +282,20 @@ export default function Dashboard() {
             {/* Difficulty Breakdown (Below the ring) */}
             <div style={{ display: 'flex', gap: '0.65rem', justifyContent: 'center', marginTop: '16px', width: '100%' }}>
               <div style={{ textAlign: 'center', flex: 1 }}>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--easy-pill-text)' }}>Easy</div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--easy-pill-text)' }}>Easy</div>
+                <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
                   {diffCounts.Easy.done}/{diffCounts.Easy.total}
                 </div>
               </div>
               <div style={{ textAlign: 'center', flex: 1, borderLeft: '1px solid var(--glass-border)', borderRight: '1px solid var(--glass-border)' }}>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--medium-pill-text)' }}>Med</div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--medium-pill-text)' }}>Med</div>
+                <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
                   {diffCounts.Medium.done}/{diffCounts.Medium.total}
                 </div>
               </div>
               <div style={{ textAlign: 'center', flex: 1 }}>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--hard-pill-text)' }}>Hard</div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--hard-pill-text)' }}>Hard</div>
+                <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
                   {diffCounts.Hard.done}/{diffCounts.Hard.total}
                 </div>
               </div>
@@ -316,11 +316,11 @@ export default function Dashboard() {
           {/* Stat 1: Today's Goal */}
           <div className="glass-card home-stat-card" style={{ padding: '20px' }}>
             <div className="home-stat-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <span className="home-stat-label" style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>Today's Goal</span>
+              <span className="home-stat-label" style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-muted)' }}>Today's Goal</span>
               <Target size={20} color="var(--accent)" className="home-stat-icon" />
             </div>
-            <div className="home-stat-number" style={{ fontSize: '2rem', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: 'var(--text-color)' }}>
-              {todaySolvedCount} <span style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--text-muted)' }}>/ {dailyGoal}</span>
+            <div className="home-stat-number" style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: 'var(--text-color)' }}>
+              {todaySolvedCount} <span style={{ fontSize: 'var(--text-base)', fontWeight: 500, color: 'var(--text-muted)' }}>/ {dailyGoal}</span>
             </div>
             <span className="home-stat-mobile-label">Today's Goal</span>
             <div className="progress-bar-container home-stat-bar" style={{ marginTop: '10px' }}>
@@ -334,14 +334,14 @@ export default function Dashboard() {
           {/* Stat 2: Due Reviews */}
           <Link to="/today" className="glass-card glass-card-interactive home-stat-card" style={{ padding: '20px', display: 'block', textDecoration: 'none' }}>
             <div className="home-stat-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <span className="home-stat-label" style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>Due Reviews</span>
+              <span className="home-stat-label" style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-muted)' }}>Due Reviews</span>
               <ClipboardCheck size={20} color="var(--revisit-color)" className="home-stat-icon" />
             </div>
-            <div className="home-stat-number" style={{ fontSize: '2rem', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: dueReviews.length > 0 ? 'var(--revisit-color)' : 'var(--text-color)' }}>
-              {dueReviews.length} <span style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--text-muted)' }}>pending</span>
+            <div className="home-stat-number" style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: dueReviews.length > 0 ? 'var(--revisit-color)' : 'var(--text-color)' }}>
+              {dueReviews.length} <span style={{ fontSize: 'var(--text-base)', fontWeight: 500, color: 'var(--text-muted)' }}>pending</span>
             </div>
             <span className="home-stat-mobile-label">Due Reviews</span>
-            <div className="home-stat-link" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '8px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <div className="home-stat-link" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: '8px', display: 'flex', alignItems: 'center', gap: '4px' }}>
               <span>Open Queue</span>
               <ArrowRight size={12} />
             </div>
@@ -350,14 +350,14 @@ export default function Dashboard() {
           {/* Stat 3: Daily Streak */}
           <div className="glass-card home-stat-card" style={{ padding: '20px' }}>
             <div className="home-stat-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <span className="home-stat-label" style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>Daily Streak</span>
+              <span className="home-stat-label" style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-muted)' }}>Daily Streak</span>
               <Flame size={20} color="var(--revisit-color)" className="home-stat-icon" />
             </div>
-            <div className="home-stat-number" style={{ fontSize: '2rem', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: 'var(--revisit-color)' }}>
-              {streak} <span style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--text-muted)' }}>{streak === 1 ? 'day' : 'days'}</span>
+            <div className="home-stat-number" style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: 'var(--revisit-color)' }}>
+              {streak} <span style={{ fontSize: 'var(--text-base)', fontWeight: 500, color: 'var(--text-muted)' }}>{streak === 1 ? 'day' : 'days'}</span>
             </div>
             <span className="home-stat-mobile-label">Daily Streak</span>
-            <div className="home-stat-subtitle" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '8px' }}>
+            <div className="home-stat-subtitle" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: '8px' }}>
               {todaySolvedCount > 0 ? "Solved today!" : "Maintain streak"}
             </div>
           </div>

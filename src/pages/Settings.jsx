@@ -175,7 +175,7 @@ export default function Settings({ onOpenAuth }) {
       {/* Header */}
       <div>
         <h1 style={{ 
-          fontSize: '1.85rem', 
+          fontSize: 'var(--text-2xl)', 
           fontWeight: 800, 
           letterSpacing: '-0.03em', 
           color: 'var(--text-color)',
@@ -183,14 +183,14 @@ export default function Settings({ onOpenAuth }) {
         }}>
           Settings
         </h1>
-        <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+        <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
           Personalize your learning experience and manage your data.
         </p>
       </div>
 
       {/* 1. Profile Glass Card */}
       <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-color)' }}>
+        <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)' }}>
           Profile
         </h2>
 
@@ -198,7 +198,7 @@ export default function Settings({ onOpenAuth }) {
           <form onSubmit={handleProfileSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
               <div>
-                <label className="input-label" style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
+                <label className="input-label" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
                   Username
                 </label>
                 <input
@@ -211,7 +211,7 @@ export default function Settings({ onOpenAuth }) {
               </div>
 
               <div>
-                <label className="input-label" style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
+                <label className="input-label" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
                   Display Name
                 </label>
                 <input
@@ -227,7 +227,7 @@ export default function Settings({ onOpenAuth }) {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', paddingTop: '0.5rem' }}>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
                 {user.has_pin ? (
                   <span style={{ color: '#10B981', fontWeight: 600 }}>✓ 4-digit PIN configured</span>
                 ) : (
@@ -239,7 +239,7 @@ export default function Settings({ onOpenAuth }) {
                 type="submit"
                 disabled={savingProfile || displayName === (user.display_name || '')}
                 className="btn-primary"
-                style={{ padding: '0.5rem 1.25rem', fontSize: '0.85rem', minHeight: '44px' }}
+                style={{ padding: '0.5rem 1.25rem', fontSize: 'var(--text-sm)', minHeight: '44px' }}
               >
                 {savingProfile ? 'Saving...' : 'Save Profile'}
               </button>
@@ -248,12 +248,12 @@ export default function Settings({ onOpenAuth }) {
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem', padding: '0.5rem 0' }}>
             <div>
-              <div style={{ fontWeight: 600, fontSize: '0.95rem', color: 'var(--text-color)' }}>Guest Mode</div>
-              <div style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}>
+              <div style={{ fontWeight: 600, fontSize: 'var(--text-base)', color: 'var(--text-color)' }}>Guest Mode</div>
+              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
                 Sign in with a username to sync your progress to Supabase across devices.
               </div>
             </div>
-            <button onClick={onOpenAuth} className="btn-primary" style={{ padding: '0.6rem 1.35rem', fontSize: '0.875rem', minHeight: '44px' }}>
+            <button onClick={onOpenAuth} className="btn-primary" style={{ padding: '0.6rem 1.35rem', fontSize: 'var(--text-sm)', minHeight: '44px' }}>
               Sign In / Create Account
             </button>
           </div>
@@ -264,10 +264,10 @@ export default function Settings({ onOpenAuth }) {
       <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
           <div>
-            <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-color)' }}>
+            <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)' }}>
               Daily Goal
             </h2>
-            <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}>
+            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
               Number of questions to solve each day (1 to 10).
             </p>
           </div>
@@ -295,7 +295,7 @@ export default function Settings({ onOpenAuth }) {
               alignItems: 'center',
               justifyContent: 'center',
               fontFamily: 'var(--font-mono)',
-              fontSize: '1.25rem',
+              fontSize: 'var(--text-xl)',
               fontWeight: 800,
               color: 'var(--text-color)'
             }}>
@@ -322,17 +322,17 @@ export default function Settings({ onOpenAuth }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <Calendar size={20} color="var(--accent)" />
             <div>
-              <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-color)', margin: 0 }}>
+              <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)', margin: 0 }}>
                 Interview Plan
               </h2>
-              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)', margin: '2px 0 0 0' }}>
+              <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', margin: '2px 0 0 0' }}>
                 Set your target interview date and optional target company.
               </p>
             </div>
           </div>
           {interviewPlan?.date && (
             <span style={{
-              fontSize: '0.78rem',
+              fontSize: 'var(--text-xs)',
               fontWeight: 700,
               padding: '4px 10px',
               borderRadius: 'var(--radius-pill)',
@@ -356,14 +356,14 @@ export default function Settings({ onOpenAuth }) {
             flexWrap: 'wrap',
             gap: '8px'
           }}>
-            <div style={{ fontSize: '0.85rem', color: '#EF4444', fontWeight: 600 }}>
+            <div style={{ fontSize: 'var(--text-sm)', color: '#EF4444', fontWeight: 600 }}>
               Your interview date has passed.
             </div>
             <button
               type="button"
               onClick={handleClearPlan}
               className="btn-secondary"
-              style={{ padding: '4px 12px', minHeight: '36px', height: '36px', fontSize: '0.8rem' }}
+              style={{ padding: '4px 12px', minHeight: '36px', height: '36px', fontSize: 'var(--text-sm)' }}
             >
               Clear plan
             </button>
@@ -374,7 +374,7 @@ export default function Settings({ onOpenAuth }) {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
             {/* Target Date */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '0.825rem', fontWeight: 600, color: 'var(--text-color)' }}>
+              <label style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-color)' }}>
                 Interview Date (today or later)
               </label>
               <input
@@ -383,21 +383,21 @@ export default function Settings({ onOpenAuth }) {
                 value={planDate}
                 onChange={(e) => setPlanDate(e.target.value)}
                 className="glass-input"
-                style={{ width: '100%', height: '44px', fontSize: '15px', borderRadius: 'var(--radius-inner)', padding: '0 12px' }}
+                style={{ width: '100%', height: '44px', fontSize: 'var(--text-base)', borderRadius: 'var(--radius-inner)', padding: '0 12px' }}
                 required
               />
             </div>
 
             {/* Target Company (Optional) */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '0.825rem', fontWeight: 600, color: 'var(--text-color)' }}>
+              <label style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-color)' }}>
                 Target Company (optional)
               </label>
               <select
                 value={planCompany}
                 onChange={(e) => setPlanCompany(e.target.value)}
                 className="glass-input"
-                style={{ width: '100%', height: '44px', fontSize: '15px', borderRadius: 'var(--radius-inner)', padding: '0 12px' }}
+                style={{ width: '100%', height: '44px', fontSize: 'var(--text-base)', borderRadius: 'var(--radius-inner)', padding: '0 12px' }}
               >
                 <option value="">All companies (General roadmap)</option>
                 {companies.map(c => (
@@ -414,7 +414,7 @@ export default function Settings({ onOpenAuth }) {
               type="submit"
               disabled={savingPlan || !planDate}
               className="btn-primary"
-              style={{ minHeight: '44px', padding: '0 20px', fontSize: '0.875rem' }}
+              style={{ minHeight: '44px', padding: '0 20px', fontSize: 'var(--text-sm)' }}
             >
               {savingPlan ? 'Saving...' : 'Save Plan'}
             </button>
@@ -424,7 +424,7 @@ export default function Settings({ onOpenAuth }) {
                 type="button"
                 onClick={handleClearPlan}
                 className="btn-secondary"
-                style={{ minHeight: '44px', padding: '0 16px', fontSize: '0.875rem' }}
+                style={{ minHeight: '44px', padding: '0 16px', fontSize: 'var(--text-sm)' }}
               >
                 Clear Plan
               </button>
@@ -436,10 +436,10 @@ export default function Settings({ onOpenAuth }) {
       {/* 3. Language Selection (Java | Python is a two-part control per Part 2 #8) */}
       <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
         <div>
-          <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-color)' }}>
+          <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)' }}>
             Preferred Language
           </h2>
-          <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}>
+          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
             Default syntax displayed across question solutions and code views.
           </p>
         </div>
@@ -466,7 +466,7 @@ export default function Settings({ onOpenAuth }) {
               background: currentLang === 'java' ? 'var(--accent)' : 'transparent',
               color: currentLang === 'java' ? 'var(--accent-text)' : 'var(--text-color)',
               fontWeight: 700,
-              fontSize: '0.88rem',
+              fontSize: 'var(--text-sm)',
               cursor: 'pointer',
               transition: 'all 150ms ease',
               display: 'flex',
@@ -487,7 +487,7 @@ export default function Settings({ onOpenAuth }) {
               background: currentLang === 'python' ? 'var(--accent)' : 'transparent',
               color: currentLang === 'python' ? 'var(--accent-text)' : 'var(--text-color)',
               fontWeight: 700,
-              fontSize: '0.88rem',
+              fontSize: 'var(--text-sm)',
               cursor: 'pointer',
               transition: 'all 150ms ease',
               display: 'flex',
@@ -503,10 +503,10 @@ export default function Settings({ onOpenAuth }) {
       {/* 4. Mode Swatch Cards: Light, Evening, Dark in one row (Part 2 #8) */}
       <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         <div>
-          <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-color)' }}>
+          <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)' }}>
             Mode
           </h2>
-          <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}>
+          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
             Choose an appearance theme. Changes apply across the entire app immediately.
           </p>
         </div>
@@ -562,8 +562,8 @@ export default function Settings({ onOpenAuth }) {
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--text-color)' }}>Light</div>
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Daylight</div>
+                <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', color: 'var(--text-color)' }}>Light</div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>Daylight</div>
               </div>
               {currentTheme === 'light' && (
                 <div style={{ width: 18, height: 18, borderRadius: '50%', background: 'var(--accent)', color: 'var(--accent-text)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -618,8 +618,8 @@ export default function Settings({ onOpenAuth }) {
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--text-color)' }}>Evening</div>
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Dusk</div>
+                <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', color: 'var(--text-color)' }}>Evening</div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>Dusk</div>
               </div>
               {currentTheme === 'evening' && (
                 <div style={{ width: 18, height: 18, borderRadius: '50%', background: 'var(--accent)', color: 'var(--accent-text)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -674,8 +674,8 @@ export default function Settings({ onOpenAuth }) {
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--text-color)' }}>Dark</div>
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Midnight</div>
+                <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', color: 'var(--text-color)' }}>Dark</div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>Midnight</div>
               </div>
               {currentTheme === 'dark' && (
                 <div style={{ width: 18, height: 18, borderRadius: '50%', background: 'var(--accent)', color: 'var(--accent-text)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -690,10 +690,10 @@ export default function Settings({ onOpenAuth }) {
       {/* 5. Data Management (Export & Import) */}
       <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         <div>
-          <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-color)' }}>
+          <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)' }}>
             Data Management
           </h2>
-          <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}>
+          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
             Export or import your complete roadmap progress as a portable JSON file.
           </p>
         </div>
@@ -702,7 +702,7 @@ export default function Settings({ onOpenAuth }) {
           <button
             onClick={exportData}
             className="btn-secondary"
-            style={{ padding: '0.55rem 1.15rem', fontSize: '0.85rem', minHeight: '44px' }}
+            style={{ padding: '0.55rem 1.15rem', fontSize: 'var(--text-sm)', minHeight: '44px' }}
           >
             <Download size={16} />
             <span>Export Progress (JSON)</span>
@@ -710,7 +710,7 @@ export default function Settings({ onOpenAuth }) {
 
           <label
             className="btn-secondary"
-            style={{ padding: '0.55rem 1.15rem', fontSize: '0.85rem', cursor: 'pointer', minHeight: '44px' }}
+            style={{ padding: '0.55rem 1.15rem', fontSize: 'var(--text-sm)', cursor: 'pointer', minHeight: '44px' }}
           >
             <Upload size={16} />
             <span>Import Backup (JSON)</span>
@@ -734,10 +734,10 @@ export default function Settings({ onOpenAuth }) {
           border: '1px solid rgba(239, 68, 68, 0.35)'
         }}>
           <div>
-            <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#EF4444' }}>
+            <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: '#EF4444' }}>
               Account Actions
             </h2>
-            <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}>
+            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
               Manage session and permanent account deletion.
             </p>
           </div>
@@ -745,13 +745,13 @@ export default function Settings({ onOpenAuth }) {
           {/* Log Out */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
             <div>
-              <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-color)' }}>Log out</div>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Clear the active session from this device.</div>
+              <div style={{ fontWeight: 600, fontSize: 'var(--text-base)', color: 'var(--text-color)' }}>Log out</div>
+              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>Clear the active session from this device.</div>
             </div>
             <button
               onClick={logout}
               className="btn-secondary"
-              style={{ padding: '0.5rem 1.25rem', fontSize: '0.85rem', minHeight: '44px' }}
+              style={{ padding: '0.5rem 1.25rem', fontSize: 'var(--text-sm)', minHeight: '44px' }}
             >
               <LogOut size={16} />
               <span>Log out</span>
@@ -763,8 +763,8 @@ export default function Settings({ onOpenAuth }) {
           {/* Delete My Data: Full-width button in danger colour (Part 2 #8) */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <div>
-              <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#EF4444' }}>Delete my data</div>
-              <div style={{ fontSize: '0.825rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+              <div style={{ fontWeight: 700, fontSize: 'var(--text-base)', color: '#EF4444' }}>Delete my data</div>
+              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: '2px' }}>
                 Permanently delete account, progress, reviews, and activity from Supabase.
               </div>
             </div>
@@ -779,7 +779,7 @@ export default function Settings({ onOpenAuth }) {
                 width: '100%',
                 minHeight: '48px',
                 padding: '0.75rem 1.25rem',
-                fontSize: '0.925rem',
+                fontSize: 'var(--text-base)',
                 fontWeight: 700,
                 borderRadius: 'var(--radius-pill)',
                 border: '1px solid #EF4444',
@@ -812,7 +812,7 @@ export default function Settings({ onOpenAuth }) {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#EF4444' }}>
                 <ShieldAlert size={22} />
-                <h3 style={{ fontSize: '1.2rem', fontWeight: 800 }}>Confirm Deletion</h3>
+                <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 800 }}>Confirm Deletion</h3>
               </div>
               <button
                 type="button"
@@ -824,12 +824,12 @@ export default function Settings({ onOpenAuth }) {
               </button>
             </div>
 
-            <p style={{ fontSize: '0.875rem', color: 'var(--text-color)', lineHeight: 1.55 }}>
+            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-color)', lineHeight: 1.55 }}>
               This will permanently delete your account <strong>{user?.username}</strong>, along with all question progress, review records, and notes. This action cannot be reversed.
             </p>
 
             <div>
-              <label className="input-label" style={{ fontSize: '0.825rem', color: 'var(--text-muted)', marginBottom: '0.45rem' }}>
+              <label className="input-label" style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: '0.45rem' }}>
                 Type your username <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-color)', fontWeight: 700 }}>{user?.username}</span> to confirm:
               </label>
               <input
@@ -848,7 +848,7 @@ export default function Settings({ onOpenAuth }) {
                 type="button"
                 onClick={() => setShowDeleteModal(false)}
                 className="btn-secondary"
-                style={{ width: '100%', minHeight: '48px', fontSize: '0.88rem', justifyContent: 'center' }}
+                style={{ width: '100%', minHeight: '48px', fontSize: 'var(--text-sm)', justifyContent: 'center' }}
               >
                 Cancel
               </button>
@@ -859,7 +859,7 @@ export default function Settings({ onOpenAuth }) {
                 style={{
                   width: '100%',
                   minHeight: '48px',
-                  fontSize: '0.88rem',
+                  fontSize: 'var(--text-sm)',
                   fontWeight: 700,
                   borderRadius: 'var(--radius-pill)',
                   border: 'none',

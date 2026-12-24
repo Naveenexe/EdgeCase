@@ -793,7 +793,7 @@ export default function Notes() {
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
                         className="btn-secondary"
-                        style={{ minHeight: '38px', padding: '6px 12px', fontSize: '0.82rem' }}
+                        style={{ minHeight: '38px', padding: '6px 12px', fontSize: 'var(--text-sm)' }}
                       >
                         Cancel
                       </button>

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import BrandMark from './BrandMark';
+import MoreMenu from './MoreMenu';
 import { 
   Flame, 
   Sun, 
@@ -137,7 +138,7 @@ export default function Navbar({ onOpenAuth }) {
       {/* Header row with title and Close button */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '4px' }}>
         <span style={{
-          fontSize: '0.8rem',
+          fontSize: 'var(--text-sm)',
           fontFamily: 'var(--font-mono)',
           fontWeight: 700,
           color: 'var(--text-muted)',
@@ -181,16 +182,16 @@ export default function Navbar({ onOpenAuth }) {
               alignItems: 'center',
               justifyContent: 'center',
               fontWeight: 700,
-              fontSize: '0.9rem',
+              fontSize: 'var(--text-base)',
               flexShrink: 0
             }}>
               {user.display_name ? user.display_name.charAt(0).toUpperCase() : user.username.charAt(0).toUpperCase()}
             </div>
             <div style={{ overflow: 'hidden' }}>
-              <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-color)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <div style={{ fontWeight: 700, fontSize: 'var(--text-base)', color: 'var(--text-color)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {user.display_name || user.username}
               </div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
                 @{user.username}
               </div>
             </div>
@@ -212,7 +213,7 @@ export default function Navbar({ onOpenAuth }) {
               background: 'rgba(239, 68, 68, 0.12)',
               color: '#EF4444',
               fontWeight: 600,
-              fontSize: '0.85rem',
+              fontSize: 'var(--text-sm)',
               flexShrink: 0,
               cursor: 'pointer'
             }}
@@ -232,7 +233,7 @@ export default function Navbar({ onOpenAuth }) {
           style={{
             width: '100%',
             minHeight: '44px',
-            fontSize: '0.92rem',
+            fontSize: 'var(--text-base)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -246,7 +247,7 @@ export default function Navbar({ onOpenAuth }) {
 
       {/* 2. Theme Mode with three buttons in one row: Light, Dusk, Dark (Bug 2 #4) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+        <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
           Theme Mode
         </span>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
@@ -261,7 +262,7 @@ export default function Navbar({ onOpenAuth }) {
               borderColor: theme === 'light' ? 'var(--accent)' : 'var(--glass-border)',
               background: theme === 'light' ? 'var(--accent)' : 'var(--glass-surface)',
               color: theme === 'light' ? 'var(--accent-text)' : 'var(--text-color)',
-              fontSize: '0.85rem',
+              fontSize: 'var(--text-sm)',
               fontWeight: 600,
               display: 'flex',
               alignItems: 'center',
@@ -284,7 +285,7 @@ export default function Navbar({ onOpenAuth }) {
               borderColor: theme === 'evening' ? 'var(--accent)' : 'var(--glass-border)',
               background: theme === 'evening' ? 'var(--accent)' : 'var(--glass-surface)',
               color: theme === 'evening' ? 'var(--accent-text)' : 'var(--text-color)',
-              fontSize: '0.85rem',
+              fontSize: 'var(--text-sm)',
               fontWeight: 600,
               display: 'flex',
               alignItems: 'center',
@@ -307,7 +308,7 @@ export default function Navbar({ onOpenAuth }) {
               borderColor: theme === 'dark' ? 'var(--accent)' : 'var(--glass-border)',
               background: theme === 'dark' ? 'var(--accent)' : 'var(--glass-surface)',
               color: theme === 'dark' ? 'var(--accent-text)' : 'var(--text-color)',
-              fontSize: '0.85rem',
+              fontSize: 'var(--text-sm)',
               fontWeight: 600,
               display: 'flex',
               alignItems: 'center',
@@ -324,7 +325,7 @@ export default function Navbar({ onOpenAuth }) {
 
       {/* 3. Code Language with two equal buttons: Java, Python (Bug 2 #4) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+        <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
           Code Language
         </span>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
@@ -339,7 +340,7 @@ export default function Navbar({ onOpenAuth }) {
               borderColor: language === 'java' ? 'var(--accent)' : 'var(--glass-border)',
               background: language === 'java' ? 'var(--accent)' : 'var(--glass-surface)',
               color: language === 'java' ? 'var(--accent-text)' : 'var(--text-color)',
-              fontSize: '0.88rem',
+              fontSize: 'var(--text-sm)',
               fontWeight: 700,
               display: 'flex',
               alignItems: 'center',
@@ -360,7 +361,7 @@ export default function Navbar({ onOpenAuth }) {
               borderColor: language === 'python' ? 'var(--accent)' : 'var(--glass-border)',
               background: language === 'python' ? 'var(--accent)' : 'var(--glass-surface)',
               color: language === 'python' ? 'var(--accent-text)' : 'var(--text-color)',
-              fontSize: '0.88rem',
+              fontSize: 'var(--text-sm)',
               fontWeight: 700,
               display: 'flex',
               alignItems: 'center',
@@ -384,7 +385,7 @@ export default function Navbar({ onOpenAuth }) {
           justifyContent: 'space-between',
           padding: '12px 16px',
           borderRadius: 'var(--radius-pill)',
-          fontSize: '0.9rem',
+          fontSize: 'var(--text-base)',
           fontWeight: 600,
           color: 'var(--text-color)',
           minHeight: '44px',
@@ -410,7 +411,7 @@ export default function Navbar({ onOpenAuth }) {
           justifyContent: 'space-between',
           padding: '12px 16px',
           borderRadius: 'var(--radius-pill)',
-          fontSize: '0.9rem',
+          fontSize: 'var(--text-base)',
           fontWeight: 600,
           color: 'var(--text-color)',
           minHeight: '44px',
@@ -452,7 +453,7 @@ export default function Navbar({ onOpenAuth }) {
               <span style={{
                 background: 'var(--revisit-color)',
                 color: '#FFFFFF',
-                fontSize: '0.72rem',
+                fontSize: 'var(--text-xs)',
                 fontWeight: 700,
                 padding: '0.1rem 0.45rem',
                 borderRadius: 'var(--radius-pill)'
@@ -465,10 +466,7 @@ export default function Navbar({ onOpenAuth }) {
             <NotebookPen size={16} />
             <span>Notes</span>
           </Link>
-          <Link to="/settings" className={`nav-pill ${location.pathname === '/settings' ? 'active' : ''}`}>
-            <SettingsIcon size={16} />
-            <span>Settings</span>
-          </Link>
+          <MoreMenu />
         </nav>
 
         {/* Right Actions */}
@@ -523,7 +521,7 @@ export default function Navbar({ onOpenAuth }) {
                   display: 'inline-flex', 
                   alignItems: 'center', 
                   gap: '0.45rem',
-                  fontSize: '0.85rem',
+                  fontSize: 'var(--text-sm)',
                   minHeight: '44px'
                 }}
                 aria-label="User Account Menu"
@@ -537,7 +535,7 @@ export default function Navbar({ onOpenAuth }) {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  fontSize: '0.8rem',
+                  fontSize: 'var(--text-sm)',
                   fontWeight: 700
                 }}>
                   {user.display_name ? user.display_name.charAt(0).toUpperCase() : user.username.charAt(0).toUpperCase()}
@@ -553,7 +551,7 @@ export default function Navbar({ onOpenAuth }) {
                 <button 
                   onClick={onOpenAuth} 
                   className="btn-primary desktop-signin-btn"
-                  style={{ padding: '0.45rem 1rem', fontSize: '0.85rem', minHeight: '44px' }}
+                  style={{ padding: '0.45rem 1rem', fontSize: 'var(--text-sm)', minHeight: '44px' }}
                 >
                   Sign In
                 </button>

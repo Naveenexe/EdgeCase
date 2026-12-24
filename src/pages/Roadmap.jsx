@@ -231,7 +231,7 @@ export default function Roadmap() {
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
             <Layers size={18} color="var(--accent)" style={{ flexShrink: 0 }} />
-            <span style={{ fontWeight: 700, fontSize: '0.95rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <span style={{ fontWeight: 700, fontSize: 'var(--text-base)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {activeChapter.order}. {activeChapter.name}
             </span>
           </div>
@@ -257,7 +257,7 @@ export default function Roadmap() {
       }}>
         <div style={{ padding: '4px 10px 10px 10px', borderBottom: '1px solid var(--glass-border)', marginBottom: '6px' }}>
           <span style={{
-            fontSize: '0.75rem',
+            fontSize: 'var(--text-xs)',
             fontFamily: 'var(--font-mono)',
             fontWeight: 700,
             textTransform: 'uppercase',
@@ -269,7 +269,7 @@ export default function Roadmap() {
         </div>
 
         {/* Part 1 Group Heading */}
-        <div style={{ padding: '6px 10px 4px 10px', fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+        <div style={{ padding: '6px 10px 4px 10px', fontSize: 'var(--text-xs)', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
           Part 1 (chapters 1 to 18)
         </div>
 
@@ -307,13 +307,13 @@ export default function Roadmap() {
                 if (!isActive) e.currentTarget.style.background = 'transparent';
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.85rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 'var(--text-sm)' }}>
                 <span style={{ fontWeight: isActive ? 700 : 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {ch.order}. {ch.name}
                 </span>
                 <span style={{
                   fontFamily: 'var(--font-mono)',
-                  fontSize: '0.75rem',
+                  fontSize: 'var(--text-xs)',
                   fontWeight: 600,
                   color: isActive ? 'var(--accent-soft-text)' : 'var(--text-muted)'
                 }}>
@@ -338,7 +338,7 @@ export default function Roadmap() {
         {/* Part 2 Group Heading */}
         {part2Chapters.length > 0 && (
           <>
-            <div style={{ padding: '14px 10px 4px 10px', fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', borderTop: '1px solid var(--glass-border)', marginTop: '8px' }}>
+            <div style={{ padding: '14px 10px 4px 10px', fontSize: 'var(--text-xs)', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', borderTop: '1px solid var(--glass-border)', marginTop: '8px' }}>
               Part 2 (chapters 19 to 32)
             </div>
 
@@ -376,13 +376,13 @@ export default function Roadmap() {
                     if (!isActive) e.currentTarget.style.background = 'transparent';
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.85rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 'var(--text-sm)' }}>
                     <span style={{ fontWeight: isActive ? 700 : 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {ch.order}. {ch.name}
                     </span>
                     <span style={{
                       fontFamily: 'var(--font-mono)',
-                      fontSize: '0.75rem',
+                      fontSize: 'var(--text-xs)',
                       fontWeight: 600,
                       color: isActive ? 'var(--accent-soft-text)' : 'var(--text-muted)'
                     }}>
@@ -415,14 +415,14 @@ export default function Roadmap() {
           <div className="roadmap-header-top-row">
             <div className="roadmap-header-info">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', marginBottom: '4px', flexWrap: 'wrap' }}>
-                <h1 style={{ fontSize: 'clamp(1.3rem, 3vw, 1.85rem)', fontWeight: 800, color: 'var(--text-color)', letterSpacing: '-0.02em', overflowWrap: 'anywhere' }}>
+                <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text-color)', letterSpacing: '-0.02em', overflowWrap: 'anywhere' }}>
                   {activeChapter.order}. {activeChapter.name}
                 </h1>
                 {/* Badge "9 of 14" */}
                 <span className="desktop-chapter-badge" style={{
                   background: 'var(--accent-soft)',
                   color: 'var(--accent-soft-text)',
-                  fontSize: '0.825rem',
+                  fontSize: 'var(--text-sm)',
                   fontWeight: 700,
                   padding: '3px 12px',
                   borderRadius: 'var(--radius-pill)',
@@ -435,7 +435,7 @@ export default function Roadmap() {
               {/* Mono Line: "14 QUESTIONS · 9 DONE" */}
               <div style={{
                 fontFamily: 'var(--font-mono)',
-                fontSize: '0.75rem',
+                fontSize: 'var(--text-xs)',
                 fontWeight: 700,
                 color: 'var(--text-muted)',
                 letterSpacing: '0.08em',
@@ -444,7 +444,7 @@ export default function Roadmap() {
                 {chapterTotal} QUESTIONS · {chapterDoneCount} DONE
               </div>
 
-              <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginTop: '6px', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+              <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: '6px', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
                 {activeChapter.whyNext}
               </p>
             </div>
@@ -458,7 +458,7 @@ export default function Roadmap() {
                   height: '44px',
                   minHeight: '44px',
                   padding: '0 14px',
-                  fontSize: '0.85rem',
+                  fontSize: 'var(--text-sm)',
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
@@ -503,7 +503,7 @@ export default function Roadmap() {
               style={{
                 background: (!hasActiveFilters || (selectedDifficulty === 'all' && selectedStatus === 'all' && !selectedCompany && !filterMistakes)) ? 'var(--accent)' : 'var(--glass-surface)',
                 color: (!hasActiveFilters || (selectedDifficulty === 'all' && selectedStatus === 'all' && !selectedCompany && !filterMistakes)) ? 'var(--accent-text)' : 'var(--text-color)',
-                fontSize: '0.825rem',
+                fontSize: 'var(--text-sm)',
                 padding: '8px 14px',
                 minHeight: '44px'
               }}
@@ -518,7 +518,7 @@ export default function Roadmap() {
               style={{
                 background: selectedDifficulty === 'easy' ? 'var(--easy-pill-bg)' : 'var(--glass-surface)',
                 color: selectedDifficulty === 'easy' ? 'var(--easy-pill-text)' : 'var(--text-color)',
-                fontSize: '0.825rem',
+                fontSize: 'var(--text-sm)',
                 padding: '8px 14px',
                 minHeight: '44px'
               }}
@@ -533,7 +533,7 @@ export default function Roadmap() {
               style={{
                 background: selectedDifficulty === 'medium' ? 'var(--medium-pill-bg)' : 'var(--glass-surface)',
                 color: selectedDifficulty === 'medium' ? 'var(--medium-pill-text)' : 'var(--text-color)',
-                fontSize: '0.825rem',
+                fontSize: 'var(--text-sm)',
                 padding: '8px 14px',
                 minHeight: '44px'
               }}
@@ -548,7 +548,7 @@ export default function Roadmap() {
               style={{
                 background: selectedDifficulty === 'hard' ? 'var(--hard-pill-bg)' : 'var(--glass-surface)',
                 color: selectedDifficulty === 'hard' ? 'var(--hard-pill-text)' : 'var(--text-color)',
-                fontSize: '0.825rem',
+                fontSize: 'var(--text-sm)',
                 padding: '8px 14px',
                 minHeight: '44px'
               }}
@@ -563,7 +563,7 @@ export default function Roadmap() {
                 style={{
                   background: 'var(--accent)',
                   color: 'var(--accent-text)',
-                  fontSize: '0.825rem',
+                  fontSize: 'var(--text-sm)',
                   padding: '8px 12px',
                   minHeight: '44px',
                   display: 'inline-flex',
@@ -602,7 +602,7 @@ export default function Roadmap() {
                 style={{
                   background: 'var(--glass-surface)',
                   color: 'var(--text-color)',
-                  fontSize: '0.825rem',
+                  fontSize: 'var(--text-sm)',
                   padding: '8px 14px',
                   minHeight: '44px',
                   display: 'inline-flex',
@@ -623,7 +623,7 @@ export default function Roadmap() {
               style={{
                 background: selectedStatus === 'revisit' ? 'var(--revisit-bg)' : 'var(--glass-surface)',
                 color: selectedStatus === 'revisit' ? 'var(--revisit-color)' : 'var(--text-color)',
-                fontSize: '0.825rem',
+                fontSize: 'var(--text-sm)',
                 padding: '8px 14px',
                 minHeight: '44px'
               }}
@@ -638,7 +638,7 @@ export default function Roadmap() {
               style={{
                 background: filterMistakes ? 'rgba(239, 68, 68, 0.15)' : 'var(--glass-surface)',
                 color: filterMistakes ? '#EF4444' : 'var(--text-color)',
-                fontSize: '0.825rem',
+                fontSize: 'var(--text-sm)',
                 padding: '8px 14px',
                 minHeight: '44px'
               }}
@@ -691,10 +691,10 @@ export default function Roadmap() {
             <div className="glass-card empty-state-box">
               <Filter size={36} color="var(--text-muted)" />
               <div>
-                <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-color)' }}>
+                <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-color)' }}>
                   Nothing matches these filters
                 </h3>
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: '4px' }}>
                   Try relaxing your search terms or active difficulty chips.
                 </p>
               </div>
@@ -723,7 +723,7 @@ export default function Roadmap() {
                       {renderStatusIcon(status)}
                     </div>
 
-                    <div style={{ width: 44, flexShrink: 0, fontFamily: 'var(--font-mono)', fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                    <div style={{ width: 44, flexShrink: 0, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontWeight: 600 }}>
                       #{q.seq}
                     </div>
 
@@ -757,7 +757,7 @@ export default function Roadmap() {
                         ))}
                         {q.companies.length > 3 && (
                           <span style={{
-                            fontSize: '0.68rem',
+                            fontSize: 'var(--text-xs)',
                             padding: '2px 5px',
                             borderRadius: 'var(--radius-pill)',
                             background: 'var(--glass-surface)',
@@ -771,7 +771,7 @@ export default function Roadmap() {
                       </div>
                     )}
 
-                    <div style={{ width: 180, flexShrink: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }} className="roadmap-col-builds-on">
+                    <div style={{ width: 180, flexShrink: 0, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }} className="roadmap-col-builds-on">
                       {buildsOnQuestion ? (
                         <Link 
                           to={`/question/${buildsOnQuestion.seq}`} 
@@ -858,7 +858,7 @@ export default function Roadmap() {
                         ))}
                         {q.companies.length > 3 && (
                           <span style={{
-                            fontSize: '0.68rem',
+                            fontSize: 'var(--text-xs)',
                             padding: '1px 5px',
                             borderRadius: 'var(--radius-pill)',
                             background: 'var(--glass-surface)',
@@ -880,7 +880,7 @@ export default function Roadmap() {
         </div>
 
         {/* Legal & Attribution Disclaimer Footer */}
-        <footer style={{ textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-muted)', padding: '24px 0 16px 0', borderTop: '1px solid var(--glass-border)', marginTop: '24px' }}>
+        <footer style={{ textAlign: 'center', fontSize: 'var(--text-xs)', color: 'var(--text-muted)', padding: '24px 0 16px 0', borderTop: '1px solid var(--glass-border)', marginTop: '24px' }}>
           Company names and logos belong to their owners. EdgeCase is not affiliated with them. Tags reported by candidates.
         </footer>
       </main>
@@ -891,7 +891,7 @@ export default function Roadmap() {
           <div className="bottom-sheet-content glass-card" onClick={(e) => e.stopPropagation()}>
             <div className="bottom-sheet-handle" />
             <div className="bottom-sheet-header">
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-color)' }}>
+              <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 800, color: 'var(--text-color)' }}>
                 Select Chapter ({chapters.length} Total)
               </h3>
               <button
@@ -907,7 +907,7 @@ export default function Roadmap() {
 
             <div className="bottom-sheet-scrollable-list">
               {/* Part 1 */}
-              <div style={{ padding: '6px 8px 4px 8px', fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              <div style={{ padding: '6px 8px 4px 8px', fontSize: 'var(--text-xs)', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                 Part 1 (chapters 1 to 18)
               </div>
               {part1Chapters.map(ch => {
@@ -928,10 +928,10 @@ export default function Roadmap() {
                     className={`bottom-sheet-chapter-item ${isActive ? 'active' : ''}`}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                      <span style={{ fontWeight: isActive ? 700 : 600, fontSize: '0.925rem', color: isActive ? 'var(--accent)' : 'var(--text-color)' }}>
+                      <span style={{ fontWeight: isActive ? 700 : 600, fontSize: 'var(--text-base)', color: isActive ? 'var(--accent)' : 'var(--text-color)' }}>
                         {ch.order}. {ch.name}
                       </span>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text-muted)' }}>
                         {doneInCh}/{totalInCh}
                       </span>
                     </div>
@@ -951,7 +951,7 @@ export default function Roadmap() {
               {/* Part 2 */}
               {part2Chapters.length > 0 && (
                 <>
-                  <div style={{ padding: '14px 8px 4px 8px', fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', borderTop: '1px solid var(--glass-border)', marginTop: '8px' }}>
+                  <div style={{ padding: '14px 8px 4px 8px', fontSize: 'var(--text-xs)', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', borderTop: '1px solid var(--glass-border)', marginTop: '8px' }}>
                     Part 2 (chapters 19 to 32)
                   </div>
                   {part2Chapters.map(ch => {
@@ -972,10 +972,10 @@ export default function Roadmap() {
                         className={`bottom-sheet-chapter-item ${isActive ? 'active' : ''}`}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                          <span style={{ fontWeight: isActive ? 700 : 600, fontSize: '0.925rem', color: isActive ? 'var(--accent)' : 'var(--text-color)' }}>
+                          <span style={{ fontWeight: isActive ? 700 : 600, fontSize: 'var(--text-base)', color: isActive ? 'var(--accent)' : 'var(--text-color)' }}>
                             {ch.order}. {ch.name}
                           </span>
-                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text-muted)' }}>
                             {doneInCh}/{totalInCh}
                           </span>
                         </div>

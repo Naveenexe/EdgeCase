@@ -23,7 +23,7 @@ body {
   background: var(--bg-gradient);
   color: var(--text-color);
   line-height: 1.5;
-  font-size: 15px; /* Body text at least 15px per Part 2 */
+  font-size: var(--text-base); /* Body text at least 15px per Part 2 */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -250,7 +250,7 @@ input, select, textarea {
 
 .nav-pill {
   padding: 0.45rem 1.1rem;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
   font-weight: 600;
   border-radius: var(--radius-pill);
   color: var(--text-muted);
@@ -271,6 +271,64 @@ input, select, textarea {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
 }
 
+/* "More" navigation menu (top bar dropdown, or pop-up above the phone bottom bar) */
+.more-menu {
+  position: relative;
+}
+
+.more-menu-mobile {
+  position: static;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.more-menu-panel {
+  position: absolute;
+  top: calc(100% + 14px);
+  right: 0;
+  width: 210px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--sheet-bg-solid);
+  border: 1px solid var(--sheet-border);
+  border-radius: var(--radius-inner);
+  box-shadow: var(--card-shadow);
+}
+
+.more-menu-mobile .mobile-bottom-item {
+  line-height: inherit;
+}
+
+.more-menu-mobile .more-menu-panel {
+  top: auto;
+  bottom: calc(100% + 10px);
+}
+
+.more-menu-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-input);
+  color: var(--text-color);
+  font-size: var(--text-base);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.more-menu-link:hover {
+  background: var(--progress-track);
+}
+
+.more-menu-link.active {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+
 /* Streak Chip */
 .streak-chip {
   display: inline-flex;
@@ -280,7 +338,7 @@ input, select, textarea {
   background: var(--revisit-bg);
   color: var(--revisit-color);
   font-weight: 700;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   border-radius: var(--radius-pill);
   border: 1px solid var(--revisit-color);
   min-height: 36px;
@@ -299,7 +357,7 @@ input, select, textarea {
   background: var(--accent);
   color: var(--accent-text);
   font-weight: 600;
-  font-size: 0.925rem;
+  font-size: var(--text-base);
   padding: 0.6rem 1.35rem;
   border-radius: var(--radius-pill);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
@@ -333,7 +391,7 @@ input, select, textarea {
   border: 1px solid var(--glass-border);
   color: var(--text-color);
   font-weight: 600;
-  font-size: 0.925rem;
+  font-size: var(--text-base);
   padding: 0.6rem 1.35rem;
   border-radius: var(--radius-pill);
   transition: transform 150ms ease-out, background 150ms ease-out;
@@ -378,7 +436,7 @@ input, select, textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   border-radius: var(--radius-pill);
   text-transform: capitalize;
@@ -400,10 +458,10 @@ input, select, textarea {
   color: var(--hard-pill-text);
 }
 
-/* Question Row Desktop (64px high per Section 4.6) */
+/* Question Row Desktop */
 .question-row-desktop {
-  height: 64px;
-  min-height: 64px;
+  height: 48px;
+  min-height: 48px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -411,7 +469,7 @@ input, select, textarea {
   background: var(--glass-surface);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-inner);
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   gap: 16px;
   transition: transform 150ms ease-out, background 150ms ease-out;
 }
@@ -432,7 +490,7 @@ input, select, textarea {
   overflow: hidden;
   text-overflow: ellipsis;
   font-weight: 600;
-  font-size: 0.95rem;
+  font-size: var(--text-base);
   color: var(--text-color);
   flex: 1;
 }
@@ -455,7 +513,7 @@ input, select, textarea {
   align-items: center;
   gap: 6px 16px;
   margin-top: 12px;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
 }
 
@@ -595,7 +653,7 @@ input, select, textarea {
   min-height: 44px;
   padding: 8px 12px;
   border-radius: var(--radius-pill);
-  font-size: 14px;
+  font-size: var(--text-sm);
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -696,7 +754,7 @@ input, select, textarea {
   border: none;
   background: transparent;
   color: var(--text-color);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   cursor: pointer;
   transition: background 120ms ease;
@@ -770,7 +828,7 @@ h1, h2, h3, [id] {
   align-items: center;
   gap: 0.3rem;
   padding: 0.25rem 0.65rem;
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   font-family: var(--font-mono);
   font-weight: 700;
   border-radius: var(--radius-pill);
@@ -842,7 +900,7 @@ h1, h2, h3, [id] {
 
 .input-label {
   display: block;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   margin-bottom: 0.4rem;
   color: var(--text-color);
@@ -863,7 +921,7 @@ h1, h2, h3, [id] {
   margin: 0;
   padding: 1.25rem;
   font-family: var(--font-code);
-  font-size: 13px; /* 13px font per Part 2 #6f */
+  font-size: var(--text-sm); /* 13px font per Part 2 #6f */
   line-height: 20px;
   overflow-x: auto;
   white-space: pre;
@@ -920,7 +978,7 @@ h1, h2, h3, [id] {
   border-radius: var(--radius-pill);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
   font-weight: 600;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -1008,7 +1066,7 @@ h1, h2, h3, [id] {
 }
 
 .home-chapters-all-link {
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   padding: 0.5rem 1rem;
   text-decoration: none;
 }
@@ -1087,7 +1145,16 @@ h1, h2, h3, [id] {
   }
 
   .question-grid-container {
-    grid-template-columns: 1fr 1fr !important;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+  }
+
+  /* Wrap the hint/approach/code buttons instead of pushing the page wider */
+  .question-pill-nav-scroll {
+    flex-wrap: wrap !important;
+  }
+
+  .question-pill-nav-scroll .pill-nav-btn {
+    flex: 1 0 auto;
   }
 
   .question-col-5, .question-col-7 {
@@ -1221,7 +1288,7 @@ h1, h2, h3, [id] {
     justify-content: center;
     gap: 2px;
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 700;
     padding: 6px 6px;
     flex: 1;
@@ -1243,7 +1310,7 @@ h1, h2, h3, [id] {
     right: 8px;
     background: var(--revisit-color);
     color: #FFFFFF;
-    font-size: 10px;
+    font-size: var(--text-xs);
     font-weight: 700;
     min-width: 16px;
     height: 16px;
@@ -1285,13 +1352,13 @@ h1, h2, h3, [id] {
   }
 
   .auth-hero-heading {
-    font-size: 30px !important;
+    font-size: var(--text-2xl) !important;
     line-height: 1.15 !important;
     margin-bottom: 4px !important;
   }
 
   .auth-hero-tagline {
-    font-size: 15px !important;
+    font-size: var(--text-base) !important;
     line-height: 1.4 !important;
   }
 
@@ -1319,7 +1386,7 @@ h1, h2, h3, [id] {
     padding: 10px 0;
     min-height: 44px;
     border-radius: var(--radius-pill);
-    font-size: 15px;
+    font-size: var(--text-base);
     font-weight: 700;
     text-align: center;
     border: none;
@@ -1344,7 +1411,7 @@ h1, h2, h3, [id] {
     height: 56px !important;
     min-width: 50px;
     text-align: center;
-    font-size: 24px !important;
+    font-size: var(--text-xl) !important;
     font-weight: 700;
     padding: 0 !important;
   }
@@ -1386,7 +1453,7 @@ h1, h2, h3, [id] {
   .dark-preview { background: #090C18; }
 
   .auth-swatch-label {
-    font-size: 12px;
+    font-size: var(--text-xs);
     font-weight: 700;
     color: var(--text-color);
   }
@@ -1423,7 +1490,7 @@ h1, h2, h3, [id] {
   }
 
   .home-greeting-title {
-    font-size: 28px !important;
+    font-size: var(--text-2xl) !important;
   }
 
   .home-next-up-card {
@@ -1477,13 +1544,13 @@ h1, h2, h3, [id] {
   }
 
   .home-stat-number {
-    font-size: 1.45rem !important;
+    font-size: var(--text-xl) !important;
     line-height: 1.1 !important;
   }
 
   .home-stat-mobile-label {
     display: block !important;
-    font-size: 11px !important;
+    font-size: var(--text-xs) !important;
     font-weight: 700 !important;
     color: var(--text-muted) !important;
     margin-top: 4px !important;
@@ -1590,7 +1657,7 @@ h1, h2, h3, [id] {
   .mobile-chapter-count-badge {
     background: var(--accent-soft);
     color: var(--accent-soft-text);
-    font-size: 0.78rem;
+    font-size: var(--text-xs);
     font-weight: 700;
     padding: 2px 8px;
     border-radius: var(--radius-pill);
@@ -1664,7 +1731,7 @@ h1, h2, h3, [id] {
     margin-top: 10px;
     padding-top: 10px;
     border-top: 1px dashed var(--glass-border);
-    font-size: 12px;
+    font-size: var(--text-xs);
     width: 100% !important;
     max-width: 100% !important;
     min-width: 0 !important;
@@ -1698,9 +1765,10 @@ h1, h2, h3, [id] {
   .question-card-mobile {
     display: flex !important;
     flex-direction: column !important;
-    gap: 8px !important;
-    padding: 14px 16px !important;
-    min-height: 72px !important;
+    position: relative;
+    gap: 6px !important;
+    padding: 10px 68px 10px 14px !important; /* right space holds the LeetCode button */
+    min-height: 68px !important;
     border-radius: var(--radius-inner) !important;
     background: var(--glass-surface);
     border: 1px solid var(--glass-border);
@@ -1724,7 +1792,7 @@ h1, h2, h3, [id] {
   .question-mobile-seq {
     font-family: var(--font-mono);
     font-weight: 700;
-    font-size: 0.85rem;
+    font-size: var(--text-sm);
     color: var(--text-muted);
     flex-shrink: 0;
   }
@@ -1733,7 +1801,7 @@ h1, h2, h3, [id] {
     flex: 1 1 auto !important;
     min-width: 0 !important;
     font-weight: 700 !important;
-    font-size: 0.95rem !important;
+    font-size: var(--text-base) !important;
     color: var(--text-color) !important;
     line-height: 1.35 !important;
     display: -webkit-box !important;
@@ -1769,13 +1837,13 @@ h1, h2, h3, [id] {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    font-size: 0.78rem;
+    font-size: var(--text-xs);
     color: var(--accent);
     font-weight: 600;
   }
 
   .question-mobile-foundation {
-    font-size: 0.78rem;
+    font-size: var(--text-xs);
     color: var(--text-muted);
     font-style: italic;
   }
@@ -1792,8 +1860,10 @@ h1, h2, h3, [id] {
     background: var(--glass-surface) !important;
     border: 1px solid var(--glass-border) !important;
     color: var(--text-color) !important;
-    flex-shrink: 0 !important;
-    margin-left: auto !important;
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
   }
 
   /* 7. Question page on phones (Part 2 #6: exact single column order) */
@@ -1827,7 +1897,6 @@ h1, h2, h3, [id] {
   .question-actions-card,
   .mobile-only-hint-card,
   .question-panel-card,
-  .question-timer-card,
   .question-notes-card,
   .question-nav-footer {
     width: 100% !important;
@@ -1843,7 +1912,7 @@ h1, h2, h3, [id] {
   }
 
   .question-title-heading {
-    font-size: 26px !important; /* Title 26px per Part 2 #6a */
+    font-size: var(--text-2xl) !important; /* Title 26px per Part 2 #6a */
   }
 
   .question-builds-card {
@@ -1922,7 +1991,7 @@ h1, h2, h3, [id] {
     justify-content: center !important;
     gap: 6px !important;
     padding: 0 8px !important;
-    font-size: 14px !important;
+    font-size: var(--text-sm) !important;
     font-weight: 700 !important;
     border-radius: var(--radius-pill) !important;
     cursor: pointer !important;
@@ -1952,12 +2021,6 @@ h1, h2, h3, [id] {
     max-height: none !important;
     overflow-y: visible !important;
     padding: 24px !important;
-  }
-
-  .question-timer-card {
-    order: 7 !important;
-    width: 100% !important;
-    margin-top: 0 !important;
   }
 
   .question-notes-card {
@@ -2047,7 +2110,7 @@ h1, h2, h3, [id] {
   }
 
   .status-sheet-title {
-    font-size: 0.8rem !important;
+    font-size: var(--text-sm) !important;
     font-weight: 700 !important;
     text-transform: uppercase !important;
     letter-spacing: 0.05em !important;
@@ -2084,7 +2147,7 @@ h1, h2, h3, [id] {
     border: 1px solid var(--glass-border) !important;
     background: var(--glass-surface) !important;
     color: var(--text-color) !important;
-    font-size: 0.95rem !important;
+    font-size: var(--text-base) !important;
     font-weight: 600 !important;
     cursor: pointer !important;
     text-align: left !important;
@@ -2137,14 +2200,14 @@ h1, h2, h3, [id] {
   }
 
   .day-chip-name {
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 700;
     color: var(--text-muted);
   }
 
   .day-chip-num {
     font-family: var(--font-mono);
-    font-size: 14px;
+    font-size: var(--text-sm);
     font-weight: 800;
     color: var(--text-color);
   }
@@ -2406,11 +2469,6 @@ h1, h2, h3, [id] {
     box-sizing: border-box !important;
   }
 
-  .question-timer-card {
-    margin-top: auto !important;
-    width: 100% !important;
-  }
-
   .question-notes-card {
     width: 100% !important;
   }
@@ -2466,7 +2524,7 @@ h1, h2, h3, [id] {
       justify-content: center;
     }
     .auth-overlay .auth-hero-heading {
-      font-size: 26px;
+      font-size: var(--text-2xl);
     }
     .auth-overlay .auth-preview-cards-container {
       display: none !important;
@@ -2496,7 +2554,7 @@ h1, h2, h3, [id] {
       justify-content: flex-start;
     }
     .auth-overlay .auth-hero-heading {
-      font-size: 32px;
+      font-size: var(--text-2xl);
     }
     .auth-overlay .auth-preview-cards-container {
       display: flex;
@@ -2525,7 +2583,7 @@ h1, h2, h3, [id] {
   }
 
   .auth-overlay .auth-hero-tagline {
-    font-size: 15px;
+    font-size: var(--text-base);
     line-height: 1.5;
     color: var(--text-muted);
     margin: 0;
@@ -2539,7 +2597,7 @@ h1, h2, h3, [id] {
   .auth-overlay .auth-preview-badge {
     display: inline-block;
     align-self: flex-start;
-    font-size: 11px;
+    font-size: var(--text-xs);
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -2614,7 +2672,7 @@ h1, h2, h3, [id] {
     justify-content: center;
     height: 100%;
     border-radius: var(--radius-pill);
-    font-size: 14px;
+    font-size: var(--text-sm);
     font-weight: 700;
     border: none;
     background: transparent;
@@ -2640,7 +2698,7 @@ h1, h2, h3, [id] {
   .auth-overlay .input-label {
     display: block;
     margin-bottom: 6px;
-    font-size: 13px;
+    font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-color);
   }
@@ -2651,7 +2709,7 @@ h1, h2, h3, [id] {
     border-radius: var(--radius-input);
     padding: 0 16px;
     box-sizing: border-box;
-    font-size: 15px;
+    font-size: var(--text-base);
     background: var(--glass-surface);
     border: 1px solid var(--glass-border);
     color: var(--text-color);
@@ -2668,7 +2726,7 @@ h1, h2, h3, [id] {
     min-height: 48px;
     height: 48px;
     border-radius: var(--radius-pill);
-    font-size: 15px;
+    font-size: var(--text-base);
     font-weight: 700;
     display: flex;
     align-items: center;
@@ -2689,7 +2747,7 @@ h1, h2, h3, [id] {
     height: 48px;
     min-width: 48px;
     text-align: center;
-    font-size: 22px;
+    font-size: var(--text-xl);
     font-weight: 700;
     border-radius: var(--radius-input);
     padding: 0;
@@ -2737,7 +2795,7 @@ h1, h2, h3, [id] {
   .auth-overlay .dark-preview { background: #090C18; }
 
   .auth-overlay .auth-swatch-label {
-    font-size: 12px;
+    font-size: var(--text-xs);
     font-weight: 700;
     color: var(--text-color);
   }
@@ -2751,7 +2809,7 @@ h1, h2, h3, [id] {
     border-radius: var(--radius-inner);
     background: var(--revisit-bg);
     color: var(--revisit-color);
-    font-size: 13px;
+    font-size: var(--text-sm);
     line-height: 1.4;
     margin-bottom: 16px;
     max-width: 420px;
@@ -2779,12 +2837,12 @@ h1, h2, h3, [id] {
 
   .nav-pill {
     padding: 0.4rem 0.65rem;
-    font-size: 0.8rem;
+    font-size: var(--text-sm);
     gap: 0.3rem;
   }
 
   /* Labels only, so the Sign In button always fits */
-  .nav-pill-group .nav-pill svg {
+  .nav-pill-group .nav-pill svg:not(.more-menu-chevron) {
     display: none;
   }
 
@@ -2851,7 +2909,7 @@ h1, h2, h3, [id] {
   border: 1px solid var(--glass-border);
   background: var(--glass-surface);
   color: var(--text-color);
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   transition: all 150ms ease;
 }
@@ -2868,7 +2926,7 @@ h1, h2, h3, [id] {
 
 .notes-topic-count {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
   opacity: 0.75;
 }
 
@@ -2913,7 +2971,7 @@ h1, h2, h3, [id] {
   border: 1px solid var(--glass-border);
   background: var(--glass-surface);
   color: var(--text-muted);
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   font-weight: 600;
   transition: all 150ms ease;
 }
@@ -2935,7 +2993,7 @@ h1, h2, h3, [id] {
   border: 1px solid var(--glass-border);
   background: var(--glass-surface);
   color: var(--text-color);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   font-weight: 700;
   min-width: 120px;
   max-width: 240px;
@@ -2948,7 +3006,7 @@ h1, h2, h3, [id] {
 .notes-title-input {
   width: 100%;
   height: 48px;
-  font-size: 1.05rem;
+  font-size: var(--text-lg);
   font-weight: 700;
   padding: 0 16px;
 }
@@ -2960,7 +3018,7 @@ h1, h2, h3, [id] {
   resize: vertical;
   padding: 14px 16px;
   line-height: 1.65;
-  font-size: 0.95rem;
+  font-size: var(--text-base);
 }
 
 @media (max-width: 899.98px) {
