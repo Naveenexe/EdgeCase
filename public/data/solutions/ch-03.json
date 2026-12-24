@@ -33,9 +33,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Sliding Window. This achieves O n time and O 1 auxiliary space.",
-      "Single pass: maintain the minimum price observed so far and update maximum profit at each day. In detail: Initialize minPrice = Integer.MAX VALUE, maxProfit = 0. Then for each price p:."
+      "If you sell today, which earlier day would you want to have bought on?",
+      "Remember only the lowest price seen so far.",
+      "For each price, compare price - minPrice with the best profit, then update minPrice. One pass is enough."
     ]
   },
   {
@@ -74,9 +74,9 @@
       }
     },
     "hints": [
-      "Notice that contiguous subarrays or substrings can be examined by expanding an end pointer and shrinking a start pointer when constraints are violated.",
-      "Apply the Sliding Window technique. This achieves O n time and O 1 auxiliary space.",
-      "Expand the right boundary to incorporate new elements into the window, and increment the left boundary to restore the valid condition whenever constraints are exceeded. In detail: Compute sum of first k elements. Then track maxsum = sum."
+      "When a window of k numbers moves one step, how many numbers actually change?",
+      "Use a fixed-size sliding window and update its sum instead of adding everything again.",
+      "Sum the first k numbers. Then for each i from k, add nums[i] and subtract nums[i - k], keep the largest sum, and divide by k at the end."
     ]
   },
   {
@@ -115,9 +115,9 @@
       }
     },
     "hints": [
-      "Notice that contiguous subarrays or substrings can be examined by expanding an end pointer and shrinking a start pointer when constraints are violated.",
-      "Apply the Sliding Window technique. This achieves O n time and O min n, m auxiliary space.",
-      "Expand the right boundary to incorporate new elements into the window, and increment the left boundary to restore the valid condition whenever constraints are exceeded. In detail: Initialize map of char - is greater than index, left = 0, maxLen = 0. Then for right from 0 to n - 1:."
+      "When you hit a repeated character, do you really have to start again from scratch?",
+      "Slide a window that never contains a repeat, and remember the last index of each character.",
+      "When a character was last seen at p, set left = max(left, p + 1). The max stops left from moving backwards. Then update the best length."
     ]
   },
   {
@@ -156,9 +156,9 @@
       }
     },
     "hints": [
-      "Notice that contiguous subarrays or substrings can be examined by expanding an end pointer and shrinking a start pointer when constraints are violated.",
-      "Apply the Sliding Window technique. This achieves O n time and O 1 auxiliary space.",
-      "Expand the right boundary to incorporate new elements into the window, and increment the left boundary to restore the valid condition whenever constraints are exceeded. In detail: Initialize counts array of size 26, left = 0, maxFreq = 0, maxLen = 0. Then loop right from 0 to n - 1:."
+      "In a given window, which letters would you leave alone and which would you replace?",
+      "Keep the most frequent letter. A window works if its length minus that letter's count is at most k.",
+      "Expand right and update the counts and maxFreq. If (right - left + 1) - maxFreq > k, move left forward by one. Track the longest valid window."
     ]
   },
   {
@@ -195,9 +195,9 @@
       }
     },
     "hints": [
-      "Notice that contiguous subarrays or substrings can be examined by expanding an end pointer and shrinking a start pointer when constraints are violated.",
-      "Apply the Sliding Window technique. This achieves O n time and O 1 auxiliary space.",
-      "Expand the right boundary to incorporate new elements into the window, and increment the left boundary to restore the valid condition whenever constraints are exceeded. In detail: If the length of s1 is greater than the length of s2, return false. Then count frequencies of s1 and first the length of s1 characters of s2."
+      "A permutation uses exactly the same letters. How long must the matching part of s2 be?",
+      "Slide a window of length s1.length over s2 and compare letter counts.",
+      "At each step add the letter entering and remove the letter leaving. Return true as soon as the window's 26 counts equal those of s1."
     ]
   },
   {
@@ -234,9 +234,9 @@
       }
     },
     "hints": [
-      "Instead of nested loops, can you store previous elements or counts so you can query complementary values in constant time?.",
-      "Apply a Hash Map or frequency table. This achieves O n time and O 1 auxiliary space.",
-      "Record each element and its occurrence or index in the map, and look up whether the required match or complement has already been recorded. In detail: If the length of s is less than the length of p, return empty list. Then fill count arrays for p and the first len p characters of s."
+      "How is this different from checking whether a string contains a permutation of another?",
+      "It is the same fixed-size window over letter counts, but you collect every match.",
+      "Slide a window of length p.length across s, updating the counts at both ends. Whenever they match the counts of p, add the window's start index."
     ]
   },
   {
@@ -274,9 +274,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Initialize left = 0, sum = 0, minLen = Integer.MAX VALUE. Then for right = 0 to n - 1:."
+      "All the numbers are positive. What happens to the sum when the window grows, and when it shrinks?",
+      "Expand the window to the right until the sum is large enough, then shrink it from the left.",
+      "While sum >= target, record the length, subtract nums[left] and move left forward. If no window ever qualified, return 0."
     ]
   },
   {
@@ -315,9 +315,9 @@
       }
     },
     "hints": [
-      "Notice that contiguous subarrays or substrings can be examined by expanding an end pointer and shrinking a start pointer when constraints are violated.",
-      "Apply the Sliding Window technique. This achieves O n time and O 1 auxiliary space.",
-      "Expand the right boundary to incorporate new elements into the window, and increment the left boundary to restore the valid condition whenever constraints are exceeded. In detail: If k is at most 1, return 0. Then initialize left = 0, prod = 1, count = 0."
+      "If a window's product is below k, how many valid subarrays end at its right edge?",
+      "Every start from left to right works, so that is right - left + 1 new subarrays.",
+      "Multiply in nums[right], and while the product is >= k divide out nums[left] and move left. Add right - left + 1 each time. If k <= 1, the answer is 0."
     ]
   },
   {
@@ -355,9 +355,9 @@
       }
     },
     "hints": [
-      "Instead of nested loops, can you store previous elements or counts so you can query complementary values in constant time?.",
-      "Apply a Hash Map or frequency table. This achieves O n time and O 1 auxiliary space.",
-      "Record each element and its occurrence or index in the map, and look up whether the required match or complement has already been recorded. In detail: Map count of each fruit type. Then loop right from 0 to n - 1, adding fruits at index right to map."
+      "Without the story about baskets, what is this asking about a subarray?",
+      "Find the longest subarray with at most two different values, using a sliding window and a count map.",
+      "Add fruits[right] to the map. While it holds more than two types, reduce the count of fruits[left], remove it at 0, and move left. Track the largest window."
     ]
   },
   {
@@ -395,9 +395,9 @@
       }
     },
     "hints": [
-      "Notice that contiguous subarrays or substrings can be examined by expanding an end pointer and shrinking a start pointer when constraints are violated.",
-      "Apply the Sliding Window technique. This achieves O n time and O 1 auxiliary space.",
-      "Expand the right boundary to incorporate new elements into the window, and increment the left boundary to restore the valid condition whenever constraints are exceeded. In detail: Initialize left = 0, zeroCount = 0, maxLen = 0. Then for right = 0 to n - 1:."
+      "Rather than flipping bits, think about which subarrays could become all 1s.",
+      "You want the longest window that contains at most k zeroes.",
+      "Count zeroes as right expands. While there are more than k, move left forward, lowering the count when it passes a 0. Track the largest window."
     ]
   },
   {
@@ -434,9 +434,9 @@
       }
     },
     "hints": [
-      "Notice that contiguous subarrays or substrings can be examined by expanding an end pointer and shrinking a start pointer when constraints are violated.",
-      "Apply the Sliding Window technique. This achieves O n time and O 1 auxiliary space.",
-      "Expand the right boundary to incorporate new elements into the window, and increment the left boundary to restore the valid condition whenever constraints are exceeded. In detail: Define helper atMost S : count subarrays with sum is at most S using sliding window. Then if s is less than 0, return 0."
+      "Counting windows that sum to exactly goal is awkward because of the zeroes. Is \"at most goal\" easier?",
+      "Exactly goal equals atMost(goal) minus atMost(goal - 1).",
+      "In atMost(g), shrink the window while its sum is above g and add right - left + 1 at each step. Return 0 if g is negative."
     ]
   },
   {
@@ -475,9 +475,9 @@
       }
     },
     "hints": [
-      "Notice that contiguous subarrays or substrings can be examined by expanding an end pointer and shrinking a start pointer when constraints are violated.",
-      "Apply the Sliding Window technique. This achieves O n time and O 1 auxiliary space.",
-      "Expand the right boundary to incorporate new elements into the window, and increment the left boundary to restore the valid condition whenever constraints are exceeded. In detail: Map character requirements of t into count array. Then track required matches needed vs formed."
+      "How will you know that a window contains everything you need, without rechecking every letter?",
+      "Expand right until the window is valid, then shrink from the left for as long as it stays valid.",
+      "Keep the needed counts and a counter of how many distinct letters are fully satisfied. While all are, record the smallest window, remove s[left] and move left."
     ]
   },
   {
@@ -516,9 +516,9 @@
       }
     },
     "hints": [
-      "Notice that contiguous subarrays or substrings can be examined by expanding an end pointer and shrinking a start pointer when constraints are violated.",
-      "Apply the Sliding Window technique. This achieves O n time and O k auxiliary space.",
-      "Expand the right boundary to incorporate new elements into the window, and increment the left boundary to restore the valid condition whenever constraints are exceeded. In detail: Initialize an ArrayDeque of indices. Then for each index i:."
+      "If a larger number enters the window, can a smaller number before it ever be the maximum again?",
+      "No, so keep a deque of indices whose values are in decreasing order.",
+      "Remove smaller values from the back before adding i, and remove the front if it has left the window. Once the first window is full, the front is always the maximum."
     ]
   },
   {
@@ -553,9 +553,9 @@
       }
     },
     "hints": [
-      "Notice that contiguous subarrays or substrings can be examined by expanding an end pointer and shrinking a start pointer when constraints are violated.",
-      "Apply the Sliding Window technique. This achieves O n time and O k auxiliary space.",
-      "Expand the right boundary to incorporate new elements into the window, and increment the left boundary to restore the valid condition whenever constraints are exceeded. In detail: Define atMost K : expand right adding to frequency map while map.size is greater than K, decrement nums at index left and left++ add right - left + 1 to sum. Then return atmost k - atmost k - 1 ."
+      "Exactly k distinct is hard to track with one window. What if you allowed up to k?",
+      "Exactly k equals atMost(k) minus atMost(k - 1).",
+      "In atMost, expand right with a count map, shrink from the left while there are too many distinct values, and add right - left + 1 at each step."
     ]
   }
 ]

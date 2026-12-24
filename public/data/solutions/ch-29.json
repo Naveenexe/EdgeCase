@@ -490,7 +490,7 @@
     "whyNext": "Builds on board state BFS navigation from Minesweeper (Seq 454) by converting Boustrophedon board numbers (1 to n^2) into 2D row/col coordinates and finding minimum dice rolls with BFS.",
     "hints": [
       "Square numbers 1 to n^2 alternate direction row-by-row starting from the bottom row.",
-      "Coordinate conversion: row from top is n - 1 - (s - 1) / n. If that row from bottom is odd, col is (s - 1) % n; otherwise n - 1 - (s - 1) % n.",
+      "To convert square s: count rows from the bottom starting at 0, so rowFromBottom = (s - 1) / n and r = n - 1 - rowFromBottom. If rowFromBottom is even, c = (s - 1) % n; if it is odd, c = n - 1 - (s - 1) % n.",
       "Run standard unweighted BFS from square 1. For each square s, branch to s + 1 through min(s + 6, n^2); if destination has a snake or ladder (board[r][c] != -1), destination jumps to board[r][c]."
     ],
     "brute": {
@@ -573,7 +573,7 @@
     "hints": [
       "From index i, valid moves are i + 1, i - 1, and any index j where arr[i] == arr[j].",
       "Map each unique number to a list of its indices in a HashMap<Integer, List<Integer>>.",
-      "CRITICAL: after exploring all indices with value arr[i], immediately clear the list in the map: map.get(arr[i]).clear() to prevent quadratic revisits."
+      "After exploring all the indices that share the value arr[i], clear that list with map.get(arr[i]).clear(). Without this, the same list is scanned again and again and the search becomes O(n^2)."
     ],
     "brute": {
       "idea": "Standard BFS exploring all neighbors without clearing mapped value lists.",

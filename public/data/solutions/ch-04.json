@@ -36,9 +36,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log n time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Initialize left = 0, right = the length of nums - 1. Then while left is at most right:."
+      "The array is sorted. After looking at the middle element, how much of it can you ignore?",
+      "Binary search: halve the search range every time.",
+      "While l <= r, use mid = l + (r - l) / 2. If nums[mid] is too small set l = mid + 1, if it is too big set r = mid - 1. Return -1 if the loop ends."
     ]
   },
   {
@@ -77,9 +77,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log n time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Initialize l = 0, r = the length of nums - 1. Then while l is at most r:."
+      "If the target is missing, how would you describe the position where it belongs?",
+      "It is the first index whose value is >= target, which binary search can find.",
+      "If nums[mid] >= target search left, otherwise search right. When the loop ends, l is the answer whether or not the target exists."
     ]
   },
   {
@@ -117,9 +117,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log n time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Initialize l = 1, r = n. Then while l is less than r:."
+      "The versions look like good, good, bad, bad, bad. What does checking the middle one tell you?",
+      "Binary search for the point where good turns into bad.",
+      "While l < r: if mid is bad set r = mid, because mid could be the first one. Otherwise set l = mid + 1. Return l."
     ]
   },
   {
@@ -159,9 +159,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log n time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Initialize l = 1, r = num. Then while l is at most r:."
+      "As x gets bigger, so does x * x. How can you use that?",
+      "Binary search for an integer between 1 and num whose square is num.",
+      "Compute mid * mid as a long to avoid overflow. Return true on a match, go right if it is too small and left if it is too big."
     ]
   },
   {
@@ -201,9 +201,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log x time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: If x is less than 2, return x. Then initialize l = 1, r = x / 2, ans = 1."
+      "You need the largest whole number whose square does not go past x.",
+      "Binary search from 1 to x, keeping the best value that fits.",
+      "If mid * mid <= x (using long), save mid and search right; otherwise search left. Handle x = 0 separately."
     ]
   },
   {
@@ -238,9 +238,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log n time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: FindFirst target : binary search, when nums at index mid is equal to target record ans and continue left. Then findlast target : binary search, when nums at index mid is equal to target record ans and continue right."
+      "Finding any one match is easy. How would you keep looking for the first match after finding one?",
+      "Run binary search twice: once for the leftmost match and once for the rightmost.",
+      "When nums[mid] == target, save mid, then continue with r = mid - 1 for the first position or l = mid + 1 for the last."
     ]
   },
   {
@@ -280,9 +280,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log n time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: While l is at most r:. Then mid = l + r - l / 2."
+      "Cut the rotated array in the middle. What is always true about at least one of the halves?",
+      "One half is always sorted, and it is easy to check whether the target lies inside a sorted half.",
+      "If nums[l] <= nums[mid], the left half is sorted: go left when nums[l] <= target < nums[mid], otherwise go right. Do the mirror image when the right half is sorted."
     ]
   },
   {
@@ -320,9 +320,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log n average time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: While l is at most r:. Then if nums at index mid is equal to target, return true."
+      "What can duplicates hide from you that was clear in the version without them?",
+      "Use the same \"which half is sorted\" search, except when nums[l], nums[mid] and nums[r] are all equal.",
+      "In that case you cannot tell which half is sorted, so do l++ and r--. Otherwise continue as in the first version. The worst case becomes O(n)."
     ]
   },
   {
@@ -361,9 +361,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log n time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Initialize l = 0, r = the length of nums - 1. Then while l is less than r:."
+      "Compare the middle element with the last element. What does it mean if the middle one is larger?",
+      "The drop to the minimum must be to the right of mid. Use binary search on that.",
+      "While l < r: if nums[mid] > nums[r] set l = mid + 1, otherwise set r = mid because mid could be the minimum. Return nums[l]."
     ]
   },
   {
@@ -401,9 +401,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log n time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Initialize l = 0, r = the length of nums - 1. Then while l is less than r:."
+      "You only need one peak, not all of them. If the next element is higher, which way should you walk?",
+      "Going uphill always leads to a peak, so binary search on the slope works even though the array is not sorted.",
+      "While l < r: if nums[mid] < nums[mid + 1] set l = mid + 1, otherwise set r = mid. Return l."
     ]
   },
   {
@@ -442,9 +442,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log n time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Initialize l = 0, r = the length of nums - 1. Then while l is less than r:."
+      "Look at the index where each pair starts, before and after the single element. What changes?",
+      "Before the single element, pairs start at even indices. After it, they start at odd indices. Binary search on that.",
+      "Compare nums[mid] with nums[mid ^ 1], which is its partner. If they match, the single element is to the right (l = mid + 1); otherwise r = mid."
     ]
   },
   {
@@ -483,9 +483,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log mn time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: M = the length of matrix, n = matrix at index the length of 0. Then initialize l = 0, r = m * n - 1."
+      "If you joined all the rows end to end, what would the list look like?",
+      "It is one sorted list, so a single binary search over m * n positions works.",
+      "For position mid, the cell is matrix[mid / n][mid % n], where n is the number of columns."
     ]
   },
   {
@@ -524,9 +524,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Binary Search. This achieves O m+n time and O 1 auxiliary space.",
-      "Staircase search from top-right r = 0, c = n - 1 : if cell is equal to target return true if cell is greater than target c-- else r++. In detail: Start at r = 0, c = n - 1. Then while r is less than m and c is at least 0:."
+      "Is there a corner where one direction only gets bigger and the other only gets smaller?",
+      "Start at the top right: going left makes values smaller and going down makes them bigger.",
+      "If the cell is larger than the target, move one column left. If it is smaller, move one row down. Each step removes a whole row or column."
     ]
   },
   {
@@ -566,9 +566,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O n log max time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Initialize l = 1, r = max piles . Then while l is less than r:."
+      "If Koko can finish at speed k, what about at speed k + 1?",
+      "Once a speed works, every faster speed works too, so binary search on the speed from 1 to the largest pile.",
+      "The hours at speed k are the sum of ceil(pile / k). If that is at most h set r = k, otherwise set l = k + 1."
     ]
   },
   {
@@ -608,9 +608,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O n log sum time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Initialize l = max weights , r = sum weights . Then while l is less than r:."
+      "What is the smallest capacity that could ever work, and what is the largest you would ever need?",
+      "Binary search the capacity between the heaviest package and the total weight.",
+      "To test a capacity, load packages in order and start a new day when the next one does not fit. If it takes at most the allowed days, try smaller; otherwise try bigger."
     ]
   },
   {
@@ -652,9 +652,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O n log max time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: If long m * k is greater than the length of bloomDay return -1. Then l = 1, r = max bloomday ."
+      "If you can make the bouquets by day d, can you still make them on a later day?",
+      "Yes, so binary search on the day.",
+      "For a given day, count runs of adjacent bloomed flowers, making a bouquet each time the run reaches k and resetting it. If m * k is more than the number of flowers, return -1."
     ]
   },
   {
@@ -694,9 +694,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O n log sum time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Initialize l = max nums , r = sum nums . Then while l is less than r:."
+      "Guess a limit for the largest sum. How would you check whether k pieces are enough?",
+      "Binary search that limit between max(nums) and sum(nums).",
+      "For a limit, keep adding numbers to the current piece and start a new one when it would go over. If you need at most k pieces, try a smaller limit; otherwise a larger one."
     ]
   },
   {
@@ -734,9 +734,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log min m,n time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Ensure nums1 is shorter array. Then binary search partition i in 0, m j = m + n + 1 / 2 - i."
+      "The median splits all the numbers into two equal halves. Can you find that split without merging?",
+      "Binary search how many elements the left half takes from the shorter array. The rest must come from the other one.",
+      "The split is right when each array's left value is <= the other array's right value. If the shorter array's left value is too big, take fewer from it; otherwise take more."
     ]
   }
 ]

@@ -33,9 +33,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O m * n time and O m * n auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: If image at index sr sc is equal to color return image. Then define dfs r, c, origcolor, newcolor ."
+      "From the starting pixel, which neighbours should also change?",
+      "Those with the original colour, spreading in 4 directions. Use a depth-first search.",
+      "If the starting pixel already has the new colour, return the image as it is, or you will loop forever. Otherwise recolour each cell and visit neighbours that still have the original colour."
     ]
   },
   {
@@ -72,9 +72,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O m * n time and O m * n recursion stack auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Loop through all grid cells r, c . Then if grid at index r c is equal to '1': increment count, call sink r, c ."
+      "When you find some land, how do you avoid counting the same island again?",
+      "Visit the entire island at once with DFS or BFS, and mark it.",
+      "Scan the grid. On each '1', add 1 to the count and turn every connected '1' into '0'."
     ]
   },
   {
@@ -110,9 +110,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O m * n time and O m * n auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: MaxArea = 0. Then for each cell r, c : if grid at index r c is equal to 1, maxarea = max maxarea, getarea r, c ."
+      "It is like counting islands. What should the search give back this time?",
+      "The number of cells it visited.",
+      "dfs returns 0 for water or outside the grid. Otherwise set the cell to 0 and return 1 plus the results of the four neighbours. Keep the largest."
     ]
   },
   {
@@ -149,9 +149,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Graphs: BFS and DFS. This achieves O m * n time and O 1 auxiliary space.",
-      "Math formula: perimeter = 4 * land - 2 * shared edges only check up and left neighbors to count shared edges . In detail: Land = 0, shared = 0. Then for each r, c : if grid at index r c is equal to 1: land++."
+      "Each land cell has 4 sides. When does a side not count?",
+      "When it is shared with another land cell. Each shared side removes 2 from the total.",
+      "Count the land cells, and count shared sides by looking only up and left. The answer is 4 * land - 2 * shared."
     ]
   },
   {
@@ -188,9 +188,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O m * n time and O m * n auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Run DFS along all border cells first/last row and first/last col : mark connected 'O' - is greater than '#'. Then iterate over whole board:."
+      "Instead of searching for surrounded regions, which regions can never be captured?",
+      "Those connected to an 'O' on the border. Start from the border.",
+      "Mark every 'O' reachable from the border as '#'. Then turn the remaining 'O' into 'X' and every '#' back into 'O'."
     ]
   },
   {
@@ -226,9 +226,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Graphs: BFS and DFS. This achieves O m * n time and O m * n auxiliary space.",
-      "Reverse flow from borders: flow uphill heights at index next is at least heights at index cur from Pacific borders and Atlantic borders into two boolean grids. In detail: Boolean pacific, atlantic. Then dfs uphill from row 0 and col 0 for pacific."
+      "Checking where the water goes from every cell is slow. What if you started at the oceans?",
+      "Go backwards from each ocean, moving only to cells of equal or greater height.",
+      "Search from the top and left edges for the Pacific, and from the bottom and right edges for the Atlantic. The answer is every cell reached by both."
     ]
   },
   {
@@ -263,9 +263,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Graphs: BFS and DFS. This achieves O m * n time and O m * n auxiliary space.",
-      "In-place border flood-fill: sink all 1s on borders mutating to 0 count remaining 1s in interior. In detail: Run sink DFS from all border cells where grid at index r c is equal to 1. Then count all remaining cells with grid at index r c is equal to 1."
+      "Which land cells can walk off the grid?",
+      "Those connected to land on the border. Remove them first.",
+      "Flood fill from every border land cell, turning it into 0. Then count the 1s that are left."
     ]
   },
   {
@@ -302,9 +302,9 @@
       }
     },
     "hints": [
-      "To find the shortest path or process elements level-by-level, explore all equidistant neighbors before moving further outwards.",
-      "Apply Breadth-First Search BFS using a Queue. This achieves O m * n time and O m * n auxiliary space.",
-      "Enqueue the starting node, track visited nodes to avoid cycles, and repeatedly dequeue nodes while offering their unvisited valid neighbors. In detail: Count fresh oranges enqueue all cells with value 2. Then if fresh is equal to 0 return 0."
+      "Several oranges spread rot at the same moment. How can one search start from many places?",
+      "Multi-source BFS: put all rotten oranges into the queue at the start.",
+      "Process one level per minute and lower the count of fresh oranges as they rot. If any fresh ones are left at the end, return -1."
     ]
   },
   {
@@ -340,9 +340,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O 1 auxiliary auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Initialize dist matrix with INF e.g. m + n , dist at index i j = 0 if mat at index i j is equal to 0. Then pass 1: for i 0..m-1, j 0..n-1: dist at index i j = min dist at index i j , min dist i-1 j , dist at index i j-1 + 1 ."
+      "If you knew the distances of a cell's neighbours, what would its own distance be?",
+      "One more than the smallest of them. Two passes over the grid cover all four directions.",
+      "Set 0-cells to 0 and the rest to a large number. Go from the top left using the cells above and to the left, then from the bottom right using the cells below and to the right."
     ]
   },
   {
@@ -380,9 +380,9 @@
       }
     },
     "hints": [
-      "To find the shortest path or process elements level-by-level, explore all equidistant neighbors before moving further outwards.",
-      "Apply Breadth-First Search BFS using a Queue. This achieves O n^2 time and O n^2 auxiliary space.",
-      "Enqueue the starting node, track visited nodes to avoid cycles, and repeatedly dequeue nodes while offering their unvisited valid neighbors. In detail: If grid at index 0 0 is equal to 1 || grid n-1 n-1 is equal to 1 return -1. Then queue storing r, c, dist ."
+      "Every move costs the same. Which search finds the shortest path?",
+      "BFS, moving in all 8 directions.",
+      "Return -1 if the first or last cell is blocked. Start with distance 1, mark cells when you add them to the queue, and return the distance on reaching the last cell."
     ]
   },
   {
@@ -420,9 +420,9 @@
       }
     },
     "hints": [
-      "To find the shortest path or process elements level-by-level, explore all equidistant neighbors before moving further outwards.",
-      "Apply Breadth-First Search BFS using a Queue. This achieves O N * 26 * L time and O N * L auxiliary space.",
-      "Enqueue the starting node, track visited nodes to avoid cycles, and repeatedly dequeue nodes while offering their unvisited valid neighbors. In detail: Set is less than String is greater than beginSet, endSet, wordSet. Then if !wordset.contains endword return 0."
+      "Think of words as points, connected when they differ by one letter. What are you looking for?",
+      "The shortest path, so use BFS. Searching from both ends at once is much faster.",
+      "For each word, try all 26 letters in every position and keep those in the dictionary. Always expand the smaller side, and stop when the two sides meet. If endWord is not in the list, return 0."
     ]
   },
   {
@@ -460,9 +460,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O V + E time and O V auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Map is less than Node, Node is greater than visited = new HashMap is less than is greater than. Then clone node : if node is equal to null return null."
+      "The graph has cycles. How do you avoid copying the same node again and again?",
+      "Keep a map from each original node to its copy.",
+      "In the DFS, return the copy if it is already in the map. Otherwise create it and put it in the map before visiting neighbours, then add each neighbour's copy."
     ]
   },
   {
@@ -499,9 +499,9 @@
       }
     },
     "hints": [
-      "To find the shortest path or process elements level-by-level, explore all equidistant neighbors before moving further outwards.",
-      "Apply Breadth-First Search BFS using a Queue. This achieves O V + E time and O V auxiliary space.",
-      "Enqueue the starting node, track visited nodes to avoid cycles, and repeatedly dequeue nodes while offering their unvisited valid neighbors. In detail: Int colors = new int at index n 0 unvisited, 1 color A, -1 color B . Then loop through all vertices: if unvisited, launch bfs."
+      "If one node goes in group A, where must all of its neighbours go?",
+      "In group B. Try colouring the graph with two colours using BFS or DFS.",
+      "Start from every node that has no colour, because the graph may be in several parts. If a neighbour already has the same colour as the current node, return false."
     ]
   },
   {
@@ -538,9 +538,9 @@
       }
     },
     "hints": [
-      "To find the shortest path or process elements level-by-level, explore all equidistant neighbors before moving further outwards.",
-      "Apply Breadth-First Search BFS using a Queue. This achieves O V + E time and O V + E auxiliary space.",
-      "Enqueue the starting node, track visited nodes to avoid cycles, and repeatedly dequeue nodes while offering their unvisited valid neighbors. In detail: Build adjacency list adj from dislikes undirected edges . Then colors array of size n + 1."
+      "If \"dislikes\" is an edge between two people, what does splitting them into two groups mean?",
+      "Checking whether the graph is bipartite.",
+      "Build a list of dislikes in both directions, then colour people 1 to n with two colours. If two people who dislike each other get the same colour, return false."
     ]
   },
   {
@@ -577,9 +577,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O V + E time and O V auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Boolean visited = new boolean at index n. Then stack with 0 visited at index 0 = true count = 1."
+      "If rooms are nodes and keys are edges, what is the question asking?",
+      "Whether every room can be reached from room 0. Use DFS or BFS.",
+      "Keep a visited array and a stack that starts with 0. For each key to a new room, mark it and push it. Return whether you visited n rooms."
     ]
   },
   {
@@ -615,9 +615,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n^2 time and O n auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Boolean visited = new boolean at index n. Then provinces = 0."
+      "If you start in one city and visit everything connected to it, what have you found?",
+      "One full province. Count how many times you need to start again.",
+      "For each unvisited city, add 1 to the count and run DFS over its row, visiting every j where isConnected[i][j] is 1."
     ]
   },
   {
@@ -652,9 +652,9 @@
       }
     },
     "hints": [
-      "Think about merging disjoint sets and checking whether two elements belong to the same connected component in nearly O 1 time.",
-      "Apply a Disjoint Set Union Union-Find data structure. This achieves O V + E * alpha V time and O V auxiliary space.",
-      "Maintain parent and rank arrays, implement find with path compression, and union connected components by rank. In detail: Initialize parent array where parent at index i = i. Then for each edge u, v : union u, v ."
+      "Do you need the path itself, or only whether the two nodes are in the same group?",
+      "Only the group, so Union-Find fits well. BFS works too.",
+      "Join the two ends of every edge, then return whether find(source) equals find(destination)."
     ]
   },
   {
@@ -689,9 +689,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O 2^n * n time and O n auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Path list initialized with 0. Then in backtrack node : if node is equal to n - 1: add copy of path to res return."
+      "The graph has no cycles. What does that let you leave out of the search?",
+      "You do not need a visited set. Use backtracking from node 0.",
+      "Add each neighbour to the path, recurse, then remove it. When you reach node n - 1, save a copy of the path."
     ]
   },
   {
@@ -729,9 +729,9 @@
       }
     },
     "hints": [
-      "To find the shortest path or process elements level-by-level, explore all equidistant neighbors before moving further outwards.",
-      "Apply Breadth-First Search BFS using a Queue. This achieves O n^2 time and O n^2 auxiliary space.",
-      "Enqueue the starting node, track visited nodes to avoid cycles, and repeatedly dequeue nodes while offering their unvisited valid neighbors. In detail: Find first '1' cell and DFS all its connected cells, mutating to 2 and offering to queue. Then run bfs by levels: for each popped cell, check 4 neighbors."
+      "You want the shortest way from any cell of one island to any cell of the other. Where should the search start?",
+      "From the entire first island at once: find it with DFS, then spread out with BFS.",
+      "Mark the first island as 2 and put all its cells in the queue. Expand level by level through water, and return the number of levels passed when you touch a 1."
     ]
   },
   {
@@ -768,9 +768,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O Q * V + E time and O V + E auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Build graph: Map is less than String, Map is less than String, Double is greater than is greater than g. Then for query u, v : if u or v not in graph, return -1.0."
+      "If a / b = 2 and b / c = 3, how do you get a / c? How is that like following a path?",
+      "Build a graph with an edge a to b of weight 2, and b to a of weight 1/2.",
+      "For each query, search from the first variable to the second, multiplying the weights along the way. Return -1 if either is unknown or there is no path."
     ]
   },
   {
@@ -808,9 +808,9 @@
       }
     },
     "hints": [
-      "To find the shortest path or process elements level-by-level, explore all equidistant neighbors before moving further outwards.",
-      "Apply Breadth-First Search BFS using a Queue. This achieves O 10^4 time and O 10^4 auxiliary space.",
-      "Enqueue the starting node, track visited nodes to avoid cycles, and repeatedly dequeue nodes while offering their unvisited valid neighbors. In detail: Set is less than String is greater than dead, beginSet, endSet. Then if dead.contains '0000' || dead.contains target return -1."
+      "From one combination, how many others can you reach in a single turn?",
+      "Eight: each of the 4 wheels goes up or down. The fewest turns means BFS.",
+      "Treat dead ends as already visited, and check whether \"0000\" is one of them. Searching from both the start and the target, and expanding the smaller side, visits fewer states."
     ]
   },
   {
@@ -846,9 +846,9 @@
       }
     },
     "hints": [
-      "Which nodes or courses have zero prerequisites and can be completed immediately?.",
-      "Apply Kahn's Algorithm Topological Sort BFS . This achieves O V + E time and O V + E auxiliary space.",
-      "Compute the in-degree of all nodes, enqueue all nodes with in-degree zero, and as each node is processed, decrement the in-degrees of its neighbors. In detail: If n is at most 2 return 0..n-1 . Then build adjacency list and degree array."
+      "Can a leaf be the best root when the tree has more than two nodes?",
+      "No, so remove the leaves layer by layer until only the centre remains.",
+      "Queue all nodes with degree 1. Remove a whole layer at a time, lowering the neighbours' degrees and queueing new leaves. Stop when at most 2 nodes are left; those are the answer."
     ]
   }
 ]

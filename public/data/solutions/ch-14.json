@@ -33,9 +33,9 @@
       }
     },
     "hints": [
-      "Which nodes or courses have zero prerequisites and can be completed immediately?.",
-      "Apply Kahn's Algorithm Topological Sort BFS . This achieves O V + E time and O V + E auxiliary space.",
-      "Compute the in-degree of all nodes, enqueue all nodes with in-degree zero, and as each node is processed, decrement the in-degrees of its neighbors. In detail: Int inDegree = new int at index numCourses build adjacency list adj. Then for course, pre in prerequisites: adj at index pre.add course , indegree at index course++."
+      "Which courses can you take right now, and what does finishing one of them change?",
+      "Those with no remaining prerequisites. Finishing one may unlock others (Kahn's topological sort).",
+      "Count the prerequisites of each course and queue those with 0. For each course taken, lower the count of the courses that depend on it. If you took them all, return true; otherwise there is a cycle."
     ]
   },
   {
@@ -72,9 +72,9 @@
       }
     },
     "hints": [
-      "Which nodes or courses have zero prerequisites and can be completed immediately?.",
-      "Apply Kahn's Algorithm Topological Sort BFS . This achieves O V + E time and O V + E auxiliary space.",
-      "Compute the in-degree of all nodes, enqueue all nodes with in-degree zero, and as each node is processed, decrement the in-degrees of its neighbors. In detail: Int order = new int at index numCourses, inDegree = new int at index numCourses. Then queue with indegree is equal to 0 courses."
+      "In Course Schedule, you already took the courses in a valid order. What do you need to add?",
+      "Save each course as it leaves the queue.",
+      "Run Kahn's algorithm and append each removed course to the result. If the result has fewer than numCourses, there is a cycle, so return an empty array."
     ]
   },
   {
@@ -111,9 +111,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O V + E time and O V auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Int color = new int at index n. Then dfs u : if color at index u is not equal to 0 return color at index u is equal to 2."
+      "What makes a node unsafe?",
+      "Being able to reach a cycle. Use DFS and mark each node as unvisited, in progress, or safe.",
+      "If you reach a node that is in progress, you have found a cycle, so return false. Mark a node safe only after all its neighbours turned out safe. Collect the safe nodes in order."
     ]
   },
   {
@@ -150,9 +150,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O m * n time and O m * n auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Int memo = new int at index m n. Then dfs r, c : if memo at index r c is not equal to 0 return memo at index r c ."
+      "If you know the longest path starting at each larger neighbour, what is the longest from this cell?",
+      "One more than the best of them. Use DFS and save each cell's answer (memoization).",
+      "memo[r][c] = 1 + the largest result among neighbours with a greater value. Paths always increase, so you do not need a visited set."
     ]
   },
   {
@@ -189,9 +189,9 @@
       }
     },
     "hints": [
-      "Think about merging disjoint sets and checking whether two elements belong to the same connected component in nearly O 1 time.",
-      "Apply a Disjoint Set Union Union-Find data structure. This achieves O n * alpha n time and O n auxiliary space.",
-      "Maintain parent and rank arrays, implement find with path compression, and union connected components by rank. In detail: Parent = new int n + 1 where parent at index i = i. Then for edge u, v in edges:."
+      "As you add the edges one by one, when does an edge create a cycle?",
+      "When its two ends are already connected. Union-Find checks that quickly.",
+      "For each edge, find both roots. If they are the same, return that edge; otherwise join them."
     ]
   },
   {
@@ -230,9 +230,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Graphs: Topological Sort, Union-Find, Shortest Paths. This achieves O N * K log N * K time and O N * K auxiliary space.",
-      "DSU by email string: parent map email - is greater than email union all emails in account with first email group emails by find email . In detail: Map emailToName email - is greater than name , parent email - is greater than email . Then helper find email with path compression."
+      "Two accounts belong together if they share an email. What if a third account links them?",
+      "Connections pass along, so use Union-Find on the emails.",
+      "Join every email in an account with the account's first email. Then group emails by their root, sort each group, and put the owner's name in front."
     ]
   },
   {
@@ -268,9 +268,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Graphs: Topological Sort, Union-Find, Shortest Paths. This achieves O N * alpha 26 time and O 1 fixed 26 letters auxiliary space.",
-      "DSU: pass 1 unions variables for all ' is equal to ' equations pass 2 verifies find u is not equal to find v for all ' is not equal to ' equations. In detail: Int parent = new int at index 26 initialized to parent at index i = i. Then first pass: for each eq with eq.charat 1 is equal to '=', union eq at index 0, eq at index 3 ."
+      "Which equations should you handle first, the == ones or the != ones?",
+      "All the == ones, joining their variables with Union-Find.",
+      "Then check every != equation. If both sides have the same root, return false."
     ]
   },
   {
@@ -307,9 +307,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Graphs: Topological Sort, Union-Find, Shortest Paths. This achieves O V + E * alpha V time and O V auxiliary space.",
-      "DSU component counter: if the length of connections is less than n - 1 return -1. Count components via DSU: answer is components - 1. In detail: If the length of connections is less than n - 1 return -1. Then int components = n parent array."
+      "How many cables do you need to join c separate groups of computers?",
+      "c - 1. So count the groups with Union-Find or DFS.",
+      "If there are fewer than n - 1 cables, return -1. Otherwise there are always enough spare cables, and the answer is groups - 1."
     ]
   },
   {
@@ -346,9 +346,9 @@
       }
     },
     "hints": [
-      "Remember that XORing a number with itself yields 0, and XORing any number with 0 preserves that number.",
-      "Apply Bitwise Operations such as XOR . This achieves O n * alpha n time and O n auxiliary space.",
-      "Apply bitwise operations across all values so duplicate numbers cancel each other out, isolating the unique answer in O 1 space. In detail: Map is less than Integer, Integer is greater than parent. Then for stone x, y : union x, ~y ."
+      "In a group of stones linked by shared rows or columns, how many can you remove?",
+      "All but one. So the answer is the number of stones minus the number of groups.",
+      "Use Union-Find and join each stone's row with its column. Use ~y for columns so that they never clash with row numbers. Then count the different roots."
     ]
   },
   {
@@ -387,9 +387,9 @@
       }
     },
     "hints": [
-      "Do you really need to sort all elements, or do you only need to continuously extract or maintain the k extremal elements?.",
-      "Apply a Min-Heap or Max-Heap Priority Queue . This achieves O E log V time and O V + E auxiliary space.",
-      "Keep a priority queue of size k containing the candidates seen so far whenever the queue exceeds capacity, discard the non-optimal element. In detail: Build adjacency list: adj at index u - is greater than v, w . Then arrays.fill dist, inf , dist at index k = 0."
+      "When has everyone received the signal?",
+      "When the farthest node gets it. So find the shortest time to every node with Dijkstra's algorithm.",
+      "Use a min-heap of (time, node) starting with (0, k). Take the smallest, and update a neighbour when you find a shorter time. Return the largest time, or -1 if a node was never reached."
     ]
   },
   {
@@ -428,9 +428,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Graphs: Topological Sort, Union-Find, Shortest Paths. This achieves O k * E time and O V auxiliary space.",
-      "Bellman-Ford with copy: run k + 1 relaxation rounds using a snapshot copy of distances to prevent chaining multiple flights in one round. In detail: Int dist filled with INF, dist at index src = 0. Then for round from 0 to k:."
+      "The cheapest route might use too many stops. How can you limit the number of flights?",
+      "At most k stops means at most k + 1 flights. Bellman-Ford improves routes by one flight per round.",
+      "Run k + 1 rounds over all flights. In each round, read from a copy of the previous round's prices so that you never use two flights in one round."
     ]
   },
   {
@@ -467,9 +467,9 @@
       }
     },
     "hints": [
-      "Since edge weights are non-negative, the shortest tentative distance in a min-heap is guaranteed to be optimal.",
-      "Apply Dijkstra's Shortest Path Algorithm. This achieves O m * n * log m * n time and O m * n auxiliary space.",
-      "Store tentative distances in a min-heap starting from the source, continually popping the closest unvisited node and relaxing its outgoing edges. In detail: Int dist filled with INF, dist at index 0 0 = 0. Then priorityqueue is less than int is greater than stores effort, r, c ."
+      "The effort of a path is its biggest single step, not the sum. Can a shortest-path method still work?",
+      "Yes. Use Dijkstra with \"biggest step so far\" as the distance.",
+      "The effort to a neighbour is max(current effort, abs(height difference)). Update it if it is smaller than before. Return the effort when you take the last cell out of the heap."
     ]
   },
   {
@@ -506,9 +506,9 @@
       }
     },
     "hints": [
-      "Do you really need to sort all elements, or do you only need to continuously extract or maintain the k extremal elements?.",
-      "Apply a Min-Heap or Max-Heap Priority Queue . This achieves O n^2 log n time and O n^2 auxiliary space.",
-      "Keep a priority queue of size k containing the candidates seen so far whenever the queue exceeds capacity, discard the non-optimal element. In detail: Boolean visited = new boolean at index n n . Then priorityqueue is less than int is greater than stores time, r, c ."
+      "On any path, what decides when you can get through?",
+      "The highest cell on it. You want the path whose highest cell is as low as possible.",
+      "Use a min-heap ordered by the highest level so far, starting with grid[0][0]. For a neighbour, push max(current, its height). Return the value when you reach the last cell."
     ]
   },
   {
@@ -545,9 +545,9 @@
       }
     },
     "hints": [
-      "Do you really need to sort all elements, or do you only need to continuously extract or maintain the k extremal elements?.",
-      "Apply a Min-Heap or Max-Heap Priority Queue . This achieves O E log V time and O V + E auxiliary space.",
-      "Keep a priority queue of size k containing the candidates seen so far whenever the queue exceeds capacity, discard the non-optimal element. In detail: Build adjacency list: adj at index u - is greater than v, p . Then double prob = new double at index n prob at index start = 1.0."
+      "Probabilities are multiplied and you want the largest. What changes compared with a normal shortest path?",
+      "Dijkstra with a max-heap: always extend the most likely path first.",
+      "Start with probability 1. For each neighbour, multiply by the edge's probability and update it if that is larger. Return the value at the end node, or 0 if it is never reached."
     ]
   },
   {
@@ -585,9 +585,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Graphs: Topological Sort, Union-Find, Shortest Paths. This achieves O n^2 time and O n auxiliary space.",
-      "Prim's Algorithm: maintain minCost array to MST in each of the n steps, pick nearest unvisited point, add to MST, and update neighbors in O n^2 and O n space. In detail: Int minDist filled with INF, minDist at index 0 = 0 boolean inMST. Then for i = 0..n-1: find unvisited u with minimum mindist at index u."
+      "You need to connect all the points as cheaply as possible, without loops. What is that structure called?",
+      "A minimum spanning tree. Every pair of points has an edge, so the array version of Prim's algorithm is a good fit.",
+      "Keep each point's cheapest distance to the tree. Repeat n times: add the closest point outside the tree, add its cost, and update the others' distances."
     ]
   },
   {
@@ -623,9 +623,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O E log E time and O V + E auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Map each airport to PriorityQueue of destination airports. Then dfs airport : while targets.get airport not empty, pop smallest destination and recurse."
+      "You must use every ticket exactly once. What kind of path uses every edge?",
+      "An Eulerian path. Hierholzer's algorithm builds it, taking destinations in alphabetical order.",
+      "Keep each airport's destinations in a min-heap. In the DFS, keep removing the smallest and visiting it. Add an airport to the route only when it has no tickets left, then reverse the route."
     ]
   },
   {
@@ -663,9 +663,9 @@
       }
     },
     "hints": [
-      "If one pointer moves one step at a time while another moves two steps at a time, will they ever collide if a loop exists?.",
-      "Apply Floyd's Cycle Detection Fast and Slow Pointers . This achieves O n^3 time and O n^2 auxiliary space.",
-      "Advance a slow pointer by one node and a fast pointer by two nodes if they meet, a cycle exists, and the cycle start can be located by resetting one pointer to the head. In detail: Initialize n x n matrix with INF, dist at index i i = 0. Then fill edge weights dist at index u v = dist at index v u = w."
+      "You need the distances between all pairs of cities, and n is small. Which algorithm suits that?",
+      "Floyd-Warshall, which tries every city as a stop in between.",
+      "dist[i][j] = min(dist[i][j], dist[i][k] + dist[k][j]), with k as the outer loop. Then count the cities within the threshold, and use <= when comparing so that ties go to the larger number."
     ]
   }
 ]

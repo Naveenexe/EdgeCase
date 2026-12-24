@@ -34,9 +34,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Initialize prev = null, curr = head. Then while curr is not equal to null:."
+      "If you turn a node's arrow around, how will you still reach the rest of the list?",
+      "Save the next node before changing the link, and keep track of the previous one.",
+      "Repeat: next = curr.next, curr.next = prev, prev = curr, curr = next. When curr is null, prev is the new head."
     ]
   },
   {
@@ -76,9 +76,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Create dummy node curr = dummy. Then while list1 is not equal to null and list2 is not equal to null:."
+      "Both lists are sorted, so where is the smallest node that is left?",
+      "Compare the two front nodes and attach the smaller one. A dummy head saves you a special case for the first node.",
+      "Move forward in the list you took from. When one list runs out, attach the rest of the other. Return dummy.next."
     ]
   },
   {
@@ -115,9 +115,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Initialize slow = head, fast = head. Then while fast is not equal to null and the next node after fast is not equal to null:."
+      "How could you find the middle without counting the nodes first?",
+      "Use two pointers where one moves twice as fast as the other.",
+      "While fast and fast.next are not null, move slow by one and fast by two. When fast reaches the end, slow is at the middle (the second one if the length is even)."
     ]
   },
   {
@@ -155,9 +155,9 @@
       }
     },
     "hints": [
-      "If one pointer moves one step at a time while another moves two steps at a time, will they ever collide if a loop exists?.",
-      "Apply Floyd's Cycle Detection Fast and Slow Pointers . This achieves O n time and O 1 auxiliary space.",
-      "Advance a slow pointer by one node and a fast pointer by two nodes if they meet, a cycle exists, and the cycle start can be located by resetting one pointer to the head. In detail: Initialize slow = head, fast = head. Then while fast is not equal to null and the next node after fast is not equal to null:."
+      "If two runners go round a loop at different speeds, what has to happen eventually?",
+      "Use a slow and a fast pointer. If there is a cycle, fast catches up with slow.",
+      "Move slow one step and fast two. If they are ever the same node, return true. If fast or fast.next becomes null, return false."
     ]
   },
   {
@@ -194,9 +194,9 @@
       }
     },
     "hints": [
-      "If one pointer moves one step at a time while another moves two steps at a time, will they ever collide if a loop exists?.",
-      "Apply Floyd's Cycle Detection Fast and Slow Pointers . This achieves O n time and O 1 auxiliary space.",
-      "Advance a slow pointer by one node and a fast pointer by two nodes if they meet, a cycle exists, and the cycle start can be located by resetting one pointer to the head. In detail: Find intersection using slow and fast pointers. Then if fast reaches null, return null no cycle ."
+      "First find out whether there is a cycle. What is special about the point where the two pointers meet?",
+      "The distance from the head to the cycle's start equals the distance from the meeting point to that start, going round the loop.",
+      "After slow and fast meet, move one pointer back to the head. Move both one step at a time; they meet at the start of the cycle."
     ]
   },
   {
@@ -234,9 +234,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: PA = headA, pB = headB. Then while pa is not equal to pb:."
+      "The lists may have different lengths. How could two pointers end up walking the same total distance?",
+      "Let each pointer walk its own list and then the other list.",
+      "When a pointer reaches null, send it to the head of the other list. Both walk lenA + lenB, so they meet at the shared node, or both reach null together."
     ]
   },
   {
@@ -275,9 +275,9 @@
       }
     },
     "hints": [
-      "Using a dummy head node simplifies boundary edge cases such as modifying or removing the very first element of the list.",
-      "Apply pointer manipulation with a dummy node. This achieves O n time and O 1 auxiliary space.",
-      "Maintain a dummy head pointing to the list head, track previous and current pointers, and adjust the next links sequentially without losing references. In detail: Create dummy head pointing to head. Then advance fast pointer n + 1 steps from dummy."
+      "How can you know you are n nodes from the end when you only move forward?",
+      "Keep two pointers a fixed distance apart, and start both from a dummy node.",
+      "Move fast n + 1 steps ahead, then move both until fast is null. Now slow is just before the node to delete, so set slow.next = slow.next.next."
     ]
   },
   {
@@ -314,9 +314,9 @@
       }
     },
     "hints": [
-      "Using a dummy head node simplifies boundary edge cases such as modifying or removing the very first element of the list.",
-      "Apply pointer manipulation with a dummy node. This achieves O n time and O 1 auxiliary space.",
-      "Maintain a dummy head pointing to the list head, track previous and current pointers, and adjust the next links sequentially without losing references. In detail: Initialize curr = head. Then while curr is not equal to null and the next node after curr is not equal to null:."
+      "The list is sorted. Where will the copies of a node be?",
+      "Right after it, so compare each node with the next one.",
+      "If curr.val equals curr.next.val, set curr.next = curr.next.next and stay where you are. Only move forward when the values differ."
     ]
   },
   {
@@ -356,9 +356,9 @@
       }
     },
     "hints": [
-      "Using a dummy head node simplifies boundary edge cases such as modifying or removing the very first element of the list.",
-      "Apply pointer manipulation with a dummy node. This achieves O n time and O 1 auxiliary space.",
-      "Maintain a dummy head pointing to the list head, track previous and current pointers, and adjust the next links sequentially without losing references. In detail: Create dummy head pointing to head prev = dummy. Then while head is not equal to null:."
+      "Here even the first copy has to go. Which node do you need to hold on to?",
+      "Keep prev at the last node that is definitely staying, starting from a dummy head.",
+      "When a value repeats, move past every node with that value and link prev.next to what follows. If it does not repeat, move prev forward."
     ]
   },
   {
@@ -394,9 +394,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Find middle using slow and fast pointers. Then reverse second half starting at slow."
+      "You cannot walk backwards. What could you change about the second half?",
+      "Find the middle with slow and fast pointers, then reverse the second half.",
+      "Compare the first half with the reversed half node by node until the reversed half ends. Any difference means it is not a palindrome."
     ]
   },
   {
@@ -436,9 +436,9 @@
       }
     },
     "hints": [
-      "Using a dummy head node simplifies boundary edge cases such as modifying or removing the very first element of the list.",
-      "Apply pointer manipulation with a dummy node. This achieves O max m,n time and O 1 auxiliary space.",
-      "Maintain a dummy head pointing to the list head, track previous and current pointers, and adjust the next links sequentially without losing references. In detail: Create dummy head carry = 0. Then while l1 is not equal to null or l2 is not equal to null or carry is greater than 0:."
+      "How do you add two numbers on paper, and why does the reversed order help?",
+      "Add digit by digit from the front of the lists, carrying as you go.",
+      "Loop while either list has nodes or the carry is not 0. Treat a missing node as 0, create a node for sum % 10, and carry sum / 10."
     ]
   },
   {
@@ -474,9 +474,9 @@
       }
     },
     "hints": [
-      "Using a dummy head node simplifies boundary edge cases such as modifying or removing the very first element of the list.",
-      "Apply pointer manipulation with a dummy node. This achieves O n time and O 1 auxiliary space.",
-      "Maintain a dummy head pointing to the list head, track previous and current pointers, and adjust the next links sequentially without losing references. In detail: Find middle using slow and fast pointers split list into two halves. Then reverse second half in place."
+      "The new order takes one from the front, then one from the back. How can you read the back half in reverse?",
+      "Combine three steps: find the middle, reverse the second half, then merge the two halves alternately.",
+      "Cut the list at the middle by setting slow.next = null before merging. Then link one node from each half in turn, saving the next pointers first."
     ]
   },
   {
@@ -513,9 +513,9 @@
       }
     },
     "hints": [
-      "Using a dummy head node simplifies boundary edge cases such as modifying or removing the very first element of the list.",
-      "Apply pointer manipulation with a dummy node. This achieves O n log n time and O log n auxiliary space.",
-      "Maintain a dummy head pointing to the list head, track previous and current pointers, and adjust the next links sequentially without losing references. In detail: Base case: if head is equal to null || the next node after head is equal to null, return head. Then use slow/fast pointers with prev to split list in half."
+      "Which sorting method suits a list, where you cannot jump to an index?",
+      "Merge sort: split at the middle, sort each half, and merge two sorted lists.",
+      "Use slow and fast pointers to find the middle, and start fast at head.next so that a two-node list splits evenly. Cut the link before sorting each half."
     ]
   },
   {
@@ -551,9 +551,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Pass 1: interleave copy nodes: cur - is greater than copy - is greater than the next node after cur. Then pass 2: copy random pointers: if cur.random is not equal to null, the next node after cur.random = cur.the next node after random."
+      "The random pointer may lead to a node you have not copied yet. How can you find a node's copy quickly?",
+      "Place each copy right after its original, so the copy of any node is node.next.",
+      "Go through three times: insert the copies, set copy.random = original.random.next when it is not null, then separate the two lists."
     ]
   },
   {
@@ -591,9 +591,9 @@
       }
     },
     "hints": [
-      "Using a dummy head node simplifies boundary edge cases such as modifying or removing the very first element of the list.",
-      "Apply pointer manipulation with a dummy node. This achieves O n time and O 1 auxiliary space.",
-      "Maintain a dummy head pointing to the list head, track previous and current pointers, and adjust the next links sequentially without losing references. In detail: Count k nodes from head. Then if fewer than k nodes remain, return head."
+      "What must you check before you start reversing a group?",
+      "Check that k nodes remain. If so, reverse just those and join them to the parts on either side.",
+      "Count k nodes ahead and stop if there are fewer. After reversing, the group's old first node is its last, so link it to the rest and use it as the starting point for the next group."
     ]
   },
   {
@@ -632,9 +632,9 @@
       }
     },
     "hints": [
-      "Using a dummy head node simplifies boundary edge cases such as modifying or removing the very first element of the list.",
-      "Apply pointer manipulation with a dummy node. This achieves O N log k time and O k auxiliary space.",
-      "Maintain a dummy head pointing to the list head, track previous and current pointers, and adjust the next links sequentially without losing references. In detail: Initialize PriorityQueue with comparator a, b - is greater than a.val - b.val. Then add non-null head of each list to heap."
+      "At each step you need the smallest among the k front nodes. What gives you a minimum quickly?",
+      "A min-heap holding one node from each list.",
+      "Add every non-null head. Pop the smallest, attach it to the result, and push its next node if there is one. The heap never holds more than k nodes."
     ]
   },
   {
@@ -671,9 +671,9 @@
       }
     },
     "hints": [
-      "Instead of nested loops, can you store previous elements or counts so you can query complementary values in constant time?.",
-      "Apply a Hash Map or frequency table. This achieves O 1 time and O capacity auxiliary space.",
-      "Record each element and its occurrence or index in the map, and look up whether the required match or complement has already been recorded. In detail: Define DListNode with prev and next pointers. Then maintain head and tail dummy sentinels."
+      "You need fast lookup by key and also a fast way to know which item is the oldest. Can one structure do both?",
+      "Combine a hash map (key to node) with a doubly linked list kept in order of use.",
+      "On get or put, move the node to the front. When over capacity, remove the node at the back and delete its key from the map. Dummy head and tail nodes make the links simple."
     ]
   }
 ]

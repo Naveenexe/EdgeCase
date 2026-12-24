@@ -84,7 +84,7 @@
     "whyNext": "Builds on component counting via Union-Find from Smallest String With Swaps (Seq 460) by scaling each 1x1 cell into a 3x3 pixel subgrid and counting 0-pixel connected components using flood fill or DSU.",
     "hints": [
       "A 1x1 slash can cut across diagonal corners, which is difficult to model directly as graph blocks.",
-      "Scale each cell to 3x3 subpixels: '/' fills anti-diagonal (0,2), (1,1), (2,0) with 1s; '\\\\' fills main diagonal (0,0), (1,1), (2,2) with 1s.",
+      "Scale each cell to 3x3 subpixels: '/' fills (0,2), (1,1), (2,0) with 1s, and '\\' fills (0,0), (1,1), (2,2) with 1s.",
       "The problem now reduces to counting the number of connected components of 0s in the scaled 3n x 3n binary matrix using standard flood fill."
     ],
     "brute": {

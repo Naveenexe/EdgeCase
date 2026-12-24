@@ -31,9 +31,9 @@
       }
     },
     "hints": [
-      "Remember that XORing a number with itself yields 0, and XORing any number with 0 preserves that number.",
-      "Apply Bitwise Operations such as XOR . This achieves O n time and O 1 auxiliary space.",
-      "Apply bitwise operations across all values so duplicate numbers cancel each other out, isolating the unique answer in O 1 space. In detail: Ans = 0. Then for x in nums: ans ^= x."
+      "What do you get when you XOR a number with itself, and with 0?",
+      "0, and the number unchanged. So pairs cancel each other out.",
+      "XOR all the numbers together. Only the single one is left."
     ]
   },
   {
@@ -69,9 +69,9 @@
       }
     },
     "hints": [
-      "Remember that XORing a number with itself yields 0, and XORing any number with 0 preserves that number.",
-      "Apply Bitwise Operations such as XOR . This achieves O n time and O 1 auxiliary space.",
-      "Apply bitwise operations across all values so duplicate numbers cancel each other out, isolating the unique answer in O 1 space. In detail: Int ones = 0, twos = 0. Then for x in nums:."
+      "Look at one bit position. If every number but one appears three times, what can you say about how many 1s there are?",
+      "Divided by 3, the remainder is the single number's bit. Two variables can do that counting for all the bits at once.",
+      "For each x: ones = (ones ^ x) & ~twos, then twos = (twos ^ x) & ~ones. The answer is ones."
     ]
   },
   {
@@ -107,9 +107,9 @@
       }
     },
     "hints": [
-      "Remember that XORing a number with itself yields 0, and XORing any number with 0 preserves that number.",
-      "Apply Bitwise Operations such as XOR . This achieves O n time and O 1 auxiliary space.",
-      "Apply bitwise operations across all values so duplicate numbers cancel each other out, isolating the unique answer in O 1 space. In detail: Int diff = 0 for x in nums diff ^= x. Then diff &= -diff isolate rightmost set bit ."
+      "If you XOR everything, what is left, and what does a 1 bit in it mean?",
+      "You get a ^ b, and a 1 bit marks a place where the two numbers differ. Use it to split all the numbers into two groups.",
+      "Get one such bit with diff = xor & -xor. XOR the numbers that have that bit, and separately those that do not. Each group leaves one answer."
     ]
   },
   {
@@ -143,9 +143,9 @@
       }
     },
     "hints": [
-      "Remember that XORing a number with itself yields 0, and XORing any number with 0 preserves that number.",
-      "Apply Bitwise Operations such as XOR . This achieves O k where k is number of 1s time and O 1 auxiliary space.",
-      "Apply bitwise operations across all values so duplicate numbers cancel each other out, isolating the unique answer in O 1 space. In detail: Count = 0. Then while n is not equal to 0: n &= n - 1 count++."
+      "Can you jump straight from one 1 bit to the next, instead of checking all 32?",
+      "n & (n - 1) removes the lowest 1 bit.",
+      "Count how many times you can do n = n & (n - 1) before n becomes 0."
     ]
   },
   {
@@ -179,9 +179,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n time and O 1 auxiliary auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int ans = new int n + 1. Then for i = 1..n: ans at index i = ans i is greater than is greater than 1 + i & 1 ."
+      "If you already know the number of 1s in i / 2, how do you get it for i?",
+      "Shifting right only drops the last bit, so add that bit back.",
+      "ans[0] = 0 and ans[i] = ans[i >> 1] + (i & 1)."
     ]
   },
   {
@@ -214,9 +214,9 @@
       }
     },
     "hints": [
-      "Remember that XORing a number with itself yields 0, and XORing any number with 0 preserves that number.",
-      "Apply Bitwise Operations such as XOR . This achieves O 1 time and O 1 auxiliary space.",
-      "Apply bitwise operations across all values so duplicate numbers cancel each other out, isolating the unique answer in O 1 space."
+      "What does a power of two look like in binary?",
+      "It has exactly one 1 bit.",
+      "Return n > 0 and (n & (n - 1)) == 0. Removing the only 1 bit leaves 0."
     ]
   },
   {
@@ -251,9 +251,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Bit Manipulation and Math. This achieves O n time and O 1 auxiliary space.",
-      "Gauss sum formula: expected = n * n + 1 / 2 missing = expected - actual sum. In detail: N = the length of nums expected = n * n + 1 / 2. Then subtract all elements in nums from expected."
+      "If no number were missing, what would they all add up to?",
+      "n * (n + 1) / 2.",
+      "Subtract the real sum from that. XOR of all the indices and values also works and cannot overflow."
     ]
   },
   {
@@ -289,9 +289,9 @@
       }
     },
     "hints": [
-      "Remember that XORing a number with itself yields 0, and XORing any number with 0 preserves that number.",
-      "Apply Bitwise Operations such as XOR . This achieves O 1 fixed 32 loops time and O 1 auxiliary space.",
-      "Apply bitwise operations across all values so duplicate numbers cancel each other out, isolating the unique answer in O 1 space. In detail: Res = 0. Then for i = 0..31: res = res is less than is less than 1 | n & 1 n is greater than is greater than is at least 1."
+      "If you take bits from the right end of n, where should they go in the result?",
+      "Push each one in from the right while the result shifts left.",
+      "Repeat 32 times: res = (res << 1) | (n & 1), then n >>>= 1. Do all 32 steps even if n becomes 0 early."
     ]
   },
   {
@@ -327,9 +327,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Bit Manipulation and Math. This achieves O 1 max 32 loops time and O 1 auxiliary space.",
-      "Hardware adder simulation: while b is not equal to 0: carry = a & b is less than is less than 1, a = a ^ b, b = carry. In detail: While b is not equal to 0:. Then carry = a & b is less than is less than 1."
+      "How do you add two bits by hand? Which part is the digit and which part is the carry?",
+      "XOR adds without carrying, and AND shows where the carries are.",
+      "While b is not 0: carry = (a & b) << 1, a = a ^ b, b = carry. In Python, use a 32-bit mask because its integers have no fixed size."
     ]
   },
   {
@@ -367,9 +367,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Bit Manipulation and Math. This achieves O log x time and O 1 auxiliary space.",
-      "Mathematical pop and push with overflow check before multiplication: if rev is greater than Integer.MAX VALUE / 10 return 0. In detail: Rev = 0. Then while x is not equal to 0:."
+      "How can you take the digits off one at a time, and what could go wrong with a large number?",
+      "Take the last digit with x % 10 and build the result with rev * 10 + digit. The result may not fit in 32 bits.",
+      "Before multiplying, check whether rev is beyond MAX / 10 or MIN / 10 (or equal to it with a last digit that is too big). If so, return 0."
     ]
   },
   {
@@ -405,9 +405,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Bit Manipulation and Math. This achieves O log x time and O 1 auxiliary space.",
-      "Reversing half of number: when x is at most revertedNumber, half is reached. Check x is equal to revertedNumber || x is equal to revertedNumber / 10. In detail: If x is less than 0 || x % 10 is equal to 0 && x is not equal to 0 return false. Then rev = 0."
+      "Do you need to reverse the whole number to know it is a palindrome?",
+      "Reverse only the second half and compare it with the first half.",
+      "Negative numbers, and numbers ending in 0 other than 0 itself, are not palindromes. Move digits over while x > rev. Then check x == rev or x == rev / 10, the second one for an odd number of digits."
     ]
   },
   {
@@ -442,9 +442,9 @@
       }
     },
     "hints": [
-      "If one pointer moves one step at a time while another moves two steps at a time, will they ever collide if a loop exists?.",
-      "Apply Floyd's Cycle Detection Fast and Slow Pointers . This achieves O log n time and O 1 auxiliary space.",
-      "Advance a slow pointer by one node and a fast pointer by two nodes if they meet, a cycle exists, and the cycle start can be located by resetting one pointer to the head. In detail: Slow = n, fast = getNext n . Then while fast is not equal to 1 && slow is not equal to fast: slow = getnext slow , fast = getnext getnext fast ."
+      "If the process never reaches 1, what must it do instead?",
+      "Go round in a cycle, so use the slow and fast pointer idea from linked lists.",
+      "The next number is the sum of the squares of the digits. Move slow once and fast twice. If fast reaches 1 it is happy; if they meet anywhere else it is not."
     ]
   },
   {
@@ -481,9 +481,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Bit Manipulation and Math. This achieves O n log log n time and O n auxiliary space.",
-      "Sieve of Eratosthenes: boolean notPrime = new boolean at index n for i = 2..sqrt n , if !notPrime at index i, mark all i*i, i*i + i, ... as true. In detail: If n is at most 2 return 0. Then boolean notprime = new boolean at index n int count = 0."
+      "Instead of testing each number, what can you cross out once you know that 2 is prime?",
+      "Every multiple of 2, and the same for each later prime (Sieve of Eratosthenes).",
+      "For each prime i while i * i < n, cross out i*i, i*i + i, i*i + 2i and so on. Smaller multiples are already gone. Count the numbers from 2 to n - 1 that are left."
     ]
   },
   {
@@ -518,9 +518,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Bit Manipulation and Math. This achieves O log 5 n time and O 1 auxiliary space.",
-      "Legendre's Formula: count prime factor 5s: count = n/5 + n/25 + n/125 + ... in O log 5 n time and O 1 space. In detail: Count = 0. Then while n is at least 5: count += n / 5 n /= 5."
+      "What do you have to multiply to get a zero at the end of a number?",
+      "2 * 5. A factorial has plenty of 2s, so count the 5s.",
+      "Add n / 5 + n / 25 + n / 125 and so on, because 25 contributes two 5s. In a loop: n = n / 5, count += n, until n is 0."
     ]
   }
 ]

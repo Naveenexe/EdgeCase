@@ -284,7 +284,7 @@
     "whyNext": "Builds on permutation counts without repetition from Permutations (Seq 108) by applying combinatorial counting: 9 choices for the first digit and (10 - k) choices for each subsequent digit.",
     "hints": [
       "For n = 0, the answer is 1 (0 alone). For n = 1, the answer is 10 (0 through 9).",
-      "For an k-digit number (2 <= k <= 10): the first digit has 9 choices (1-9), the second has 9 choices (0-9 except first), the third has 8, the fourth has 7, etc.",
+      "For a k-digit number (2 <= k <= 10): the first digit has 9 choices (1-9), the second has 9 choices (0-9 except first), the third has 8, the fourth has 7, etc.",
       "Accumulate unique counts for lengths 1 through n: f(k) = 9 * 9 * 8 * ... * (11 - k). Total is sum(f(k)) + 1."
     ],
     "brute": {

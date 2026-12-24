@@ -370,7 +370,7 @@
     "hints": [
       "Place cameras from bottom to top: placing a camera at a leaf's parent covers the leaf, the parent, and the grandparent, which is always more optimal than placing it at a leaf.",
       "Define 3 states: 0 = node is not covered, 1 = node is covered, 2 = node has a camera.",
-      "If either child is uncovered (0), current node must have a camera (2). If either child has a camera (2), current node is covered (1). Otherwise current node is uncovered (0). If root ends as 0, add 1 camera."
+      "Treat null as covered (1), so a leaf reports uncovered (0). If either child is uncovered, place a camera here (2). Otherwise, if either child has a camera, this node is covered (1); if not, it is uncovered (0). If the root ends as 0, add 1 camera."
     ],
     "brute": {
       "idea": "Tree DP computing min cameras for each node under 3 states: (has camera, covered by child, covered by parent).",
@@ -574,7 +574,7 @@
     "whyNext": "Reverses the in-order traversal from Minimum Absolute Difference in BST (Seq 407) by visiting right-root-left (reverse in-order) to accumulate a suffix sum of all greater node values.",
     "hints": [
       "Every node needs its value increased by the sum of all nodes with values greater than it in the BST.",
-      "In a BST, all greater values lie in the right subtree.",
+      "In sorted order, the greater values are the ones that come after the node. Which traversal visits the largest values first?",
       "Perform a reverse in-order traversal: recurse right, add current node's value to running sum, update current node's value with running sum, and recurse left."
     ],
     "brute": {

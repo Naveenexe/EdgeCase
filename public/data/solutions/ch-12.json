@@ -34,9 +34,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Intervals. This achieves O n log n time and O n auxiliary space.",
-      "Sort by start time: iterate through intervals if cur overlaps with last merged interval, extend end = max end, cur.end else append new. In detail: Arrays.sort intervals, a, b - is greater than Integer.compare a at index 0, b at index 0 . Then list is less than int is greater than res = new arraylist is less than is greater than."
+      "In what order would overlapping intervals end up next to each other?",
+      "Sort by start time. Then each interval only has to be compared with the last merged one.",
+      "If start <= last end, set the last end to max(last end, this end). Otherwise add the interval as a new one."
     ]
   },
   {
@@ -72,9 +72,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Intervals. This achieves O n time and O n auxiliary space.",
-      "Three linear phases: 1 add all intervals strictly ending before newInterval 2 merge all overlapping intervals 3 add remaining. In detail: Phase 1: while i is less than n and intervals at index i 1 is less than newInterval at index 0, add intervals i++ . Then phase 2: while i is less than n and intervals at index i 0 is at most newinterval at index 1, merge: newinterval at index 0 = min newinterval at index 0, intervals at index i 0 , newinterval at index 1 = max newinterval at index 1, intervals i++ 1 . add newinterval."
+      "The list is already sorted. Which intervals come fully before the new one, and which come fully after?",
+      "Handle it in three parts: before, overlapping, and after.",
+      "Copy the intervals that end before the new start. While an interval starts at or before the new end, merge it using min of the starts and max of the ends. Add the merged one, then the rest."
     ]
   },
   {
@@ -111,9 +111,9 @@
       }
     },
     "hints": [
-      "Can you prove that making the locally optimal choice at each step will never prevent you from reaching the global optimal solution?.",
-      "Apply a Greedy Strategy. This achieves O n log n time and O 1 auxiliary space.",
-      "Sort or process elements in a priority order, greedily taking the most beneficial available choice at every iteration. In detail: Sort intervals ascending by end time interval at index 1 . Then track count = 0, prevend = intervals at index 0 1 ."
+      "Instead of removing, think about keeping as many as possible. Which interval leaves the most room for the others?",
+      "The one that ends first. Sort by end time.",
+      "Keep an interval if its start is >= the last kept end, and update that end. Otherwise count it as removed."
     ]
   },
   {
@@ -149,9 +149,9 @@
       }
     },
     "hints": [
-      "Remember that XORing a number with itself yields 0, and XORing any number with 0 preserves that number.",
-      "Apply Bitwise Operations such as XOR . This achieves O n log n time and O 1 auxiliary space.",
-      "Apply bitwise operations across all values so duplicate numbers cancel each other out, isolating the unique answer in O 1 space. In detail: Arrays.sort points, a, b - is greater than Integer.compare a at index 1, b at index 1 . Then arrows = 1, arrowpos = points at index 0 1 ."
+      "Take the balloon that ends first. Where should its arrow go so it bursts as many others as possible?",
+      "At its right end. Sort the balloons by their end.",
+      "Start with one arrow at the first end. If a balloon starts after the arrow, shoot a new one at that balloon's end. Compare with Integer.compare, because subtracting can overflow."
     ]
   },
   {
@@ -188,9 +188,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O m + n time and O m + n auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: I = 0, j = 0. Then while i is less than len a and j is less than len b :."
+      "When two intervals overlap, where does the overlap start and end?",
+      "It runs from the larger start to the smaller end. Use one pointer per list.",
+      "If lo <= hi, add [lo, hi]. Then move the pointer of the interval that ends first, since it cannot overlap anything else."
     ]
   },
   {
@@ -228,9 +228,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Intervals. This achieves O n log n time and O 1 auxiliary space.",
-      "Sort start asc, end desc. Track maxRight: if interval at index 1 is at most maxRight it is covered else count++ and update maxRight. In detail: Arrays.sort intervals, a, b - is greater than a at index 0 is not equal to b at index 0 ? a at index 0 - b at index 0 : b at index 1 - a at index 1 . Then count = 0, maxright = 0."
+      "If the intervals are sorted by start, what else must hold for one to be covered?",
+      "Its end is no larger than an end you have already seen.",
+      "Sort by start ascending, and by end descending when starts are equal. If end <= maxEnd it is covered; otherwise count it and update maxEnd."
     ]
   },
   {
@@ -266,9 +266,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Intervals. This achieves O log n per book time and O n auxiliary space.",
-      "TreeMap: floorKey start gives preceding booking, ceilingKey start gives next booking. Check overlap with only those two in O log n . In detail: TreeMap is less than Integer, Integer is greater than map stores start - is greater than end . Then prev = map.floorkey start if prev is not equal to null && map.get prev is greater than start return false."
+      "If bookings are kept in order, how many of them could clash with a new one?",
+      "Only the one just before it and the one just after it. A sorted map (TreeMap) finds both.",
+      "Allow the booking if the previous one ends at or before start, and the next one starts at or after end. Then store it."
     ]
   },
   {
@@ -305,9 +305,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Intervals. This achieves O n + 1001 time and O 1001 auxiliary space.",
-      "Difference array: delta trip.from += num, delta trip.to -= num. Running sum gives current load in O n + max pos . In detail: Int diff = new int at index 1001. Then for trip: diff trip at index 1 += trip at index 0, diff trip at index 2 -= trip at index 0."
+      "Do you care where every passenger is, or only how the number changes at each stop?",
+      "Record only the changes: add people at the pick-up point and subtract them at the drop-off point.",
+      "delta[from] += people and delta[to] -= people. Go along the road keeping a running total, and return false if it ever goes above capacity."
     ]
   }
 ]

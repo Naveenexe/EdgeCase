@@ -452,11 +452,10 @@ export default function Question() {
   const currentCode = codeData?.code?.[language] || '// Solution code loading...';
 
   // Hints array
-  const hints = richSolution?.hints || [
-    "Think about whether you can avoid redundant work by storing intermediate state.",
-    "Identify the core pattern or data structure that yields optimal asymptotic time.",
-    "Formulate the complete invariant and transition steps before writing code."
-  ];
+  const hintFallback = loadingSolution
+    ? 'Loading this hint...'
+    : 'This hint could not be loaded. Refresh the page to try again.';
+  const hints = richSolution?.hints || [hintFallback, hintFallback, hintFallback];
 
   const handleCopyCode = async () => {
     try {
@@ -1214,7 +1213,7 @@ export default function Question() {
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-color)', fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: '0.45rem' }}>
                       <Lightbulb size={16} color="var(--accent)" />
-                      <span>Hint 1: Conceptual Nudge</span>
+                      <span>Hint 1: A nudge</span>
                     </div>
                     <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-color)', lineHeight: 1.55 }}>
                       {hints[0]}
@@ -1237,7 +1236,7 @@ export default function Question() {
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-color)', fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: '0.45rem' }}>
                       <Lightbulb size={16} color="var(--accent)" />
-                      <span>Hint 2: Pattern Identification</span>
+                      <span>Hint 2: The idea</span>
                     </div>
                     <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-color)', lineHeight: 1.55 }}>
                       {hints[1]}
@@ -1260,7 +1259,7 @@ export default function Question() {
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-color)', fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: '0.45rem' }}>
                       <Lightbulb size={16} color="var(--accent)" />
-                      <span>Hint 3: Invariant & State Formulation</span>
+                      <span>Hint 3: The key step</span>
                     </div>
                     <p style={{ fontSize: 'var(--text-base)', color: 'var(--text-color)', lineHeight: 1.55 }}>
                       {hints[2]}

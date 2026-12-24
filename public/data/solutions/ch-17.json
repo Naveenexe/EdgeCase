@@ -32,9 +32,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Tries and Design. This achieves O S time and O 1 auxiliary space.",
-      "Vertical scanning: check character i across all strings simultaneously return prefix immediately upon first mismatch or string end. In detail: For col = 0..strs at index the length of 0 - 1:. Then char c = strs at index 0.charat col ."
+      "How long can the common prefix be, at most?",
+      "As long as the shortest string. Compare all the strings one letter position at a time.",
+      "For each position i of the first string, check that every other string has the same letter there. At the first difference, or when a string ends, return what comes before i."
     ]
   },
   {
@@ -71,9 +71,9 @@
       }
     },
     "hints": [
-      "Words that share prefixes can share the same initial sequence of tree nodes, drastically reducing repeated lookups.",
-      "Apply a Trie Prefix Tree . This achieves O L per operation time and O total characters * 26 auxiliary space.",
-      "Insert strings character by character into a tree of 26-way nodes, marking the terminal node of each complete word. In detail: Node class: Node children = new Node at index 26 boolean isWord = false. Then insert word : walk children create new node if null set isword = true at end."
+      "Words like \"car\" and \"card\" start the same way. How can they share storage?",
+      "Use a tree where each node has up to 26 children, one per letter, plus an end-of-word flag.",
+      "insert creates missing nodes and sets the flag on the last one. search needs that flag to be true; startsWith only needs the path to exist."
     ]
   },
   {
@@ -110,9 +110,9 @@
       }
     },
     "hints": [
-      "Words that share prefixes can share the same initial sequence of tree nodes, drastically reducing repeated lookups.",
-      "Apply a Trie Prefix Tree . This achieves O L without wildcards, O 26^L worst case with all '.' time and O total characters * 26 auxiliary space.",
-      "Insert strings character by character into a tree of 26-way nodes, marking the terminal node of each complete word. In detail: TrieNode class. Then addword: standard trie insertion."
+      "How would you search in a trie if a letter could be anything?",
+      "Try every child at that point, using recursion.",
+      "For a normal letter, go to its child or return false. For '.', return true if any child matches the rest. At the end of the word, check the end-of-word flag."
     ]
   },
   {
@@ -148,9 +148,9 @@
       }
     },
     "hints": [
-      "Words that share prefixes can share the same initial sequence of tree nodes, drastically reducing repeated lookups.",
-      "Apply a Trie Prefix Tree . This achieves O sentence length + total dict length time and O total dict length auxiliary space.",
-      "Insert strings character by character into a tree of 26-way nodes, marking the terminal node of each complete word. In detail: Insert all roots into Trie. Then for word in sentence: walk trie."
+      "For each word, you want the shortest root it starts with. How can you find it while reading letters?",
+      "Put all the roots in a trie and walk through it with the word.",
+      "Stop at the first node marked as the end of a root and use that root. If the path breaks before that, keep the original word."
     ]
   },
   {
@@ -188,9 +188,9 @@
       }
     },
     "hints": [
-      "Notice that contiguous subarrays or substrings can be examined by expanding an end pointer and shrinking a start pointer when constraints are violated.",
-      "Apply the Sliding Window technique. This achieves O N log N + L time and O 1 auxiliary auxiliary space.",
-      "Expand the right boundary to incorporate new elements into the window, and increment the left boundary to restore the valid condition whenever constraints are exceeded. In detail: Arrays.sort products . Then l = 0, r = the length of products - 1."
+      "If the products are sorted, where are all those that share a prefix?",
+      "Next to each other. Each new letter only narrows that range.",
+      "Sort the products. For each letter typed, move left and right inward while the products there do not have that letter at that position. Then take up to 3 from left."
     ]
   },
   {
@@ -226,9 +226,9 @@
       }
     },
     "hints": [
-      "Words that share prefixes can share the same initial sequence of tree nodes, drastically reducing repeated lookups.",
-      "Apply a Trie Prefix Tree . This achieves O L insert, O L sum time and O total characters * 26 auxiliary space.",
-      "Insert strings character by character into a tree of 26-way nodes, marking the terminal node of each complete word. In detail: HashMap is less than String, Integer is greater than map to track current values. Then trienode contains node at index 26 children and int score."
+      "You want the total for a prefix without looking at every key. What could each trie node store?",
+      "The sum of all the keys that pass through it.",
+      "When a key is inserted again its value is replaced, so add only the difference (new - old) to every node on its path. Keep the old values in a map."
     ]
   },
   {
@@ -263,9 +263,9 @@
       }
     },
     "hints": [
-      "Words that share prefixes can share the same initial sequence of tree nodes, drastically reducing repeated lookups.",
-      "Apply a Trie Prefix Tree . This achieves O m * n * 4^L time and O total characters * 26 auxiliary space.",
-      "Insert strings character by character into a tree of 26-way nodes, marking the terminal node of each complete word. In detail: Insert all words into Trie with node.word = word at end. Then for each cell r, c : if root.children has board at index r c , dfs r, c, root ."
+      "Searching the board once per word repeats a lot of work. How can you look for all the words at once?",
+      "Put the words in a trie, and walk the board and the trie together.",
+      "Stop as soon as the trie has no child for the cell's letter. Store the whole word at its last node, and clear it once found so you do not add it twice. Mark cells as visited, then restore them."
     ]
   },
   {
@@ -301,9 +301,9 @@
       }
     },
     "hints": [
-      "Words that share prefixes can share the same initial sequence of tree nodes, drastically reducing repeated lookups.",
-      "Apply a Trie Prefix Tree . This achieves O 32 * n time and O 32 * n auxiliary space.",
-      "Insert strings character by character into a tree of 26-way nodes, marking the terminal node of each complete word. In detail: Binary Trie with Node at index 2 children. Then insert each num: walk bits from 30 down to 0."
+      "To make an XOR large, which bits matter the most?",
+      "The highest ones. At each bit, you want a number with the opposite bit.",
+      "Put all the numbers in a trie of bits, from bit 30 down to 0. For each number, take the opposite branch when it exists and add 1 << i to the result."
     ]
   },
   {
@@ -339,9 +339,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Tries and Design. This achieves O 1 get, O 1 put time and O capacity auxiliary space.",
-      "Map is less than key, Node is greater than + Map is less than freq, DoublyLinkedList is greater than + minFreq pointer: all operations get and put in strict O 1 time. In detail: Node stores key, val, freq, prev, next. Then freqmap stores doublylinkedlist per frequency."
+      "When several keys have the same lowest use count, which one goes, and how do you find it quickly?",
+      "The least recently used of them. Keep one linked list per use count, and remember the lowest count.",
+      "On each use, move the node from list f to list f + 1. If list f becomes empty and f was the lowest count, raise the lowest by 1. A new key sets it to 1."
     ]
   }
 ]

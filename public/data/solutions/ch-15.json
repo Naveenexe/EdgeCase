@@ -32,9 +32,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n time and O 1 auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: If n is at most 2 return n. Then a = 1, b = 2."
+      "Which steps could you have been on just before the last one?",
+      "Step n - 1 or step n - 2, so add the ways to reach each of them.",
+      "ways(n) = ways(n - 1) + ways(n - 2), starting with 1 way for step 1 and 2 ways for step 2. Two variables are enough."
     ]
   },
   {
@@ -70,9 +70,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n time and O 1 auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Prev1 = 0, prev2 = 0. Then for i from 2 to the length of cost:."
+      "The top is one step past the last stair. Which stairs can you reach it from?",
+      "From either of the two before it, so take the cheaper option.",
+      "cost to reach i = min(reach(i - 1) + cost[i - 1], reach(i - 2) + cost[i - 2]). Reaching steps 0 and 1 costs nothing. The answer is reach(n)."
     ]
   },
   {
@@ -108,9 +108,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Dynamic Programming 1D . This achieves O n time and O 1 auxiliary space.",
-      "Rolling variables a = 0, b = 1, c = 1: update d = a + b + c, a = b, b = c, c = d in O n time and O 1 space. In detail: If n is equal to 0 return 0 if n is at most 2 return 1. Then a = 0, b = 1, c = 1."
+      "How is this different from the Fibonacci numbers?",
+      "Each number is the sum of the three before it, so keep three variables.",
+      "Start with 0, 1, 1. Compute next = a + b + c and shift the variables along. Handle n = 0, 1 and 2 directly."
     ]
   },
   {
@@ -144,9 +144,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n time and O 1 auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Prev1 = 0, prev2 = 0. Then for x in nums: cur = math.max prev1, prev2 + x prev2 = prev1 prev1 = cur."
+      "At each house you either rob it or skip it. What does each choice allow?",
+      "Robbing it means adding it to the best from two houses back. Skipping it means keeping the best from the previous house.",
+      "cur = max(prev1, prev2 + nums[i]). Then shift: prev2 = prev1 and prev1 = cur."
     ]
   },
   {
@@ -182,9 +182,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Dynamic Programming 1D . This achieves O n time and O 1 auxiliary space.",
-      "Break circular dependency into 2 linear subproblems: robRange 0, n-2 and robRange 1, n-1 with O 1 space. In detail: If the length of nums is equal to 1 return nums at index 0. Then define helper robrange nums, start, end using 2 rolling variables."
+      "The first and last houses are neighbours. Can both be robbed?",
+      "No, so solve it twice: once without the last house and once without the first.",
+      "Run House Robber on 0..n-2 and on 1..n-1 and take the larger result. If there is only one house, return its value."
     ]
   },
   {
@@ -220,9 +220,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n + maxVal time and O maxVal auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Find maxVal in nums. Then int points = new int maxval + 1 accumulate points at index x += x."
+      "If you take a 4, you lose every 3 and every 5. Should you then take all the other 4s?",
+      "Yes. So each value is worth value * count, and you cannot take neighbouring values. That is House Robber.",
+      "Build points[v] = the sum of all copies of v. Then best = max(best up to v - 1, best up to v - 2 + points[v])."
     ]
   },
   {
@@ -261,9 +261,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n time and O 1 auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: If s at index 0 is equal to '0' return 0. Then prev2 = 1, prev1 = 1."
+      "Look at the end of the string. What could the last letter have been made from?",
+      "From one digit (1 to 9) or two digits (10 to 26). Add up the ways for each.",
+      "ways(i) = ways(i - 1) if s[i-1] is not '0', plus ways(i - 2) if the last two digits are between 10 and 26. If the string starts with '0', return 0."
     ]
   },
   {
@@ -297,9 +297,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O amount * n time and O amount auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int amount + 1 Arrays.fill dp, amount + 1 dp at index 0 = 0. Then for i = 1..amount: for coin in coins: if i is at least coin dp at index i = min dp at index i, dp i - coin + 1 ."
+      "Always taking the largest coin can fail. If the last coin were c, what would be left to solve?",
+      "The same problem for amount - c. Build the answers up from small amounts (dynamic programming).",
+      "dp[0] = 0 and everything else starts at amount + 1. dp[a] = min(dp[a], dp[a - c] + 1) for each coin c <= a. If dp[amount] is still amount + 1, return -1."
     ]
   },
   {
@@ -333,9 +333,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O amount * n time and O amount auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int amount + 1 dp at index 0 = 1. Then for coin in coins: for i from coin to amount: dp at index i += dp i - coin ."
+      "1 + 2 and 2 + 1 are the same combination. How do you avoid counting both?",
+      "Handle the coins one at a time, so that every combination is built in the same coin order.",
+      "dp[0] = 1. Loop over coins on the outside and amounts on the inside, going up: dp[a] += dp[a - coin]."
     ]
   },
   {
@@ -369,9 +369,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O target * n time and O target auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int target + 1 dp at index 0 = 1. Then for i = 1..target: for num in nums: if i is at least num dp at index i += dp i - num ."
+      "Here 1 + 2 and 2 + 1 count separately. How does that change the order of the loops?",
+      "For each total, think about which number was added last.",
+      "dp[0] = 1. Loop over totals on the outside and numbers on the inside: dp[t] += dp[t - num] when num <= t."
     ]
   },
   {
@@ -405,9 +405,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n * sqrt n time and O n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int n + 1 Arrays.fill dp, Integer.MAX VALUE dp at index 0 = 0. Then for i = 1..n: for j = 1 j*j is at most i j++: dp at index i = math.min dp at index i, dp i - j*j + 1 ."
+      "This is like Coin Change. What are the coins?",
+      "The squares 1, 4, 9, 16 and so on.",
+      "dp[0] = 0, and dp[i] = min(dp[i - j*j] + 1) for every j with j*j <= i."
     ]
   },
   {
@@ -443,9 +443,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n^2 time and O n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Set is less than String is greater than set = new HashSet is less than is greater than wordDict. Then boolean dp = new boolean n + 1 dp at index 0 = true."
+      "If the start of the string can be split properly, what must the rest be?",
+      "Let dp[i] mean \"the first i characters can be split into words\".",
+      "dp[0] = true. dp[i] is true if some j < i has dp[j] true and s[j..i) in the dictionary. Use a hash set for the words."
     ]
   },
   {
@@ -483,9 +483,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O n log n time and O n auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Int tails = new int the length of nums int size = 0. Then for x in nums: binary search index i in tails 0..size-1 ."
+      "For a subsequence of a given length, is it better for it to end in a small number or a large one?",
+      "A small one, because it is easier to extend. Keep the smallest possible last number for each length.",
+      "For each x, binary search the first tail >= x and replace it, or append x if there is none. The number of tails is the answer, though the tails themselves are not a real subsequence."
     ]
   },
   {
@@ -522,9 +522,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n^2 time and O n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int len = new int at index n, count = new int at index n Arrays.fill to 1. Then for i = 0..n-1: for j = 0..i-1: if nums at index j is less than nums at index i:."
+      "Besides the best length ending at i, what else do you need to remember?",
+      "How many subsequences reach that length. Keep both len[i] and count[i].",
+      "For j < i with nums[j] < nums[i]: if len[j] + 1 is longer, take it and copy count[j]; if it is equal, add count[j]. Add up the counts of every i that has the longest length."
     ]
   },
   {
@@ -561,9 +561,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Dynamic Programming 1D . This achieves O n log n time and O n auxiliary space.",
-      "Sort by width ascending, height descending w asc, h desc . Height descending prevents picking envelopes with identical width run O n log n LIS on heights. In detail: Arrays.sort envelopes, a, b - is greater than a at index 0 is not equal to b at index 0 ? a at index 0 - b at index 0 : b at index 1 - a at index 1 . Then int dp = new int at index n size = 0."
+      "If the envelopes are sorted by width, what is left to find?",
+      "The longest increasing subsequence of the heights.",
+      "Sort by width ascending, and by height descending when widths are equal, so that two envelopes of the same width are never both used. Then run the O(n log n) version on the heights."
     ]
   },
   {
@@ -601,9 +601,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Dynamic Programming 1D . This achieves O n time and O 1 auxiliary space.",
-      "Kadane with min and max: if num is less than 0, swap curMax and curMin. curMax = max num, curMax * num , curMin = min num, curMin * num . In detail: CurMax = nums at index 0, curMin = nums at index 0, ans = nums at index 0. Then for i = 1..n-1: num = nums at index i."
+      "What can a negative number do to the smallest product you have so far?",
+      "Make it the largest. So track both the maximum and the minimum product ending here.",
+      "If nums[i] is negative, swap the two. Then curMax = max(num, curMax * num) and curMin = min(num, curMin * num). Track the best curMax."
     ]
   },
   {
@@ -638,9 +638,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n * target time and O target auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Sum all elements. If sum % 2 is not equal to 0 return false. Then target = sum / 2 boolean dp = new boolean target + 1 dp at index 0 = true."
+      "If the two halves are equal, what does each one add up to?",
+      "total / 2. So ask whether some subset reaches that sum. If the total is odd, the answer is false.",
+      "dp[0] = true. For each number, go down from target to num: dp[j] = dp[j] or dp[j - num]. Going down stops you from using a number twice."
     ]
   },
   {
@@ -675,9 +675,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Dynamic Programming 1D . This achieves O n * target time and O target auxiliary space.",
-      "Find largest subset sum is at most sum / 2 using 0/1 knapsack. Min weight remaining is total - 2 * max subset sum. In detail: Calculate totalSum and target = totalSum / 2. Then boolean dp = new boolean target + 1 dp at index 0 = true."
+      "In the end every stone gets a + or a - sign. What are you trying to do with the two groups?",
+      "Make their sums as close as possible, so find the largest subset sum that is at most total / 2.",
+      "Use a true/false knapsack up to total / 2. If the best sum is s, the answer is total - 2 * s."
     ]
   },
   {
@@ -712,9 +712,9 @@
       }
     },
     "hints": [
-      "Can you prove that making the locally optimal choice at each step will never prevent you from reaching the global optimal solution?.",
-      "Apply a Greedy Strategy. This achieves O n time and O 1 auxiliary space.",
-      "Sort or process elements in a priority order, greedily taking the most beneficial available choice at every iteration. In detail: If n is at most 3 return n - 1. Then prod = 1."
+      "Try some small numbers. Which pieces show up in the best products?",
+      "Mostly 3s. A piece of 5 or more is always better when split, and 3 * 3 beats 2 * 2 * 2.",
+      "For n = 2 or 3, return n - 1. Otherwise multiply by 3 and subtract 3 while n > 4, then multiply by what is left. That way you never leave a 1."
     ]
   }
 ]

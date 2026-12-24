@@ -32,9 +32,9 @@
       }
     },
     "hints": [
-      "Do you really need to sort all elements, or do you only need to continuously extract or maintain the k extremal elements?.",
-      "Apply a Min-Heap or Max-Heap Priority Queue . This achieves O log k per add time and O k auxiliary space.",
-      "Keep a priority queue of size k containing the candidates seen so far whenever the queue exceeds capacity, discard the non-optimal element. In detail: Maintain PriorityQueue is less than Integer is greater than of size k. Then in add val : heap.offer val if heap.size is greater than k heap.poll ."
+      "Do you need to keep every number, or only some of them?",
+      "Keep only the k largest, in a min-heap.",
+      "Add the new value, and if the heap has more than k items remove the smallest. The top is then the kth largest."
     ]
   },
   {
@@ -70,9 +70,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Heap and Priority Queue. This achieves O n average, O n^2 worst case time and O 1 auxiliary space.",
-      "Quickselect with random pivot: partition around pivot narrow search to the half containing target index n - k. In detail: Target index target = the length of nums - k. Then while left is at most right: pick random pivot, partition nums into is at most pivot and is greater than pivot."
+      "Do you need the whole array sorted to know what is at one position?",
+      "Quickselect: partition around a pivot and continue only on the side that contains your position.",
+      "The kth largest is at index n - k in sorted order. If the pivot lands there you are done; otherwise search left or right of it. A random pivot avoids the bad cases."
     ]
   },
   {
@@ -109,9 +109,9 @@
       }
     },
     "hints": [
-      "Do you really need to sort all elements, or do you only need to continuously extract or maintain the k extremal elements?.",
-      "Apply a Min-Heap or Max-Heap Priority Queue . This achieves O n log n time and O n auxiliary space.",
-      "Keep a priority queue of size k containing the candidates seen so far whenever the queue exceeds capacity, discard the non-optimal element. In detail: Insert all stones into max-heap negated in Python, Collections.reverseOrder in Java . Then while heap.size is greater than 1: y = poll , x = poll . if y is greater than x offer y - x ."
+      "You keep needing the two heaviest stones, and new ones appear. Which structure helps?",
+      "A max-heap.",
+      "While there are at least two stones, take out the two heaviest and put back their difference if it is not 0. Return the last stone, or 0 if none is left."
     ]
   },
   {
@@ -146,9 +146,9 @@
       }
     },
     "hints": [
-      "Do you really need to sort all elements, or do you only need to continuously extract or maintain the k extremal elements?.",
-      "Apply a Min-Heap or Max-Heap Priority Queue . This achieves O n log k time and O k auxiliary space.",
-      "Keep a priority queue of size k containing the candidates seen so far whenever the queue exceeds capacity, discard the non-optimal element. In detail: Max-heap comparing distances b at index 0^2 + b at index 1^2 - a at index 0^2 + a at index 1^2 . Then iterate through points: push to heap if heap.size is greater than k poll ."
+      "Do you need the real distance, and do you need all the points in order?",
+      "Compare x*x + y*y without the square root, and keep only k points in a max-heap.",
+      "Add each point, and if the heap has more than k remove the farthest. What remains is the answer."
     ]
   },
   {
@@ -185,9 +185,9 @@
       }
     },
     "hints": [
-      "Instead of nested loops, can you store previous elements or counts so you can query complementary values in constant time?.",
-      "Apply a Hash Map or frequency table. This achieves O n log k time and O n auxiliary space.",
-      "Record each element and its occurrence or index in the map, and look up whether the required match or complement has already been recorded. In detail: Count frequencies in HashMap. Then min-heap with comparator: if freq differs, compare counts ascending if equal, reverse lexicographical b.compareto a ."
+      "When two words are equally frequent, which one should win?",
+      "Count the words, then use a heap of size k with a comparator that handles ties.",
+      "The min-heap should remove the lowest count first, and on a tie the word that comes later alphabetically. Reverse the order when you read the results out."
     ]
   },
   {
@@ -223,9 +223,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Heap and Priority Queue. This achieves O n time and O n auxiliary space.",
-      "Bucket Sort: create List is less than Character is greater than buckets of size n + 1. Append characters backwards from index n down to 1. In detail: Count frequencies of each character. Then place each character into buckets at index frequency."
+      "How large can any character's count be?",
+      "At most n, so you can group characters into buckets by their count instead of sorting.",
+      "Count the characters and put each one into buckets[count]. Go from the largest bucket down, adding each character count times."
     ]
   },
   {
@@ -261,9 +261,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Heap and Priority Queue. This achieves O N time and O 1 auxiliary space.",
-      "Math formula: maxCount - 1 * n + 1 + maxCountTasks answer is max formula, the length of tasks . In detail: Find maximum task frequency maxCount. Then count how many tasks share this maximum frequency maxcounttasks ."
+      "Which task decides how long everything takes?",
+      "The most frequent one. Lay it out first with n gaps between copies, and fill the gaps with the others.",
+      "The answer is max(tasks.length, (maxCount - 1) * (n + 1) + the number of tasks that have maxCount)."
     ]
   },
   {
@@ -299,9 +299,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Heap and Priority Queue. This achieves O n time and O n auxiliary space.",
-      "Place characters at even indices 0, 2, 4... then odd indices 1, 3, 5... If maxCount is greater than n + 1 /2 return ''. In detail: Find max count character. If maxCount is greater than n + 1 / 2 return empty string. Then fill even indices with most frequent character."
+      "When is it impossible, looking only at the most common letter?",
+      "If a letter appears more than (n + 1) / 2 times, return \"\". Otherwise place the letters so that equal ones are never side by side.",
+      "Fill the even positions 0, 2, 4... starting with the most frequent letter, then continue at 1, 3, 5... with the rest."
     ]
   },
   {
@@ -337,9 +337,9 @@
       }
     },
     "hints": [
-      "Instead of nested loops, can you store previous elements or counts so you can query complementary values in constant time?.",
-      "Apply a Hash Map or frequency table. This achieves O n log unique time and O n auxiliary space.",
-      "Record each element and its occurrence or index in the map, and look up whether the required match or complement has already been recorded. In detail: Count barcode frequencies. Then order barcodes by frequency descending."
+      "How is this like rearranging a string so that no two neighbours are equal?",
+      "Place the most frequent barcodes first, leaving a gap between them.",
+      "Fill indices 0, 2, 4... with barcodes from most to least frequent. When you run past the end, continue at 1, 3, 5... An answer always exists."
     ]
   },
   {
@@ -374,9 +374,9 @@
       }
     },
     "hints": [
-      "Do you really need to sort all elements, or do you only need to continuously extract or maintain the k extremal elements?.",
-      "Apply a Min-Heap or Max-Heap Priority Queue . This achieves O log n addNum, O 1 findMedian time and O n auxiliary space.",
-      "Keep a priority queue of size k containing the candidates seen so far whenever the queue exceeds capacity, discard the non-optimal element. In detail: Push num to maxHeap pop maxHeap top and push to minHeap. Then if minheap.size is greater than maxheap.size , balance back by moving minheap top to maxheap."
+      "To know the median, which one or two numbers do you really need to reach quickly?",
+      "The largest of the lower half and the smallest of the upper half: use a max-heap and a min-heap.",
+      "Add to the lower heap, move its top to the upper heap, and if the upper heap becomes bigger move its top back. The median is the lower top, or the average of both tops when the sizes match."
     ]
   },
   {
@@ -414,9 +414,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O n * log max - min time and O 1 auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Low = matrix at index 0 0 , high = matrix n-1 n-1 . Then while low is less than high: mid = low + high - low / 2."
+      "Pick a value. How quickly can you count how many numbers in the matrix are at most that value?",
+      "In O(n), walking from the bottom left corner. So binary search on the value, not on the position.",
+      "If the count is at least k set r = mid, otherwise l = mid + 1. In the walk, when matrix[r][c] <= mid add r + 1 and move right; otherwise move up."
     ]
   },
   {
@@ -453,9 +453,9 @@
       }
     },
     "hints": [
-      "Do you really need to sort all elements, or do you only need to continuously extract or maintain the k extremal elements?.",
-      "Apply a Min-Heap or Max-Heap Priority Queue . This achieves O k log k time and O k auxiliary space.",
-      "Keep a priority queue of size k containing the candidates seen so far whenever the queue exceeds capacity, discard the non-optimal element. In detail: Heap stores nums1 at index i + nums2 at index j, i, j . Then push nums1 at index i + nums2 at index 0, i, 0 for i from 0 to min k, the length of nums1 - 1."
+      "If you have just used the pair (i, j), which pair should you consider next?",
+      "(i, j + 1) is the next smallest for that i. Use a min-heap to compare across different i.",
+      "Start with (i, 0) for the first min(k, nums1.length) values of i. Pop the smallest sum k times, each time pushing (i, j + 1) if it exists."
     ]
   },
   {
@@ -491,9 +491,9 @@
       }
     },
     "hints": [
-      "Do you really need to sort all elements, or do you only need to continuously extract or maintain the k extremal elements?.",
-      "Apply a Min-Heap or Max-Heap Priority Queue . This achieves O 1 post/follow/unfollow, O F log F getNewsFeed time and O users + tweets auxiliary space.",
-      "Keep a priority queue of size k containing the candidates seen so far whenever the queue exceeds capacity, discard the non-optimal element. In detail: Global timestamp counter increments on each tweet. Then user has head tweet node tweetid, time, next ."
+      "Each user's tweets are already in time order. How do you get the newest 10 across several users?",
+      "Merge sorted lists with a max-heap ordered by time.",
+      "Give each tweet a growing timestamp and keep each user's tweets as a linked list. Put the newest tweet of the user and of everyone they follow into the heap, then pop up to 10, pushing the next older tweet each time."
     ]
   },
   {
@@ -532,9 +532,9 @@
       }
     },
     "hints": [
-      "Do you really need to sort all elements, or do you only need to continuously extract or maintain the k extremal elements?.",
-      "Apply a Min-Heap or Max-Heap Priority Queue . This achieves O n log n + k log n time and O n auxiliary space.",
-      "Keep a priority queue of size k containing the candidates seen so far whenever the queue exceeds capacity, discard the non-optimal element. In detail: Pair up projects capital at index i, profits at index i and sort ascending by capital. Then maintain maxheap for profits of affordable projects."
+      "Of the projects you can afford right now, which one should you take?",
+      "The one with the most profit. Taking it only increases what you can afford later.",
+      "Sort projects by capital. In each of the k rounds, add every newly affordable project's profit to a max-heap, then take the largest. Stop if the heap is empty."
     ]
   }
 ]

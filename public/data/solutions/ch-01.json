@@ -35,9 +35,9 @@
       }
     },
     "hints": [
-      "Think about whether you can detect duplicates or look up previously seen items in constant time as you iterate.",
-      "Apply a Hash Set. This achieves O n time and O n auxiliary space.",
-      "Add each item to a Hash Set as you traverse if an item is already present, you have identified a duplicate immediately. In detail: Initialize an empty HashSet. Then iterate through each number in nums."
+      "As you walk through the array, what would you need to remember to spot a repeat straight away?",
+      "A hash set answers \"have I seen this number before?\" in O(1) time.",
+      "For each number, return true if it is already in the set; otherwise add it. If the loop finishes, return false."
     ]
   },
   {
@@ -76,9 +76,9 @@
       }
     },
     "hints": [
-      "Instead of nested loops, can you store previous elements or counts so you can query complementary values in constant time?.",
-      "Apply a Hash Map or frequency table. This achieves O n time and O n auxiliary space.",
-      "Record each element and its occurrence or index in the map, and look up whether the required match or complement has already been recorded. In detail: Create a HashMap of value to index. Then iterate through nums with index i and value x."
+      "When you are standing on a number x, exactly one other value would complete the pair. Which one?",
+      "Keep a hash map from each number you have passed to its index, so you can look up target - x in O(1).",
+      "Check the map for target - x before adding x. That order stops you from using the same element twice."
     ]
   },
   {
@@ -116,9 +116,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n time and O 1 auxiliary space.",
-      "Count frequencies of all 26 lowercase English characters in a fixed-size array. In detail: If the length of s is not equal to the length of t, return false. Then allocate count array of size 26."
+      "Two words are anagrams when they contain the same letters the same number of times. Does the order matter?",
+      "Count the letters in an array of size 26 instead of sorting both strings.",
+      "If the lengths differ, return false. Add 1 for each letter of s, subtract 1 for each letter of t, then check that every count is 0."
     ]
   },
   {
@@ -155,9 +155,9 @@
       }
     },
     "hints": [
-      "Instead of nested loops, can you store previous elements or counts so you can query complementary values in constant time?.",
-      "Apply a Hash Map or frequency table. This achieves O nk log k time and O nk auxiliary space.",
-      "Record each element and its occurrence or index in the map, and look up whether the required match or complement has already been recorded. In detail: Create a Map is less than String, List is less than String is greater than is greater than . Then for each word, sort its letters to form the key."
+      "What could you compute from a word that comes out identical for all of its anagrams?",
+      "Use that value as a hash map key. The word's letters in sorted order work well.",
+      "For each word, sort its characters to get the key and append the word to that key's list. The map's values are the groups."
     ]
   },
   {
@@ -195,9 +195,9 @@
       }
     },
     "hints": [
-      "Instead of nested loops, can you store previous elements or counts so you can query complementary values in constant time?.",
-      "Apply a Hash Map or frequency table. This achieves O n time and O n auxiliary space.",
-      "Record each element and its occurrence or index in the map, and look up whether the required match or complement has already been recorded. In detail: Count frequencies with a HashMap. Then create an array of lists of size n + 1 for buckets."
+      "Once you have the counts, do you need a full sort? How large can any count be?",
+      "A count is never more than n, so you can use the count itself as an array index (bucket sort).",
+      "Put each number into buckets[count], then walk the buckets from n down to 1 and collect numbers until you have k."
     ]
   },
   {
@@ -235,9 +235,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n time and O 1 auxiliary space.",
-      "Boyer-Moore Voting Algorithm: maintain a candidate and a counter, canceling out different elements to retain the majority in O 1 space. In detail: Initialize candidate = 0, count = 0. Then for each number x in nums:."
+      "The majority element appears more than n / 2 times. What happens if you pair it off against all the other elements?",
+      "Boyer-Moore voting: keep one candidate and a counter, and let different values cancel each other out.",
+      "When the counter is 0, take the current number as the candidate. Add 1 if the number matches the candidate, otherwise subtract 1."
     ]
   },
   {
@@ -274,9 +274,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n time and O 1 auxiliary space.",
-      "Boyer-Moore with two candidates and counters, followed by a verification pass. In detail: Maintain candidate1, candidate2, count1, count2. Then first pass: update candidates and counts."
+      "How many different numbers can each appear more than n / 3 times?",
+      "At most two, so run Boyer-Moore voting with two candidates and two counters.",
+      "Check for a match with either candidate before filling an empty slot; if neither applies, subtract 1 from both counters. Then count both candidates in a second pass to confirm them."
     ]
   },
   {
@@ -313,9 +313,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n time and O 1 auxiliary space.",
-      "Compute running prefix products in a left-to-right pass and multiply with running suffix products in a right-to-left pass. In detail: Initialize result array with res at index 0 = 1. Then left pass: res at index i = res i - 1 * nums i - 1 ."
+      "The answer at index i is made of two parts: everything to its left and everything to its right.",
+      "Build running products from the left and from the right, so no division is needed.",
+      "Store the product of everything left of i in result[i]. Then go right to left with a running product, multiplying it into result[i] before including nums[i]."
     ]
   },
   {
@@ -354,9 +354,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n time and O n auxiliary space.",
-      "Maintain a running prefix sum and a map of prefix sum frequencies. Subarray sum is k when prefix sum - k was seen previously. In detail: Initialize map with 0: 1 and count = 0, current sum = 0. Then for each number x in nums:."
+      "Can you write the sum of a subarray as the difference between two running totals?",
+      "A subarray ending here sums to k exactly when an earlier prefix sum equals the current prefix sum minus k.",
+      "Keep a map of prefix sum to how often it occurred, starting with {0: 1}. At each step, add map[sum - k] to the answer, then record sum."
     ]
   },
   {
@@ -393,9 +393,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n time and O n auxiliary space.",
-      "Transform 0 to -1. An equal number of 0s and 1s produces a prefix sum equal to an earlier prefix sum. In detail: Use a HashMap to store the earliest index of each prefix sum, initialized with map.put 0, -1 . Then iterate through nums, adding 1 for a 1 and -1 for a 0."
+      "What if a 0 counted as -1? What would a balanced subarray add up to?",
+      "With 0 treated as -1, two equal prefix sums mean the part between them has as many 0s as 1s.",
+      "Store the first index where each prefix sum appears, starting with {0: -1}. When a sum repeats, compare i - firstIndex with the best length."
     ]
   },
   {
@@ -433,9 +433,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n time and O k auxiliary space.",
-      "Count prefix sum remainders modulo k any two matching remainders bound a subarray divisible by k. In detail: Create an array count of size k, initialized with count at index 0 = 1. Then iterate through nums, maintaining prefix sum mod k normalized to non-negative ."
+      "If two prefix sums leave the same remainder when divided by k, what do you know about the subarray between them?",
+      "Its sum is divisible by k, so count prefix sums by remainder.",
+      "Start with count[0] = 1. For each prefix sum, make the remainder non-negative with ((sum % k) + k) % k, add count[remainder] to the answer, then increase it."
     ]
   },
   {
@@ -474,9 +474,9 @@
       }
     },
     "hints": [
-      "Think about whether you can detect duplicates or look up previously seen items in constant time as you iterate.",
-      "Apply a Hash Set. This achieves O n time and O n auxiliary space.",
-      "Add each item to a Hash Set as you traverse if an item is already present, you have identified a duplicate immediately. In detail: Put all numbers in a HashSet. Then for each number x in set:."
+      "How can you tell that a number is the very start of a consecutive run?",
+      "Put everything in a hash set. A number x starts a run only if x - 1 is not in the set.",
+      "From each start, count upward while the next number exists. Only starts trigger counting, so each number is visited about twice and the total is O(n)."
     ]
   },
   {
@@ -513,9 +513,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n time and O 1 auxiliary space.",
-      "Use numbers as 1-based indices and negate the value at nums abs x - 1 to mark visitation. In detail: For each x in nums:. Then idx = abs x - 1."
+      "Every value is between 1 and n, and the array has n slots. Can the array itself record what you have seen?",
+      "Use each value as an index and flip the sign of the number stored there to mean \"seen\".",
+      "For each x, let i = abs(x) - 1. If nums[i] is already negative, abs(x) is a duplicate; otherwise make nums[i] negative."
     ]
   },
   {
@@ -552,9 +552,9 @@
       }
     },
     "hints": [
-      "If one pointer moves one step at a time while another moves two steps at a time, will they ever collide if a loop exists?.",
-      "Apply Floyd's Cycle Detection Fast and Slow Pointers . This achieves O n time and O 1 auxiliary space.",
-      "Advance a slow pointer by one node and a fast pointer by two nodes if they meet, a cycle exists, and the cycle start can be located by resetting one pointer to the head. In detail: Initialize slow = nums at index 0, fast = nums at index 0. Then advance slow = nums at index slow and fast = nums nums at index fast until they meet."
+      "Imagine each index i pointing to index nums[i]. What does a duplicate value do to that path?",
+      "Two indices pointing to the same place create a cycle, and the duplicate is where the cycle begins. Use Floyd's slow and fast pointers.",
+      "Move slow by one step and fast by two until they meet. Restart one pointer from the beginning, move both one step at a time, and they meet at the duplicate."
     ]
   },
   {
@@ -590,9 +590,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n time and O 1 auxiliary space.",
-      "Cyclic sort: place each number x where 1 is at most x is at most n at its correct position nums x - 1 . In detail: For each index i, while nums at index i is in 1, n and nums nums at index i - 1 is not equal to nums at index i, swap nums at index i with nums nums at index i - 1 . Then scan from 0 to n - 1 if nums at index i is not equal to i + 1, return i + 1."
+      "With n numbers, what is the largest the answer could possibly be?",
+      "The answer is between 1 and n + 1, so try to place each value x from 1 to n at index x - 1.",
+      "Keep swapping nums[i] into its place while it is in range and that place does not already hold the same value. Then the first index where nums[i] != i + 1 gives the answer."
     ]
   },
   {
@@ -630,9 +630,9 @@
       }
     },
     "hints": [
-      "Remember that XORing a number with itself yields 0, and XORing any number with 0 preserves that number.",
-      "Apply Bitwise Operations such as XOR . This achieves O 1 time and O 1 auxiliary space.",
-      "Apply bitwise operations across all values so duplicate numbers cancel each other out, isolating the unique answer in O 1 space. In detail: Initialize boolean arrays rows at index 9 9 , cols at index 9 9 , boxes at index 9 9 . Then iterate over every cell r, c ."
+      "Which three groups does each filled cell belong to?",
+      "Track the digits seen in every row, every column and every 3x3 box, all in a single pass.",
+      "The box index is (r / 3) * 3 + c / 3. If a digit is already recorded in its row, column or box, the board is invalid."
     ]
   },
   {
@@ -669,9 +669,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O mn time and O 1 auxiliary space.",
-      "Use the first row and column as markers for zeroing, tracking first row and first column state with two flags. In detail: Record whether first row and first column contain zeros. Then use matrix at index i 0 and matrix at index 0 j to mark zero rows and columns."
+      "If you zero a row as soon as you find a 0, what goes wrong for the cells you have not read yet?",
+      "Record which rows and columns to clear first. The first row and first column can hold those marks.",
+      "Save separately whether the first row and first column contain a 0. Mark using the inner cells, clear the inner cells, and handle the first row and column last."
     ]
   },
   {
@@ -709,9 +709,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n\u00b2 time and O 1 auxiliary space.",
-      "Build each row from the previous row: row at index j = prev j-1 + prev at index j with boundary 1s. In detail: Initialize triangle list. Then for each row i from 0 to numrows - 1:."
+      "How is each inner number related to the row above it?",
+      "Each inner value is the sum of the two values above it: prev[j - 1] + prev[j].",
+      "Start and end every row with 1, fill the middle from the previous row, and keep each finished row for building the next one."
     ]
   },
   {
@@ -751,9 +751,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O mn time and O 1 auxiliary space.",
-      "Traverse four boundaries top, right, bottom, left , shrinking boundaries inwards after each side. In detail: Initialize top = 0, bottom = m - 1, left = 0, right = n - 1. Then while left is at most right and top is at most bottom:."
+      "Trace the path by hand. Which edges of the unvisited area move after each side is finished?",
+      "Keep four boundaries (top, right, bottom, left) and shrink one after each side.",
+      "Go right, down, left, then up. Before going left check that top <= bottom, and before going up check that left <= right, or a single row or column gets read twice."
     ]
   },
   {
@@ -788,9 +788,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n\u00b2 time and O 1 auxiliary space.",
-      "In-place rotation: transpose matrix swap matrix at index i j with matrix at index j i , then reverse each row. In detail: Transpose: loop i from 0 to n-1, j from i+1 to n-1, swapping matrix at index i j with matrix at index j i . Then reverse rows: for each row, swap elements from left to right."
+      "Can a 90 degree turn be built from two simpler operations?",
+      "Transpose the matrix (swap rows with columns), then reverse each row.",
+      "When transposing, only swap matrix[i][j] with matrix[j][i] for j > i. Swapping every pair twice would undo the work."
     ]
   },
   {
@@ -829,9 +829,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Arrays and Hashing. This achieves O n time and O 1 auxiliary space.",
-      "Reverse the entire array, reverse the first k elements, then reverse the remaining n-k elements. In detail: Normalize k = k % n. Then reverse nums 0 ... n - 1 ."
+      "After rotating by k, the last k elements come first. What happens if you reverse the whole array?",
+      "Three reversals do it in place: the whole array, then the first k elements, then the rest.",
+      "Use k = k % n first, because k can be larger than the array. Then reverse 0..n-1, 0..k-1 and k..n-1."
     ]
   }
 ]

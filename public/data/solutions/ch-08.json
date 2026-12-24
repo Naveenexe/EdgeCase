@@ -32,9 +32,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h where h is tree height auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: If root is equal to null, return 0. Then return 1 + math.max maxdepth the left child of root , maxdepth the right child of root ."
+      "If you knew the depth of the left and right subtrees, how would you get the depth of the whole tree?",
+      "Use recursion: a null node has depth 0.",
+      "Return 1 + max(depth(left), depth(right))."
     ]
   },
   {
@@ -70,9 +70,9 @@
       }
     },
     "hints": [
-      "To find the shortest path or process elements level-by-level, explore all equidistant neighbors before moving further outwards.",
-      "Apply Breadth-First Search BFS using a Queue. This achieves O n worst case, O min leaf depth best case time and O n auxiliary space.",
-      "Enqueue the starting node, track visited nodes to avoid cycles, and repeatedly dequeue nodes while offering their unvisited valid neighbors. In detail: If root is equal to null, return 0. Then enqueue root with depth 1."
+      "Is a node with only one child a leaf? What does that mean for a simple min of both sides?",
+      "Search level by level (BFS): the first leaf you meet is the closest one.",
+      "Go through the queue one level at a time with a depth counter, and return the depth at the first node with no children. An empty tree has depth 0."
     ]
   },
   {
@@ -109,9 +109,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Base case: if root is equal to null, return null. Then recursively invert the left child of root and the right child of root."
+      "What has to happen at a single node, and then at each of its children?",
+      "Swap the two children at every node, using recursion.",
+      "If the node is null, return null. Invert both subtrees, then set left to the inverted right and right to the inverted left."
     ]
   },
   {
@@ -147,9 +147,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: If p is equal to null && q is equal to null, return true. Then if p is equal to null || q is equal to null || p.val is not equal to q.val, return false."
+      "When are two trees the same, looking only at their roots?",
+      "Their values match and both pairs of subtrees are the same, so compare them recursively.",
+      "If both are null return true. If only one is null or the values differ return false. Otherwise compare left with left and right with right."
     ]
   },
   {
@@ -185,9 +185,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: If root is equal to null return true. Then define helper ismirror t1, t2 :."
+      "In a mirror image, which node lines up with the left child of the left subtree?",
+      "The right child of the right subtree. Write a helper that compares two nodes as mirrors.",
+      "mirror(a, b) needs a.val == b.val, mirror(a.left, b.right) and mirror(a.right, b.left). Two nulls match; one null does not."
     ]
   },
   {
@@ -225,9 +225,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Define checkHeight node : returns height or -1 if unbalanced. Then if node is equal to null return 0."
+      "Computing heights again at every node repeats work. Could one pass give you both the height and the answer?",
+      "Work from the bottom up: return the height, or -1 as soon as something is unbalanced.",
+      "If either side returns -1, or the heights differ by more than 1, return -1. Otherwise return 1 + max(left, right)."
     ]
   },
   {
@@ -265,9 +265,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Initialize maxDiameter = 0. Then in dfs node : if node is equal to null return 0."
+      "The longest path does not have to go through the root. Which node would be its highest point?",
+      "At each node, the longest path bending there is the left height plus the right height.",
+      "Write a function that returns the height. While it runs, update the best with left + right. The answer counts edges, so do not add 1."
     ]
   },
   {
@@ -302,9 +302,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O m * n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: If root is equal to null return false. Then if issametree root, subroot return true."
+      "What would you need to check if you guessed that the subtree starts at this node?",
+      "Whether the two trees are identical, so reuse the Same Tree function.",
+      "At each node, return true if sameTree(node, subRoot). Otherwise try the left child and then the right child. A null node returns false."
     ]
   },
   {
@@ -340,9 +340,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: If root is equal to null return false. Then if the left child of root is equal to null and the right child of root is equal to null, return targetsum is equal to root.val."
+      "After stepping past a node, how much is still needed from the rest of the path?",
+      "Subtract the node's value from the target and recurse.",
+      "At a leaf, check whether what remains equals its value. Only leaves count, so do not accept a node that still has a child. An empty tree returns false."
     ]
   },
   {
@@ -379,9 +379,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O n time and O h auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Maintain a single mutable path list. Then at each node, append node.val."
+      "Now you need the actual paths. How can one list serve every branch?",
+      "Backtrack: add the node to the path, explore its children, then remove it.",
+      "At a leaf where the remaining sum equals its value, save a copy of the path. Saving the list itself would leave you with empty results."
     ]
   },
   {
@@ -418,9 +418,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O n time and O h auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Use a single StringBuilder. Then save len = the length of sb append node.val."
+      "When is a path finished, and what do you have to undo when you go back up?",
+      "Go depth-first, building the path text as you go down.",
+      "At a leaf, save the text. Otherwise add \"->\" before each child. With a StringBuilder, remember its length and reset to it on the way back."
     ]
   },
   {
@@ -457,9 +457,9 @@
       }
     },
     "hints": [
-      "Instead of nested loops, can you store previous elements or counts so you can query complementary values in constant time?.",
-      "Apply a Hash Map or frequency table. This achieves O n time and O h auxiliary space.",
-      "Record each element and its occurrence or index in the map, and look up whether the required match or complement has already been recorded. In detail: Maintain HashMap is less than Long, Integer is greater than prefixCount initialized with map.put 0L, 1 . Then at current node, cursum += node.val."
+      "Paths can start anywhere but must go down. Which array problem does a single root-to-node path look like?",
+      "Subarray Sum Equals K: use prefix sums with a map while going down the tree.",
+      "Start the map with {0: 1}. At each node add map[sum - target] to the answer, count the current sum, visit both children, then remove the current sum on the way back. Use a long."
     ]
   },
   {
@@ -496,9 +496,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: In dfs node, maxVal : if node is equal to null return 0. Then good = node.val is at least maxval ? 1 : 0."
+      "What is the one thing you need to know about the path above a node?",
+      "Its largest value so far, so pass that down in a depth-first search.",
+      "A node is good if node.val >= maxSoFar. Pass max(maxSoFar, node.val) to both children and add up the good nodes."
     ]
   },
   {
@@ -537,9 +537,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Initialize maxSum = Integer.MIN VALUE. Then in dfs node : if node is equal to null return 0."
+      "A path may bend at one node, but can a parent use a path that has already bent?",
+      "No. Return the best single branch to the parent, and separately track the best path that bends here.",
+      "Treat negative branches as 0. Update the best with node.val + left + right, and return node.val + max(left, right). Start the best at a very small number."
     ]
   },
   {
@@ -577,9 +577,9 @@
       }
     },
     "hints": [
-      "To find the shortest path or process elements level-by-level, explore all equidistant neighbors before moving further outwards.",
-      "Apply Breadth-First Search BFS using a Queue. This achieves O n time and O n auxiliary space.",
-      "Enqueue the starting node, track visited nodes to avoid cycles, and repeatedly dequeue nodes while offering their unvisited valid neighbors. In detail: If root is equal to null return empty list. Then push root into queue."
+      "When you use a queue, how can you tell where one level ends and the next begins?",
+      "At the start of a level, the queue holds exactly that level's nodes.",
+      "Read the queue's size, take out that many nodes into one list, and add their children. Repeat until the queue is empty."
     ]
   },
   {
@@ -615,9 +615,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: In dfs node, depth : if node is equal to null return. Then if depth is equal to res.size , add node.val to res first time reaching this level from the right ."
+      "From the right side, which single node do you see at each depth?",
+      "The rightmost one, so go depth-first and visit the right child before the left.",
+      "The first node reached at each depth is the visible one: if depth == result.size(), add its value. Then visit right, then left, with depth + 1."
     ]
   },
   {
@@ -654,9 +654,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O n auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: BFS with queue. Then maintain boolean lefttoright = true."
+      "Does the order in which you visit nodes have to change, or only the order in which you write them down?",
+      "Do a normal level order traversal and alternate the direction of each level's list.",
+      "Going left to right, add values to the end of the list; going right to left, add them to the front. Flip the direction after every level."
     ]
   },
   {
@@ -694,9 +694,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O h auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Initialize empty stack and cur = root. Then while cur is not equal to null or stack is not empty:."
+      "Which node comes first in an inorder traversal, and how do you get back up from it?",
+      "Use a stack to remember the nodes you passed while going left.",
+      "Push nodes while moving left. When you reach null, pop a node, record it, and move to its right child. Stop when the stack is empty and the current node is null."
     ]
   },
   {
@@ -734,9 +734,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O h auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: If root is equal to null return empty list. Then stack with root."
+      "The root is recorded first. Which child should come off the stack next?",
+      "Use a stack, and push the right child before the left one.",
+      "Pop a node, record its value, push its right child, then its left child. The left one is on top, so it is handled first."
     ]
   },
   {
@@ -774,9 +774,9 @@
       }
     },
     "hints": [
-      "Instead of nested loops, can you store previous elements or counts so you can query complementary values in constant time?.",
-      "Apply a Hash Map or frequency table. This achieves O n time and O n auxiliary space.",
-      "Record each element and its occurrence or index in the map, and look up whether the required match or complement has already been recorded. In detail: Store value - is greater than index mapping of inorder array in a HashMap. Then maintain preidx = 0 pointer."
+      "What does the first value in preorder tell you, and what does its position in inorder tell you?",
+      "It is the root. In inorder, everything to its left is the left subtree and everything to its right is the right subtree.",
+      "Map each inorder value to its index. Take the next preorder value as the root, then build the left range before the right range, using index limits instead of copying arrays."
     ]
   },
   {
@@ -814,9 +814,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: If root is equal to null || root is equal to p || root is equal to q, return root. Then left = lowestcommonancestor the left child of root, p, q ."
+      "If p is in one subtree of a node and q is in the other, what is that node?",
+      "Search both sides and let each call report whether it found something.",
+      "If the node is null, p or q, return it. If both the left and right results are non-null, this node is the answer; otherwise return whichever is not null."
     ]
   },
   {
@@ -852,9 +852,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O 1 auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: While cur is not equal to null:. Then if the left child of cur is not equal to null: find rightmost node of the left child of cur."
+      "In preorder, what comes right before a node's right subtree?",
+      "The last node of its left subtree in preorder. You can hang the right subtree there.",
+      "If cur.left exists, find the rightmost node of the left subtree, set its right to cur.right, move the left subtree to the right, and set left to null. Then go to cur.right."
     ]
   },
   {
@@ -889,9 +889,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O n auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Serialize: if node is equal to null append '#,' else append node.val + ',' and recurse left then right. Then deserialize: split data by ',', place tokens in a queue, and recursively build nodes."
+      "Preorder values alone are not enough to rebuild the tree. What is missing?",
+      "The positions of the empty children, so write a marker such as \"#\" for null.",
+      "Write node, left, right, separated by commas. To rebuild, read values in the same order: \"#\" gives null, otherwise create a node and build its left child, then its right."
     ]
   },
   {
@@ -928,9 +928,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O n auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Map each TreeNode to its parent using DFS. Then queue with target node and visited set with target."
+      "From the target you can go down easily. How could you also go up?",
+      "Record each node's parent. Then the tree can be searched in every direction like a graph.",
+      "Run BFS from the target over left, right and parent, with a visited set. After k levels, the nodes in the queue are the answer."
     ]
   },
   {
@@ -967,9 +967,9 @@
       }
     },
     "hints": [
-      "To find the shortest path or process elements level-by-level, explore all equidistant neighbors before moving further outwards.",
-      "Apply Breadth-First Search BFS using a Queue. This achieves O n time and O n auxiliary space.",
-      "Enqueue the starting node, track visited nodes to avoid cycles, and repeatedly dequeue nodes while offering their unvisited valid neighbors. In detail: Queue storing pairs TreeNode, long index . Then at each level, offset = q.peek .index to keep numbers small and prevent 64-bit integer overflow."
+      "The gaps between nodes count too. How can you measure a width that includes missing nodes?",
+      "Number the positions: the children of position i are 2i and 2i + 1.",
+      "Go level by level storing (node, index). The width is last - first + 1. Subtract the level's first index from each one so the numbers do not overflow."
     ]
   },
   {
@@ -1004,9 +1004,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O log^2 n time and O log n auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Find leftmost depth leftH and rightmost depth rightH. Then if lefth is equal to righth, node count is 1 is less than is less than lefth - 1."
+      "When the leftmost path and the rightmost path are the same length, what do you know about a complete tree?",
+      "A perfect tree of height h has 2^h - 1 nodes. Compare depths to find a perfect part without visiting it.",
+      "Compare the left depth of both children. If they are equal, the left subtree is perfect, so add 2^h and recurse right. Otherwise the right one is perfect, so add 2^(h - 1) and recurse left."
     ]
   },
   {
@@ -1046,9 +1046,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: In dfs node : returns int robThis, skipThis . Then if node is equal to null return 0, 0 ."
+      "If you rob a node, what does that rule out? What if you skip it?",
+      "Return two values from each node: the best if you rob it and the best if you skip it.",
+      "rob = node.val + left.skip + right.skip. skip = max(left.rob, left.skip) + max(right.rob, right.skip). The answer is the larger one at the root."
     ]
   }
 ]

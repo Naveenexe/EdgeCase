@@ -205,8 +205,8 @@
     "seq": 306,
     "whyNext": "Extends sign-inversion index marking from Find All Numbers Disappeared (Seq 305) to simultaneously isolate both the duplicated value and the missing number in [1, n].",
     "hints": [
-      "When indexing abs(x) - 1, encountering an already negative value reveals the duplicate, while a positive slot at the end reveals the missing number.",
-      "Use sign negation to identify the duplicate during iteration, then identify the missing number by finding the positive index.",
+      "Every value should be between 1 and n. How could you mark which values you have already seen without extra memory?",
+      "Use abs(x) - 1 as an index and flip the sign there. Landing on a number that is already negative reveals the duplicate.",
       "Traverse nums; for each x, let idx = abs(x) - 1. If nums[idx] < 0, x is the duplicate. Otherwise negate nums[idx]. In a second pass, the index i where nums[i] > 0 gives missing = i + 1."
     ],
     "brute": {
@@ -483,7 +483,7 @@
     "seq": 313,
     "whyNext": "Builds on running prefix sums from Running Sum of 1d Array (Seq 310) by comparing running left sum with total sum minus current element to find an equilibrium pivot index.",
     "hints": [
-      "The sum of numbers strictly to the left must equal totalSum - leftSum - nums[i].",
+      "If you know the total and the sum on the left, how do you get the sum on the right without adding it up again?",
       "First compute the total array sum; then maintain a running leftSum as you iterate from left to right.",
       "Iterate through nums; if leftSum == totalSum - leftSum - nums[i], return current index. Otherwise add nums[i] to leftSum. Return -1 if not found."
     ],

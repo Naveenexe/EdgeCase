@@ -32,9 +32,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Recursion and Backtracking. This achieves O n time and O 1 auxiliary space.",
-      "Two rolling variables: compute each Fibonacci number from previous two in O n time and O 1 space. In detail: If n is at most 1, return n. Then initialize a = 0, b = 1."
+      "To compute the next number, how many earlier ones do you need?",
+      "Only the last two, so two variables are enough.",
+      "Start with 0 and 1 and repeatedly compute next = a + b, then shift both variables along. Return n directly when n is below 2."
     ]
   },
   {
@@ -71,9 +71,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Recursion and Backtracking. This achieves O log n time and O 1 auxiliary space.",
-      "Binary exponentiation: x^n = x*x ^ n/2 if n is even, and x * x*x ^ n//2 if odd. In detail: Handle long N = n to prevent integer overflow when n = -2^31. Then if n is less than 0, invert x = 1.0 / x and n = -n."
+      "If you already know x^5, how many multiplications does x^10 take?",
+      "One. Halve the exponent each time (fast exponentiation).",
+      "While n > 0: if n is odd, multiply the result by x; then square x and halve n. For a negative n use 1 / x, and store n as a long because -2^31 cannot be negated as an int."
     ]
   },
   {
@@ -110,9 +110,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O n * 2^n time and O n auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Define backtrack start, currentPath . Then add a copy of currentpath to result."
+      "For each number there are just two possibilities. How many subsets does that make?",
+      "Use backtracking: build a subset step by step, and undo each choice afterwards.",
+      "Save a copy of the current subset at every call. Then loop i from start, add nums[i], recurse with i + 1, and remove it again."
     ]
   },
   {
@@ -149,9 +149,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Recursion and Backtracking. This achieves O n * 2^n time and O n auxiliary space.",
-      "Sort the array upfront in the loop, if nums at index i is equal to nums i - 1 and i is greater than start, skip to avoid duplicate branches. In detail: Sort nums array. Then in backtrack start, path , append copy of path to result."
+      "When do two different choices lead to the same subset?",
+      "When equal numbers are picked at the same level, so sort first to put them side by side.",
+      "In the loop, skip nums[i] when i > start and nums[i] == nums[i - 1]. The rest is the same as Subsets."
     ]
   },
   {
@@ -188,9 +188,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O 2^target time and O target / min candidate auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Sort candidates in ascending order. Then in backtrack start, rem, path : if rem is equal to 0, save copy of path."
+      "A number can be reused. After choosing it, where should the next choice start from?",
+      "Backtrack with a start index and the amount still needed, and recurse with the same index.",
+      "Sort the candidates. If a candidate is larger than what remains, stop the loop. When the remainder is 0, save a copy of the path."
     ]
   },
   {
@@ -228,9 +228,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Recursion and Backtracking. This achieves O 2^n time and O n auxiliary space.",
-      "Sort candidates. When looping over candidates, skip if candidates at index i is equal to candidates i - 1 when i is greater than start break early if candidates at index i is greater than rem. In detail: Sort candidates. Then define backtrack start, rem, path : if rem is equal to 0 add path to res and return."
+      "Each number can be used only once and there may be duplicates. Which two rules does that change?",
+      "Recurse with i + 1, and skip equal numbers at the same level after sorting.",
+      "Skip when i > start and candidates[i] == candidates[i - 1]. Stop the loop when a candidate is larger than what remains."
     ]
   },
   {
@@ -267,9 +267,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O C 9, k time and O k auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Define backtrack start, rem, k, path . Then if path.size is equal to k and rem is equal to 0, add copy to res and return."
+      "You choose from only 1 to 9 and need exactly k numbers. When can you give up early?",
+      "Backtrack over increasing digits, tracking how many you have chosen and the sum that remains.",
+      "Save the path when it has k numbers and the remainder is 0. Stop when it already has k numbers or the next digit is larger than the remainder."
     ]
   },
   {
@@ -304,9 +304,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O k * C n, k time and O k auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: If path.size is equal to k, add to res and return. Then only iterate up to n - k - path.size + 1, ensuring enough elements remain to fill k slots."
+      "[1, 2] and [2, 1] are the same combination. How can you make sure you build only one of them?",
+      "Always choose numbers in increasing order by passing a start value while backtracking.",
+      "Save a copy when the path has k numbers. You can stop the loop at n - (k - path.size()) + 1, since after that there are not enough numbers left."
     ]
   },
   {
@@ -341,9 +341,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O n * n! time and O n auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Define backtrack first : if first is equal to n, add current list state to res. Then for i from first to n - 1: swap first, i , backtrack first + 1 , swap first, i ."
+      "How many choices are there for the first position, and then for the second?",
+      "Backtrack one position at a time, trying every number that is not used yet.",
+      "At position i, swap each j >= i into place, recurse on i + 1, then swap back. When i reaches the end, save a copy."
     ]
   },
   {
@@ -381,9 +381,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Recursion and Backtracking. This achieves O n * n! time and O n auxiliary space.",
-      "Sort nums track used at index i. Skip element i if nums at index i is equal to nums i - 1 and !used i - 1 meaning sibling branch just finished . In detail: Sort nums array. Then in backtrack path, used : if path.size is equal to the length of nums, add to result."
+      "If the array has two equal numbers, which permutations come out twice?",
+      "Those where the equal copies trade places. Sort first, and always use equal copies in a fixed order.",
+      "Keep a used array. Skip nums[i] if it equals nums[i - 1] and nums[i - 1] is not currently used."
     ]
   },
   {
@@ -419,9 +419,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O n * 2^k time and O n auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Convert string to char array chars. Then in backtrack idx : if idx is equal to the length of chars, add string.valueof chars to res and return."
+      "Which characters give you a choice, and how many options does each have?",
+      "Letters branch into lowercase and uppercase, while digits only continue. Use backtracking on a char array.",
+      "At index i, recurse once as it is. If it is a letter, switch its case, recurse again, and switch it back. Save the string at the end."
     ]
   },
   {
@@ -456,9 +456,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O 4^n * n time and O n auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Define constant mapping array for digits 2-9. Then in backtrack index, path : if index is equal to the length of digits, add path.tostring to res."
+      "Each digit gives you 3 or 4 letters. How would you list all the results for just two digits?",
+      "Backtrack one digit at a time, using a table from digit to letters.",
+      "For each letter of the current digit, append it, recurse on the next digit, then remove it. If the input is empty, return an empty list."
     ]
   },
   {
@@ -495,9 +495,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O 4^n / sqrt n time and O n auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Maintain open count and close count. Then if open is equal to n and close is equal to n, append current string to result."
+      "While building the string from left to right, when are you allowed to add ')'?",
+      "Track how many '(' and ')' you have used, and only make moves that keep the string valid.",
+      "Add '(' if open < n. Add ')' if close < open. When the length is 2 * n, save the string."
     ]
   },
   {
@@ -533,9 +533,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O n * 2^n time and O n^2 auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Create boolean dp of size n x n. Then dp at index i j is true if s at index i is equal to s at index j and j - i is at most 2 || dp i+1 j-1 ."
+      "Where could the first piece end? What problem is left after you cut it off?",
+      "Backtrack over cut positions, only cutting when the piece is a palindrome.",
+      "From start, try each end. If s[start..end] is a palindrome, add it, recurse from end + 1, then remove it. A precomputed palindrome table makes each check O(1)."
     ]
   },
   {
@@ -572,9 +572,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O 1 fixed max 3^4 = 81 leaves time and O 1 auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Define backtrack start, dots, currentPath . Then if dots is equal to 4 and start is equal to the length of s, record valid ip."
+      "You need exactly four parts. How long can each one be?",
+      "Backtrack, trying lengths 1, 2 and 3 for each part.",
+      "A part is valid if it is at most 255 and has no leading zero (unless it is just \"0\"). Save the address when there are four parts and every digit has been used."
     ]
   },
   {
@@ -610,9 +610,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O m * n * 3^L time and O L auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: If word length exceeds m * n, return false. Then check starting letter matches word.charat 0 ."
+      "From a matching cell, where can the next letter be, and how do you avoid using a cell twice?",
+      "Run a depth-first search from every cell, going in 4 directions.",
+      "Return false if you are out of bounds or the letter does not match. Replace the cell with '#' while exploring from it, then restore it."
     ]
   },
   {
@@ -647,9 +647,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O n! time and O n auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Track cols at index n, diag1 at index 2n, diag2 at index 2n. Then at row r, loop col c from 0 to n - 1: if cols at index c or diag1 r + c or diag2 r - c + n - 1 is occupied, skip."
+      "Each row holds exactly one queen. Which lines does a new queen block for the rows below?",
+      "Backtrack row by row, tracking blocked columns and both kinds of diagonals.",
+      "Cells on one diagonal share r - c, and on the other they share r + c. Place a queen only if its column and both diagonals are free, then undo it after recursing."
     ]
   },
   {
@@ -685,9 +685,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O n! time and O n auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: Compute available positions bitmask. Then extract lowest set bit p = bits & -bits ."
+      "It is the same search as N-Queens. What can you skip if you only need the count?",
+      "You do not need to build boards; only track columns and the two diagonals, and bitmasks make that fast.",
+      "Free columns are ~(cols | d1 | d2) & ((1 << n) - 1). Take the lowest set bit each time, and shift d1 left and d2 right for the next row."
     ]
   },
   {
@@ -726,9 +726,9 @@
       }
     },
     "hints": [
-      "Remember that XORing a number with itself yields 0, and XORing any number with 0 preserves that number.",
-      "Apply Bitwise Operations such as XOR . This achieves O 9^ m pruned with bitwise constraints time and O 81 auxiliary space.",
-      "Apply bitwise operations across all values so duplicate numbers cancel each other out, isolating the unique answer in O 1 space. In detail: Track rows at index 9, cols at index 9, boxes at index 9 bitmasks. Then collect all empty cell coordinates in a list empties."
+      "For an empty cell, how can you quickly tell which digits are still allowed?",
+      "Backtrack over the empty cells, tracking the digits used in each row, column and box.",
+      "Try each allowed digit, mark it, and move to the next empty cell. If that returns false, unmark it and try another. Return true when no empty cells are left."
     ]
   },
   {
@@ -765,9 +765,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Recursion and Backtracking. This achieves O n * target time and O target auxiliary space.",
-      "Transform into 0/1 knapsack: P - N = target and P + N = sum = is greater than 2P = target + sum = is greater than P = target + sum / 2. In detail: Sum all elements totalSum. If totalSum is less than abs target or totalSum + target % 2 is not equal to 0, return 0. Then let subsettarget = totalsum + target / 2."
+      "Split the numbers into those with + and those with -. What do their two sums have to satisfy?",
+      "If P is the sum of the + group, then P = (target + total) / 2, so count the subsets that add up to P.",
+      "If target + total is odd or abs(target) > total, return 0. Otherwise dp[0] = 1, and for each number go down from P: dp[j] += dp[j - num]."
     ]
   },
   {
@@ -806,9 +806,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Recursion and Backtracking. This achieves O k * 2^n time and O n auxiliary space.",
-      "Sort nums descending. Fill buckets one by one: when a bucket reaches target, recurse on next bucket prune duplicate values. In detail: Sort nums in descending order if nums at index 0 is greater than target, return false. Then use a boolean used array to track selected numbers."
+      "What must each group add up to, and when can you tell at once that it is impossible?",
+      "Each group needs total / k. Backtrack, filling one group at a time, with the largest numbers first.",
+      "Return false if total is not divisible by k or a number is larger than the target. When a group is full, start the next from index 0, and skip equal numbers that already failed."
     ]
   }
 ]

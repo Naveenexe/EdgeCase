@@ -33,9 +33,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Initialize a char stack. Then for char c in s:."
+      "When you meet a closing bracket, which opening bracket must it match?",
+      "The most recent one that is still open, which is exactly what a stack gives you.",
+      "Push opening brackets. On a closing bracket, the top must be its partner or the string is invalid. At the end the stack must be empty."
     ]
   },
   {
@@ -72,9 +72,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O 1 time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Maintain primary stack and minStack. Then push val : stack.push val minstack.push min val, minstack.peek ."
+      "When you pop the smallest value, how will you know what the minimum was before it?",
+      "Store the minimum at every level of the stack, not just one overall minimum.",
+      "Keep a second stack. On each push, also push min(value, current minimum) onto it, and pop both together. getMin reads its top."
     ]
   },
   {
@@ -113,9 +113,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Initialize integer stack. Then for each token t:."
+      "When you reach an operator, which two numbers does it apply to?",
+      "The last two results, so keep the numbers on a stack.",
+      "On an operator, pop b first and then a, compute a op b, and push the result. The order matters for minus and divide."
     ]
   },
   {
@@ -153,9 +153,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Maintain current number and last operator default '+' . Then when reaching an operator or end of string:."
+      "Which operations can you finish straight away, and which have to wait?",
+      "Multiplication and division can be applied at once to the previous number. Addition and subtraction wait on a stack.",
+      "Remember the operator before each number. For + push the number, for - push its negative, and for * or / combine it with the popped top. The answer is the sum of the stack."
     ]
   },
   {
@@ -194,9 +194,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n+m time and O m auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Initialize stack and HashMap. Then for each x in nums2:."
+      "While scanning nums2, several earlier numbers may all be waiting for a larger one. When does their wait end?",
+      "Keep the waiting numbers on a stack in decreasing order.",
+      "While the top is smaller than the current number, pop it and record the current number as its answer in a map. Then look up each value of nums1, using -1 if it is missing."
     ]
   },
   {
@@ -233,9 +233,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Initialize result array with -1 and stack of indices. Then loop i from 2n - 1 down to 0:."
+      "The array wraps around. How can you act as if it does, without copying it?",
+      "Go over the indices twice using i % n, with a monotonic stack.",
+      "Loop i from 2n - 1 down to 0. Pop values <= nums[i % n]; the remaining top is the next greater value, or -1 if the stack is empty. Then push the current one."
     ]
   },
   {
@@ -273,9 +273,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Initialize res array and integer stack of day indices. Then for each day i from 0 to n - 1:."
+      "On a warm day, which earlier days have just found their answer?",
+      "Keep a stack of day indices that are still waiting, with temperatures in decreasing order.",
+      "While today is warmer than the day on top, pop that day and set its answer to today - thatDay. Then push today."
     ]
   },
   {
@@ -313,9 +313,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Initialize stack storing price, span . Then on next price : initialize span = 1."
+      "If today's price is at least yesterday's, can you reuse yesterday's span?",
+      "Keep a stack of (price, span) pairs with prices in decreasing order.",
+      "Start with span = 1. While the top price is <= today's price, pop it and add its span to yours. Push the pair and return the span."
     ]
   },
   {
@@ -355,9 +355,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Initialize stack. Then loop i from 0 to n with dummy 0 at index n :."
+      "For one bar at its full height, how far can the rectangle stretch left and right?",
+      "Until the first shorter bar on each side. A stack of indices with increasing heights finds both.",
+      "When a bar is shorter than the top, pop the top as the height. Its width is i - newTop - 1, or i if the stack is empty. Add a bar of height 0 at the end to clear the stack."
     ]
   },
   {
@@ -395,9 +395,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Stack and Monotonic Stack. This achieves O mn time and O n auxiliary space.",
-      "Maintain height histogram array per row: heights at index c = matrix at index r c is equal to '1' ? heights at index c + 1 : 0. Apply Largest Rectangle in Histogram algorithm. In detail: Initialize heights array of size n with 0. Then for each row r:."
+      "Look at one row and the 1s stacked above it. What familiar picture do you see?",
+      "Each row is the base of a histogram, so solve Largest Rectangle in Histogram once per row.",
+      "For each column, heights[c] goes up by 1 when the cell is '1' and resets to 0 when it is '0'. Run the histogram solution after every row."
     ]
   },
   {
@@ -434,9 +434,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Iterate over digits:. Then while k is greater than 0 and !stack.isempty and stack.peek is greater than digit: stack.pop , k--."
+      "To make the number small, which matter more: the digits at the front or at the back?",
+      "Remove a digit when a smaller one comes right after it. A stack keeps the digits increasing.",
+      "While k > 0 and the top is larger than the current digit, pop it and lower k. Afterwards remove any leftover k from the end, strip leading zeroes, and return \"0\" if nothing is left."
     ]
   },
   {
@@ -473,9 +473,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n log n time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Pair position, speed and sort descending by position. Then compute time to target for each car: target - pos / speed."
+      "A car can never pass the one ahead. What does that mean if it would arrive earlier?",
+      "It gets stuck and joins the car ahead. So process cars from closest to the target to farthest, using arrival times.",
+      "Time is (target - position) / speed as a decimal. If a car's time is greater than the time of the fleet ahead, it starts a new fleet; otherwise it joins that one."
     ]
   },
   {
@@ -514,9 +514,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n\u00b7len time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Maintain currentString and currentK. Then if digit: k = k * 10 + digit."
+      "What do you need to remember when you go inside a bracket, so that you can continue afterwards?",
+      "Save the repeat count and the text built so far, using stacks.",
+      "On '[', push both and reset them. On ']', pop them and set current = previous + current repeated count times. Repeat counts can have more than one digit."
     ]
   },
   {
@@ -556,9 +556,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Initialize stack. Then for each asteroid a:."
+      "Which two directions, in which order, actually lead to a collision?",
+      "Only a right-moving asteroid followed by a left-moving one. A stack holds the survivors so far.",
+      "While the new one is negative and the top is positive, compare sizes: pop the top if it is smaller, pop it and stop if they are equal, or drop the new one if it is smaller. Push it if it survives."
     ]
   },
   {
@@ -597,9 +597,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O n auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Initialize Deque is less than String is greater than stack. Then split path by '/'."
+      "What should \"..\" do to the folders you have collected so far?",
+      "Split the path by \"/\" and keep the folder names on a stack.",
+      "Ignore empty parts and \".\". On \"..\" pop if the stack is not empty. Push anything else. Join with \"/\" and put one \"/\" at the front."
     ]
   }
 ]

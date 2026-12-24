@@ -30,9 +30,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int at index n Arrays.fill dp, 1. Then for i = 1..m-1: for j = 1..n-1: dp at index j += dp j - 1 ."
+      "From which cells can the robot enter a given cell?",
+      "From above and from the left, so add the ways to reach those two.",
+      "The first row and column are all 1. One row is enough: row[j] += row[j - 1] for every new row."
     ]
   },
   {
@@ -67,9 +67,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int at index n dp at index 0 = grid at index 0 0 is equal to 0 ? 1 : 0. Then for each row in obstaclegrid:."
+      "What does an obstacle do to the number of ways through its cell?",
+      "It makes it 0. Everything else works as in Unique Paths.",
+      "Start with dp[0] = 1. For each cell, set dp[j] = 0 if it is blocked, otherwise add dp[j - 1] when j > 0. If the start is blocked, the answer is 0."
     ]
   },
   {
@@ -104,9 +104,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O 1 auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: First row: grid at index 0 j += grid at index 0 j-1 . Then first col: grid at index i 0 += grid i-1 0 ."
+      "To stand on this cell, which cell did you come from?",
+      "From above or from the left, whichever is cheaper.",
+      "grid[i][j] += min(cell above, cell to the left). The first row and first column have only one way in. The answer is in the last cell."
     ]
   },
   {
@@ -140,9 +140,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n^2 time and O n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp initialized with bottom row values. Then for r from n - 2 down to 0: for c from 0 to r: dp at index c = triangle at index r c + min dp at index c, dp c + 1 ."
+      "Starting at the top you do not know which end is best. What if you started at the bottom?",
+      "From the bottom up, each cell takes the smaller of the two cells below it.",
+      "Copy the last row into dp. For each row going up, dp[c] = triangle[r][c] + min(dp[c], dp[c + 1]). The answer is dp[0]."
     ]
   },
   {
@@ -177,9 +177,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n^2 time and O 1 auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: For r = 1..n-1: for c = 0..n-1:. Then bestprev = matrix r-1 c if c is greater than 0 min with matrix r-1 c-1 if c is less than n - 1 min with matrix r-1 c+1 ."
+      "Which cells in the row above can lead to this one?",
+      "The three nearest ones: up-left, up and up-right. Take the smallest.",
+      "matrix[r][c] += the smallest of those that exist, being careful at the edges. The answer is the smallest value in the last row."
     ]
   },
   {
@@ -214,9 +214,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O m * n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int m + 1 n + 1 maxSide = 0. Then for i = 1..m: for j = 1..n:."
+      "If a cell is the bottom right corner of a square, what must be true of the cells around it?",
+      "Its neighbours above, to the left and diagonally must also be corners of large squares.",
+      "For a '1', side = 1 + min(above, left, diagonal). For a '0' it is 0. Track the largest side and return side * side."
     ]
   },
   {
@@ -252,9 +252,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O m * n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Pad dp matrix with INF of size m + 1 x n + 1 . Then dp at index m n-1 = 1, dp m-1 n = 1."
+      "Going forward, you would have to track both the health now and the lowest health so far. What if you went backwards?",
+      "Start at the princess and ask how much health is needed on entering each cell.",
+      "need = max(1, min(need below, need to the right) - dungeon[i][j]). For the last cell, use max(1, 1 - its value). The answer is the need at the start."
     ]
   },
   {
@@ -288,9 +288,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int n + 1. Then for i = 1..m: prev = 0 for j = 1..n: temp = dp at index j if text1 i-1 is equal to text2 j-1 dp at index j = 1 + prev else dp at index j = max dp at index j, dp j-1 prev = temp."
+      "Compare the last characters of both strings. What do you do if they match, and if they do not?",
+      "If they match, both are used. If not, drop one of them and take the better result. Fill a table for all prefixes.",
+      "dp[i][j] = 1 + dp[i-1][j-1] on a match, otherwise max(dp[i-1][j], dp[i][j-1]). One row is enough if you keep the old diagonal value."
     ]
   },
   {
@@ -324,9 +324,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int n + 1. Then for i = 1..m: prev = 0 for j = 1..n: temp = dp at index j if nums1 i-1 is equal to nums2 j-1 dp at index j = 1 + prev else dp at index j = max dp at index j, dp j-1 prev = temp."
+      "Lines cannot cross. What does that tell you about the order of the numbers you connect?",
+      "They appear in the same order in both arrays, so this is Longest Common Subsequence.",
+      "dp[i][j] = 1 + dp[i-1][j-1] if the numbers are equal, otherwise max(dp[i-1][j], dp[i][j-1])."
     ]
   },
   {
@@ -359,9 +359,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Dynamic Programming 2D and Strings . This achieves O m * n time and O n auxiliary space.",
-      "Formula: len w1 + len w2 - 2 * LCS w1, w2 . Compute LCS in O min m, n space. In detail: Compute LCS length lcs between word1 and word2. Then return the length of word1 + the length of word2 - 2 * lcs."
+      "After all the deletions, what is left in both words?",
+      "A common subsequence. To delete as little as possible, keep the longest one.",
+      "Find the length of the Longest Common Subsequence. The answer is word1.length + word2.length - 2 * LCS."
     ]
   },
   {
@@ -396,9 +396,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O m * n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int m + 1 n + 1 . Then init borders dp at index i 0 = i, dp at index 0 j = j."
+      "If the last characters are equal you can ignore them. If not, which three edits could you make?",
+      "Insert, delete or replace. Each one leads to a smaller version of the problem.",
+      "dp[i][0] = i and dp[0][j] = j. On a match dp[i][j] = dp[i-1][j-1], otherwise 1 + min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1])."
     ]
   },
   {
@@ -433,9 +433,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int n + 1 dp at index 0 = 1. Then for i = 0..m-1: for j = n down to 1: if s at index i is equal to t j-1 dp at index j += dp j - 1 ."
+      "When a letter of s matches the current letter of t, what two choices do you have?",
+      "Use it or skip it, and add up the ways for both.",
+      "dp[0] = 1. For each letter of s, go through t from right to left: if they match, dp[j] += dp[j - 1]. Going backwards stops one letter from being used twice."
     ]
   },
   {
@@ -471,9 +471,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: If len s1 + len s2 is not equal to len s3 return false. Then boolean dp = new boolean n + 1 dp at index 0 = true."
+      "If you have used i letters of s1 and j letters of s2, where are you in s3?",
+      "At position i + j. So the state is just (i, j).",
+      "dp[i][j] is true if dp[i-1][j] is true and s1[i-1] equals s3[i+j-1], or dp[i][j-1] is true and s2[j-1] equals s3[i+j-1]. If the lengths do not add up, return false."
     ]
   },
   {
@@ -511,9 +511,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Dynamic Programming 2D and Strings . This achieves O n^2 time and O 1 auxiliary space.",
-      "Expand around centers: test 2n - 1 centers i, i and i, i + 1 track max length and start index in O 1 space. In detail: Start = 0, maxLen = 0. Then for i = 0..n-1:."
+      "A palindrome is the same on both sides of its centre. How many centres are there?",
+      "2n - 1: one on each letter and one between each pair of letters. Expand outwards from each.",
+      "From (i, i) and (i, i + 1), move outwards while the letters match. Keep the start and length of the longest one."
     ]
   },
   {
@@ -547,9 +547,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Dynamic Programming 2D and Strings . This achieves O n^2 time and O 1 auxiliary space.",
-      "Expand around centers: for each center, while s at index l is equal to s at index r, increment count, l--, r++ in O 1 space. In detail: Int count = 0. Then for i = 0..n-1: count += countpalindromes i, i + countpalindromes i, i + 1 ."
+      "How is this like finding the longest palindrome?",
+      "Expand around each of the 2n - 1 centres, but count instead of measuring.",
+      "For (i, i) and (i, i + 1), add 1 each time the two letters match, then move outwards. Stop at the first mismatch."
     ]
   },
   {
@@ -585,9 +585,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n^2 time and O n^2 auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int at index n n. Then loop i from n - 1 down to 0: dp at index i i = 1 for j from i + 1 to n - 1:."
+      "Look at the first and last letters. What if they are the same, and what if they are not?",
+      "If they are the same, both can be in the answer. If not, drop one of them. Solve this for every range i..j.",
+      "dp[i][i] = 1. If s[i] == s[j], dp[i][j] = 2 + dp[i+1][j-1], otherwise max(dp[i+1][j], dp[i][j-1]). Loop i from the end to the start."
     ]
   },
   {
@@ -623,9 +623,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n^2 time and O n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Int dp = new int at index n dp at index i = i max cuts . Then for mid = 0..n-1: expand mid, mid , expand mid, mid + 1 ."
+      "If s[l..r] is a palindrome, how many cuts do you need up to r?",
+      "One more than the cuts needed before l, or none if l is 0.",
+      "Set dp[r] = r at first. Expand around every centre, and for each palindrome found set dp[r] = min(dp[r], l == 0 ? 0 : dp[l - 1] + 1)."
     ]
   },
   {
@@ -663,9 +663,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O m * n time and O m * n auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Boolean dp = new boolean m + 1 n + 1 dp at index 0 0 = true. Then init empty string matches: for j = 2..n: if p j-1 is equal to '*' dp at index 0 j = dp at index 0 j-2 ."
+      "The '*' belongs to the character before it. What two things can \"x*\" do?",
+      "Match nothing, or match one more character and stay available. Fill a table over prefixes of s and p.",
+      "For a '*': dp[i][j] = dp[i][j-2], or dp[i-1][j] if p[j-2] matches s[i-1] or is '.'. For anything else, the characters must match and dp[i-1][j-1] must be true."
     ]
   },
   {
@@ -703,9 +703,9 @@
       }
     },
     "hints": [
-      "Explore decisions one choice at a time: make a choice, recurse down to explore further, and remember to undo the choice upon returning.",
-      "Apply Backtracking with recursion. This achieves O m * n worst case, O m + n average time and O 1 auxiliary space.",
-      "Define a recursive helper that takes current state and index, iterate over valid next choices, recurse, and backtrack by removing the choice from the working path. In detail: SIdx = 0, pIdx = 0, starIdx = -1, match = 0. Then while sidx is less than the length of s:."
+      "Here '*' matches any text by itself. How much should it match at first?",
+      "Nothing. If you get stuck later, come back and let it take one more character.",
+      "Remember the position of the last '*' and where it started matching. On a mismatch, go back there and move that match one character forward. If there was no '*', return false. At the end, only '*' may be left in p."
     ]
   },
   {
@@ -741,9 +741,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n^3 time and O n^2 auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Pad array: arr = 1, ...nums, 1 of size n + 2. Then int dp = new int n + 2 n + 2 ."
+      "Choosing the first balloon to burst mixes up the neighbours. What if you chose the last one instead?",
+      "The last balloon in a range has the range's outer neighbours beside it, so the left and right parts become independent.",
+      "Add a 1 at both ends. dp[l][r] = max over k of dp[l][k-1] + arr[l-1] * arr[k] * arr[r+1] + dp[k+1][r]. Solve shorter ranges first."
     ]
   },
   {
@@ -781,9 +781,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n time and O 1 auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: Held = -prices at index 0, sold = 0, reset = 0. Then for p in prices 1.. :."
+      "On any day, what different situations can you be in?",
+      "Holding a stock, just sold, or resting. Track the best profit for each.",
+      "held = max(held, rest - price), sold = held before today + price, rest = max(rest, sold from yesterday). The answer is max(sold, rest)."
     ]
   },
   {
@@ -819,9 +819,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Dynamic Programming 2D and Strings . This achieves O n time and O 1 auxiliary space.",
-      "Two rolling states: cash not holding stock and hold holding stock . cash = max cash, hold + p - fee , hold = max hold, cash - p . In detail: Cash = 0, hold = -prices at index 0. Then for i = 1..n-1: p = prices at index i."
+      "What are the only two situations you can be in at the end of a day?",
+      "Holding a stock or not holding one. Keep the best value for each.",
+      "cash = max(cash, hold + price - fee) and hold = max(hold, cash - price). Start with cash = 0 and hold = -prices[0]. The answer is cash."
     ]
   },
   {
@@ -858,9 +858,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n time and O 1 auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: B1 = -prices at index 0, s1 = 0, b2 = -prices at index 0, s2 = 0. Then for p in prices:."
+      "With two trades, which four events happen in order?",
+      "First buy, first sell, second buy, second sell. Track the best balance after each.",
+      "For each price: buy1 = max(buy1, -p), sell1 = max(sell1, buy1 + p), buy2 = max(buy2, sell1 - p), sell2 = max(sell2, buy2 + p). The answer is sell2."
     ]
   },
   {
@@ -895,9 +895,9 @@
       }
     },
     "hints": [
-      "Identify the overlapping subproblems: how can the answer to state i be computed using previously calculated answers to smaller states?.",
-      "Apply Dynamic Programming DP . This achieves O n * k time and O k auxiliary space.",
-      "Define a DP state representing the optimal answer up to index i, establish the base cases, and transition forward using the recurrence relation. In detail: If k is at least n / 2: return sum of positive price differences. Then int buy = new int k + 1 , sell = new int k + 1 arrays.fill buy, -prices at index 0 ."
+      "How would you extend the two-trade solution to k trades?",
+      "Keep a buy and a sell value for each trade number from 1 to k.",
+      "For each price and each j: buy[j] = max(buy[j], sell[j-1] - p) and sell[j] = max(sell[j], buy[j] + p). If k >= n / 2, there is no real limit, so add up every daily increase."
     ]
   }
 ]

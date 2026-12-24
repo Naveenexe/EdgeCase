@@ -32,9 +32,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Initialize left = 0, right = the length of s - 1. Then advance left until alphanumeric decrement right until alphanumeric."
+      "Which pairs of characters have to match in a palindrome, and which characters should be ignored?",
+      "Compare from both ends with two pointers moving inward.",
+      "Move each pointer past anything that is not a letter or digit, compare the two in lowercase, and return false on the first mismatch."
     ]
   },
   {
@@ -71,9 +71,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Initialize l = 0, r = the length of s - 1. Then while l is less than r, if s at index l is equal to s at index r, advance inward."
+      "Compare from both ends. At the first mismatch, how many different deletions could possibly help?",
+      "Only two: remove the left character or remove the right character.",
+      "At the mismatch, check whether s[l+1..r] or s[l..r-1] is a palindrome. Return true if either one is."
     ]
   },
   {
@@ -111,9 +111,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Initialize left = 0, right = the length of numbers - 1. Then compute sum = numbers at index left + numbers at index right."
+      "The array is sorted. If the smallest plus the largest is too big, which of the two can never be part of the answer?",
+      "Use two pointers, one at each end, and drop one element at every step.",
+      "If the sum is too small move left up; if it is too big move right down. The answer uses 1-based positions, so add 1 to each index."
     ]
   },
   {
@@ -152,9 +152,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n\u00b2 time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Sort nums. Then loop i from 0 to n - 3 skip duplicates if nums at index i is equal to nums i-1 ."
+      "If you fix one number, what simpler problem is left?",
+      "Sort the array, fix nums[i], and use two pointers on the rest to find pairs that sum to -nums[i].",
+      "Skip nums[i] if it equals the previous one. After finding a triplet, move both pointers past repeated values so no triplet appears twice."
     ]
   },
   {
@@ -193,9 +193,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n\u00b2 time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Sort nums. Then loop i from 0 to n - 3."
+      "This is 3Sum, but you keep the best sum so far instead of looking for an exact match.",
+      "Sort, fix one number, and move two pointers inward over the rest.",
+      "Update the best sum whenever abs(target - sum) gets smaller. Move left up if the sum is below target and right down if it is above; an exact match can be returned at once."
     ]
   },
   {
@@ -233,9 +233,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n\u00b3 time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Sort nums. Then loop i from 0 to n - 4 skip duplicate nums at index i."
+      "How would you reduce this to a problem you have already solved?",
+      "Sort, fix two numbers with nested loops, then use two pointers for the other two.",
+      "Skip repeated values at all four positions, and add the numbers as a long because four large ints can overflow."
     ]
   },
   {
@@ -274,9 +274,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Initialize l = 0, r = the length of height - 1, maxArea = 0. Then while l is less than r:."
+      "Start with the widest container. Which wall limits how much water it holds?",
+      "Use two pointers at the ends. Only moving the shorter wall can lead to a bigger area.",
+      "Area is min(height[l], height[r]) * (r - l). Record it, then move the pointer at the shorter wall inward. Moving the taller one only loses width."
     ]
   },
   {
@@ -314,9 +314,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Initialize l = 0, r = n - 1, leftMax = 0, rightMax = 0, water = 0. Then while l is less than r:."
+      "What decides how much water stands above a single bar?",
+      "The water above a bar is min(tallest on its left, tallest on its right) minus its own height.",
+      "Use two pointers with leftMax and rightMax. Work on the side with the smaller max, because that side alone decides the water level there."
     ]
   },
   {
@@ -354,9 +354,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: If nums is empty, return 0. Then initialize slow = 0."
+      "The array is sorted, so where are all the copies of a value?",
+      "Use a slow pointer for the last unique element kept and a fast pointer that looks ahead.",
+      "When nums[fast] differs from nums[slow], move slow forward one and copy nums[fast] there. The number of unique values is slow + 1."
     ]
   },
   {
@@ -392,9 +392,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Initialize slow = 0. Then iterate fast from 0 to n - 1."
+      "Instead of moving the zeroes, what if you moved the non-zero numbers?",
+      "Keep a slow pointer at the position where the next non-zero number belongs.",
+      "Scan with a fast pointer. When nums[fast] is not 0, swap it with nums[slow] and move slow forward. The zeroes end up at the back."
     ]
   },
   {
@@ -430,9 +430,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Two Pointers. This achieves O n time and O 1 auxiliary space.",
-      "Dutch National Flag algorithm: low pointer for 0s, mid pointer for 1s, high pointer for 2s. In detail: Initialize low = 0, mid = 0, high = n - 1. Then while mid is at most high:."
+      "There are only three values. Where do the 0s go, and where do the 2s go?",
+      "Use three pointers (Dutch national flag): low for 0s, high for 2s, and mid to scan.",
+      "On 0, swap with low and move both low and mid. On 1, move mid. On 2, swap with high and move only high, because the swapped-in value has not been checked yet."
     ]
   },
   {
@@ -471,9 +471,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n + m time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Initialize i = the length of s - 1, j = the length of t - 1. Then while i is at least 0 or j is at least 0:."
+      "A backspace affects the characters before it. Which direction of reading makes that easy to handle?",
+      "Read both strings from the end with two pointers, counting the backspaces waiting to be used.",
+      "In each string, skip '#' and the characters it deletes until you reach one that survives. Compare the survivors, and also check that both strings run out together."
     ]
   },
   {
@@ -510,9 +510,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Initialize l = 0, r = n - 1, idx = n - 1. Then while l is at most r:."
+      "In a sorted array with negatives, where can the largest square be?",
+      "At one of the two ends, so compare the ends with two pointers.",
+      "Fill the result from the last position backwards. Place the larger of the two squares and move that pointer inward."
     ]
   },
   {
@@ -550,9 +550,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Two Pointers. This achieves O n time and O 1 auxiliary space.",
-      "Single pass: find first decrease from right pivot i , swap with smallest element greater than pivot to its right, reverse suffix. In detail: Find largest index i such that nums at index i is less than nums i + 1 . Then if no such i exists, reverse entire array."
+      "To get the next larger arrangement, should you change digits near the front or near the back?",
+      "Find the first index i from the right where nums[i] < nums[i + 1]. Everything after it is in descending order.",
+      "Swap nums[i] with the last number to its right that is larger than it, then reverse everything after i. If there is no such i, reverse the whole array."
     ]
   }
 ]

@@ -32,9 +32,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O h time and O 1 auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: While cur is not equal to null and cur.val is not equal to val:. Then cur = val is less than cur.val ? the left child of cur : the right child of cur."
+      "In a binary search tree, how does one comparison tell you which way to go?",
+      "Smaller values are on the left and larger ones on the right, so you only ever follow one path.",
+      "Loop while the node is not null: return it if it matches, go left if val is smaller, go right if it is larger. A simple loop needs no extra space."
     ]
   },
   {
@@ -71,9 +71,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Helper validate node, Long min, Long max . Then if node is equal to null return true."
+      "Is it enough to compare each node with its own children?",
+      "No. Every node must fit within limits set by all of its ancestors.",
+      "Pass down a lower and an upper limit. Going left makes the node's value the new upper limit; going right makes it the lower one. Use long or null limits to be safe at the int extremes."
     ]
   },
   {
@@ -111,9 +111,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O h time and O 1 auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: If root is equal to null return new TreeNode val . Then cur = root."
+      "Do you need to rearrange the tree, or can the new value always go at the bottom?",
+      "Walk down as if you were searching for the value. The empty spot you reach is where it belongs.",
+      "Go left if val is smaller and right if it is larger. When that child is null, attach the new node there. If the tree is empty, the new node is the root."
     ]
   },
   {
@@ -150,9 +150,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O h time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: If root is equal to null return null. Then if key is less than root.val, the left child of root = deletenode the left child of root, key ."
+      "Deleting a leaf is easy. What could take the place of a node that has two children?",
+      "The smallest value in its right subtree (its successor) keeps the order correct.",
+      "With no child or one child, return the other child. With two, copy the successor's value into the node, then delete the successor from the right subtree."
     ]
   },
   {
@@ -189,9 +189,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O h + k time and O h auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Maintain explicit stack and cur pointer starting at root. Then push all left descendants."
+      "In which traversal order do a binary search tree's values come out sorted?",
+      "Inorder, so the kth node you visit is the answer.",
+      "Use a stack: go left as far as possible, pop, and count it. Stop when the count reaches k; otherwise move to the right child."
     ]
   },
   {
@@ -227,9 +227,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O h time and O 1 auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: While cur is not equal to null:. Then if p.val is less than cur.val && q.val is less than cur.val: cur = the left child of cur."
+      "At which node do the paths to p and q split apart?",
+      "Use the ordering: if both values are smaller go left, and if both are larger go right.",
+      "The first node where p and q are not both on the same side is the answer. That includes the case where the node is p or q itself."
     ]
   },
   {
@@ -267,9 +267,9 @@
       }
     },
     "hints": [
-      "Look for monotonicity: can you test the midpoint of your search range and discard half of all remaining candidates on every step?.",
-      "Apply Binary Search. This achieves O n time and O log n auxiliary space.",
-      "Compute the midpoint between the search bounds, test whether it satisfies your condition, and adjust the left or right boundary accordingly to narrow the range logarithmically. In detail: Define helper build nums, left, right . Then base case: if left is greater than right return null."
+      "Which element should be the root so that both sides have about the same size?",
+      "The middle one. Then do the same for each half.",
+      "build(l, r) returns null if l > r. Otherwise take mid = (l + r) / 2 as the node, and build its left child from l..mid-1 and its right child from mid+1..r."
     ]
   },
   {
@@ -306,9 +306,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O 1 amortized next, O 1 hasNext time and O h auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Maintain stack of TreeNodes. Then helper pushleft node : while node is not equal to null, stack.push node , node = the left child of node."
+      "You could list every value up front, but how could you use only O(h) memory?",
+      "Pause an inorder traversal: keep a stack of the nodes that are waiting to be visited.",
+      "At the start, push the root and its whole left chain. next() pops a node, then pushes the left chain of its right child. hasNext() checks whether the stack is empty."
     ]
   },
   {
@@ -345,9 +345,9 @@
       }
     },
     "hints": [
-      "What is the base case when reaching a null node or leaf, and how do results from the left and right subtrees combine?.",
-      "Apply Depth-First Search DFS / Tree Traversal. This achieves O n time and O h auxiliary space.",
-      "Handle null nodes with a base value, recursively compute the result for child subproblems, and combine their returns into the answer for the current root. In detail: Track TreeNode first = null, second = null, prev = null. Then during inorder dfs: if prev is not equal to null && prev.val is greater than cur.val:."
+      "What would the inorder traversal look like if two values had been swapped?",
+      "It should be increasing, so look for places where a value is smaller than the one before it.",
+      "At the first drop, first = previous node and second = current node. If there is another drop, only update second. Swap the two values at the end."
     ]
   }
 ]

@@ -524,7 +524,7 @@
     "hints": [
       "Track dp[i]: the number of decodings for prefix s[0..i).",
       "Single char transitions: '1'-'9' give 1 way; '*' gives 9 ways; '0' gives 0 ways.",
-      "Two char transitions: analyze s[i-2] and s[i-1] considering digits and '*' (e.g., '**' can form 11-19 and 21-26, giving 15 combinations; '*7' gives 2 ways: 17, 27)."
+      "Two char transitions: count the pairs from 10 to 26 that s[i-2] and s[i-1] can form. For example, '**' gives 15 (11-19 and 21-26), '*6' gives 2 (16 and 26), and '*7' gives only 1 (17)."
     ],
     "brute": {
       "idea": "Recursively branch on 1-digit and 2-digit interpretations, expanding '*' to all possible valid digits 1-9.",

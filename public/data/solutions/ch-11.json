@@ -35,9 +35,9 @@
       }
     },
     "hints": [
-      "If the data is sorted or symmetric, can you move pointers inward from both ends to prune unviable pairs in linear time?.",
-      "Apply the Two Pointers pattern. This achieves O n log n + m log m time and O 1 auxiliary space.",
-      "Initialize pointers at opposing ends or one fast and one slow , evaluate the current combination, and move the appropriate pointer inward based on the target value. In detail: Arrays.sort g and Arrays.sort s . Then i = 0, j = 0."
+      "Should a big cookie go to a child who would be happy with a small one?",
+      "No. Sort both lists and satisfy the least greedy child first.",
+      "Go through the cookies in order. If the cookie is big enough for the current child, move on to the next child. Always move to the next cookie. Return how many children were satisfied."
     ]
   },
   {
@@ -76,9 +76,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Greedy. This achieves O n time and O 1 auxiliary space.",
-      "Track five and ten bill counts: for $5 increment five for $10 give $5 for $20 prioritize $10 + $5, else three $5. In detail: Five = 0, ten = 0. Then for bill in bills:."
+      "When someone pays with $20, is it better to give back a $10 and a $5, or three $5 bills?",
+      "Give the $10 first, because $5 bills are more useful. You only need to count your $5 and $10 bills.",
+      "For $5, five++. For $10, five-- and ten++. For $20, use ten-- and five--, or else three fives. Return false if you cannot give change."
     ]
   },
   {
@@ -114,9 +114,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Greedy. This achieves O n log n time and O 1 auxiliary space.",
-      "Sort array: pairing nums at index 2i with nums 2i+1 minimizes sacrificed value sum elements at even indices. In detail: Sort nums in ascending order. Then sum elements at even indices: i = 0, 2, 4..."
+      "In every pair the larger number is lost. How do you lose as little as possible?",
+      "Pair numbers that are close to each other, which means sorting.",
+      "After sorting, add the numbers at the even indices 0, 2, 4..."
     ]
   },
   {
@@ -153,9 +153,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Greedy. This achieves O n log n time and O 1 auxiliary space.",
-      "Sort ascending: iterate from largest element downwards first i where nums i-2 + nums i-1 is greater than nums at index i is largest perimeter. In detail: Arrays.sort nums . Then loop i from the length of nums - 1 down to 2:."
+      "Three sides form a triangle only when the two shorter ones add up to more than the longest. Which triples are worth checking?",
+      "Sort. For a given longest side, the two numbers just below it are the best partners.",
+      "Go from the largest down. The first i where nums[i-2] + nums[i-1] > nums[i] gives the answer. Return 0 if there is none."
     ]
   },
   {
@@ -191,9 +191,9 @@
       }
     },
     "hints": [
-      "Can you prove that making the locally optimal choice at each step will never prevent you from reaching the global optimal solution?.",
-      "Apply a Greedy Strategy. This achieves O n time and O 1 auxiliary space.",
-      "Sort or process elements in a priority order, greedily taking the most beneficial available choice at every iteration. In detail: Profit = 0. Then for i from 1 to the length of prices - 1:."
+      "You can trade as often as you like. What happens if you split a long rise into single days?",
+      "The profit is the same, so just collect every daily increase.",
+      "Add prices[i] - prices[i - 1] whenever it is positive."
     ]
   },
   {
@@ -229,9 +229,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Greedy. This achieves O n time and O 1 auxiliary space.",
-      "Kadane's Algorithm: at each element, either start fresh at nums at index i or add to curSum update global max. In detail: CurSum = 0, maxSum = nums at index 0. Then for each x in nums: cursum = math.max x, cursum + x maxsum = math.max maxsum, cursum ."
+      "When does the sum you have built so far stop being useful to the next number?",
+      "When it is negative. Then it is better to start again (Kadane's algorithm).",
+      "cur = max(nums[i], cur + nums[i]) and best = max(best, cur). Start both at nums[0] so that arrays with only negative numbers work."
     ]
   },
   {
@@ -268,9 +268,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Greedy. This achieves O n time and O 1 auxiliary space.",
-      "Simultaneously compute maxSubarray and minSubarray in one pass wrapped max is total - minSubarray unless all negative . In detail: Track totalSum, curMax, maxKadane, curMin, minKadane. Then in loop over nums: update curmax = max x, curmax + x , maxkadane = max maxkadane, curmax ."
+      "If the best subarray wraps around the end, what does the part you leave out look like?",
+      "It is the subarray with the smallest sum. So the wrapped answer is total - minSubarray.",
+      "Run Kadane for both the maximum and the minimum. Return max(maxSum, total - minSum), but if maxSum is negative return maxSum, because the subarray cannot be empty."
     ]
   },
   {
@@ -308,9 +308,9 @@
       }
     },
     "hints": [
-      "Can you prove that making the locally optimal choice at each step will never prevent you from reaching the global optimal solution?.",
-      "Apply a Greedy Strategy. This achieves O n time and O 1 auxiliary space.",
-      "Sort or process elements in a priority order, greedily taking the most beneficial available choice at every iteration. In detail: MaxReach = 0. Then for i from 0 to n - 1:."
+      "Do you need to choose exact jumps, or only know how far you could get?",
+      "Track the farthest index you can reach.",
+      "For each i: if i > farthest return false, otherwise farthest = max(farthest, i + nums[i]). If you get to the end, return true."
     ]
   },
   {
@@ -347,9 +347,9 @@
       }
     },
     "hints": [
-      "To find the shortest path or process elements level-by-level, explore all equidistant neighbors before moving further outwards.",
-      "Apply Breadth-First Search BFS using a Queue. This achieves O n time and O 1 auxiliary space.",
-      "Enqueue the starting node, track visited nodes to avoid cycles, and repeatedly dequeue nodes while offering their unvisited valid neighbors. In detail: Jumps = 0, curEnd = 0, curFarthest = 0. Then loop i from 0 to n - 2 stop before last element :."
+      "Group the indices by how many jumps they need. Where does each group end?",
+      "Treat it like levels in BFS: one more jump takes you from this level to the farthest point it can reach.",
+      "Loop up to n - 2 and update farthest = max(farthest, i + nums[i]). When i reaches the end of the current level, add a jump and set the level's end to farthest."
     ]
   },
   {
@@ -388,9 +388,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Greedy. This achieves O n time and O 1 auxiliary space.",
-      "Single pass: if totalGas is less than totalCost return -1 if curTank is less than 0, reset start = i + 1 and curTank = 0. In detail: TotalGas = 0, curTank = 0, start = 0. Then for i from 0 to n - 1:."
+      "If you run out of gas between station A and station B, could any station in between have been a better start?",
+      "No, so the next start to try is the one after the point where you failed.",
+      "Add gas[i] - cost[i] to both a total and the tank. When the tank goes below 0, set start = i + 1 and reset the tank. If the total is negative return -1, otherwise start."
     ]
   },
   {
@@ -426,9 +426,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Greedy. This achieves O n time and O n auxiliary space.",
-      "Two passes: pass 1 left to right sets candies at index i = candies i-1 + 1 if ratings at index i is greater than ratings i-1 pass 2 right to left sets candies at index i = max candies at index i, candies i+1 + 1 . In detail: Initialize int candies filled with 1. Then left-to-right: for i = 1..n-1: if ratings at index i is greater than ratings i-1 , candies at index i = candies i-1 + 1."
+      "Each child has two neighbours. Can you deal with one side at a time?",
+      "Go left to right for the left neighbour, then right to left for the right neighbour.",
+      "Give everyone 1. First pass: if ratings[i] > ratings[i-1], candies[i] = candies[i-1] + 1. Second pass: if ratings[i] > ratings[i+1], candies[i] = max(candies[i], candies[i+1] + 1). Add them up."
     ]
   },
   {
@@ -464,9 +464,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Greedy. This achieves O n time and O 1 fixed 26 letters auxiliary space.",
-      "Precompute last appearance of each character: int at index 26 last partition boundary is max last at index char split when i is equal to maxLast. In detail: Int last = new int at index 26 record last index for every char. Then start = 0, end = 0."
+      "If a part contains the letter 'a', how far must it stretch at the very least?",
+      "To the last 'a' in the string. So find the last index of every letter first.",
+      "Scan with end = max(end, last[c]). When i == end the part is complete: record its length and start the next part at i + 1."
     ]
   },
   {
@@ -504,9 +504,9 @@
       }
     },
     "hints": [
-      "Notice how matching pairs or nested structures require the most recently opened element to be closed or resolved first.",
-      "Apply a Stack LIFO . This achieves O n time and O 1 fixed 26 letters auxiliary space.",
-      "Push opening elements onto the stack, and when encountering a closing element, pop from the stack and verify that it matches. In detail: Record last occurrence index for every char. Then maintain boolean instack and a deque / stringbuilder stack."
+      "When is it safe to drop a letter you have already placed?",
+      "When a smaller letter comes along and the dropped one appears again later. Use a stack.",
+      "Skip letters already in the stack. Otherwise pop while the top is larger than the current letter and lastIndex[top] > i, then push. Track which letters are in the stack."
     ]
   },
   {
@@ -543,9 +543,9 @@
       }
     },
     "hints": [
-      "Can you prove that making the locally optimal choice at each step will never prevent you from reaching the global optimal solution?.",
-      "Apply a Greedy Strategy. This achieves O m + log n time and O 1 auxiliary space.",
-      "Sort or process elements in a priority order, greedily taking the most beneficial available choice at every iteration. In detail: Long miss = 1 int patches = 0, i = 0. Then while miss is at most n:."
+      "Suppose you can already make every sum from 1 up to miss - 1. What does the next number need to be?",
+      "If the next number is <= miss, it extends your range. If not, the best patch is miss itself.",
+      "Start with miss = 1. While miss <= n: if nums[i] <= miss, add nums[i++] to miss; otherwise add miss to itself and count a patch. Use a long."
     ]
   },
   {
@@ -581,9 +581,9 @@
       }
     },
     "hints": [
-      "Can you prove that making the locally optimal choice at each step will never prevent you from reaching the global optimal solution?.",
-      "Apply a Greedy Strategy. This achieves O n log n time and O 1 auxiliary space.",
-      "Sort or process elements in a priority order, greedily taking the most beneficial available choice at every iteration. In detail: Sort costs array using comparator: a at index 0 - a at index 1 - b at index 0 - b at index 1 . Then total cost = sum of costs at index i 0 for first n people + sum of costs at index i 1 for next n people."
+      "Suppose everyone goes to city B first. For whom is switching to city A most worthwhile?",
+      "Sort people by costA - costB.",
+      "Send the first half to city A and the second half to city B, and add up the costs."
     ]
   },
   {
@@ -619,9 +619,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Greedy. This achieves O n^2 time and O n auxiliary space.",
-      "Sort descending by height h, then ascending by k. Inserting shorter person at index k does not disturb already placed taller people. In detail: Sort people: primary by h descending, secondary by k ascending. Then initialize linkedlist is less than int is greater than res."
+      "If the tall people are already standing in line, does adding a shorter person change their counts?",
+      "No. So place people from tallest to shortest.",
+      "Sort by height descending, and by k ascending for equal heights. Then insert each person at index k of the result list."
     ]
   },
   {
@@ -662,9 +662,9 @@
       }
     },
     "hints": [
-      "Break down the core constraints and observe what invariant remains unchanged as you step through the input.",
-      "Apply a structured approach tailored for Greedy. This achieves O n time and O 1 auxiliary space.",
-      "Track range of possible open parentheses cmin, cmax : ' ' - is greater than cmin++, cmax++ ' ' - is greater than cmin--, cmax-- '*' - is greater than cmin--, cmax++. Clamp cmin = max 0, cmin . In detail: Cmin = 0, cmax = 0. Then for char c in s:."
+      "Since '*' can be three things, is there a single count of open brackets, or a range?",
+      "Track the smallest and largest possible number of open brackets.",
+      "'(' raises both, ')' lowers both, and '*' lowers the smallest and raises the largest. If the largest goes below 0 return false. Keep the smallest at 0 or more. At the end it must be 0."
     ]
   }
 ]
