@@ -9,8 +9,7 @@ import {
   ArrowRight, 
   ExternalLink,
   ChevronRight,
-  BookOpen,
-  NotebookPen
+  BookOpen
 } from 'lucide-react';
 import ActivityCard from '../components/ActivityCard';
 import NeedsAttentionCard from '../components/NeedsAttentionCard';
@@ -18,17 +17,18 @@ import ChaptersProgressionCard from '../components/ChaptersProgressionCard';
 import InterviewHomeCard from '../components/InterviewHomeCard';
 import SystemDesignHomeCard from '../components/system-design/SystemDesignHomeCard';
 
-export default function Dashboard({ onOpenAuth }) {
+export default function Dashboard() {
   const { 
     user, 
     questions, 
     chapters, 
     progressMap, 
+    progressSynced,
+    activity,
     streak, 
     todaySolvedCount, 
     getNextUp, 
-    dueReviews,
-    topicNotes
+    dueReviews
   } = useApp();
 
   const navigate = useNavigate();
@@ -49,6 +49,14 @@ export default function Dashboard({ onOpenAuth }) {
   const doneCount = useMemo(() => {
     return Object.values(progressMap).filter(p => p.status === 'done').length;
   }, [progressMap]);
+
+  // Nothing solved yet: skip the stats that would all read zero. A signed-in user
+  // only counts as new once their progress has loaded, so returning users never see this flash by.
+  const isNewUser =
+    (!user || progressSynced) &&
+    doneCount === 0 &&
+    dueReviews.length === 0 &&
+    !activity.some(a => a.solved_count > 0);
 
   const diffCounts = useMemo(() => {
     const counts = {
@@ -104,25 +112,10 @@ export default function Dashboard({ onOpenAuth }) {
           </p>
         </div>
 
-        <div className="home-greeting-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <Link to="/notes" className="btn-secondary home-notes-btn">
-            <NotebookPen size={16} />
-            <span>Notes</span>
-            {topicNotes.length > 0 && (
-              <span className="home-notes-count">{topicNotes.length}</span>
-            )}
-          </Link>
-
-          {!user && (
-            <button onClick={onOpenAuth} className="btn-primary desktop-only-btn">
-              Sign In / Create Account
-            </button>
-          )}
-        </div>
       </div>
 
       {/* TOP GRID: Next Up + Overall Ring + Interview Plan / Company Prep */}
-      <div className="home-top-grid">
+      <div className={`home-top-grid ${isNewUser ? 'home-top-grid-new' : ''}`}>
         
         {/* Next Up Card (Order 2 on mobile) */}
         {nextUp ? (
@@ -214,99 +207,101 @@ export default function Dashboard({ onOpenAuth }) {
         )}
 
         {/* Progress Ring Card (Order 3 on mobile: 160px ring centered) */}
-        <div className="glass-card home-progress-ring-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '24px' }}>
-          {/* Desktop Ring (190px) */}
-          <div className="progress-ring-wrap desktop-ring" style={{ width: desktopRingSize, height: desktopRingSize }}>
-            <svg width={desktopRingSize} height={desktopRingSize}>
-              <circle
-                cx={desktopRingSize / 2}
-                cy={desktopRingSize / 2}
-                r={desktopRadius}
-                stroke="var(--progress-track)"
-                strokeWidth={desktopStroke}
-                fill="none"
-              />
-              <circle
-                className="progress-ring-circle"
-                cx={desktopRingSize / 2}
-                cy={desktopRingSize / 2}
-                r={desktopRadius}
-                stroke="var(--accent)"
-                strokeWidth={desktopStroke}
-                strokeDasharray={desktopCircumference}
-                strokeDashoffset={desktopDashoffset}
-                strokeLinecap="round"
-                fill="none"
-              />
-            </svg>
+        {!isNewUser && (
+          <div className="glass-card home-progress-ring-card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '24px' }}>
+            {/* Desktop Ring (190px) */}
+            <div className="progress-ring-wrap desktop-ring" style={{ width: desktopRingSize, height: desktopRingSize }}>
+              <svg width={desktopRingSize} height={desktopRingSize}>
+                <circle
+                  cx={desktopRingSize / 2}
+                  cy={desktopRingSize / 2}
+                  r={desktopRadius}
+                  stroke="var(--progress-track)"
+                  strokeWidth={desktopStroke}
+                  fill="none"
+                />
+                <circle
+                  className="progress-ring-circle"
+                  cx={desktopRingSize / 2}
+                  cy={desktopRingSize / 2}
+                  r={desktopRadius}
+                  stroke="var(--accent)"
+                  strokeWidth={desktopStroke}
+                  strokeDasharray={desktopCircumference}
+                  strokeDashoffset={desktopDashoffset}
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              </svg>
 
-            <div style={{ position: 'absolute', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              <span style={{ fontSize: '2.5rem', fontWeight: 800, lineHeight: 1, letterSpacing: '-0.03em', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
-                {doneCount}
-              </span>
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600, marginTop: '2px' }}>
-                of {totalQuestions} done
-              </span>
-            </div>
-          </div>
-
-          {/* Mobile Ring (160px centered) */}
-          <div className="progress-ring-wrap mobile-ring" style={{ width: mobileRingSize, height: mobileRingSize, margin: '0 auto' }}>
-            <svg width={mobileRingSize} height={mobileRingSize}>
-              <circle
-                cx={mobileRingSize / 2}
-                cy={mobileRingSize / 2}
-                r={mobileRadius}
-                stroke="var(--progress-track)"
-                strokeWidth={mobileStroke}
-                fill="none"
-              />
-              <circle
-                className="progress-ring-circle"
-                cx={mobileRingSize / 2}
-                cy={mobileRingSize / 2}
-                r={mobileRadius}
-                stroke="var(--accent)"
-                strokeWidth={mobileStroke}
-                strokeDasharray={mobileCircumference}
-                strokeDashoffset={mobileDashoffset}
-                strokeLinecap="round"
-                fill="none"
-              />
-            </svg>
-
-            <div style={{ position: 'absolute', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              <span style={{ fontSize: '2.1rem', fontWeight: 800, lineHeight: 1, letterSpacing: '-0.03em', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
-                {doneCount}
-              </span>
-              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600, marginTop: '2px' }}>
-                of {totalQuestions} done
-              </span>
-            </div>
-          </div>
-
-          {/* Difficulty Breakdown (Below the ring) */}
-          <div style={{ display: 'flex', gap: '0.65rem', justifyContent: 'center', marginTop: '16px', width: '100%' }}>
-            <div style={{ textAlign: 'center', flex: 1 }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--easy-pill-text)' }}>Easy</div>
-              <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-                {diffCounts.Easy.done}/{diffCounts.Easy.total}
+              <div style={{ position: 'absolute', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                <span style={{ fontSize: '2.5rem', fontWeight: 800, lineHeight: 1, letterSpacing: '-0.03em', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
+                  {doneCount}
+                </span>
+                <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600, marginTop: '2px' }}>
+                  of {totalQuestions} done
+                </span>
               </div>
             </div>
-            <div style={{ textAlign: 'center', flex: 1, borderLeft: '1px solid var(--glass-border)', borderRight: '1px solid var(--glass-border)' }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--medium-pill-text)' }}>Med</div>
-              <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-                {diffCounts.Medium.done}/{diffCounts.Medium.total}
+
+            {/* Mobile Ring (160px centered) */}
+            <div className="progress-ring-wrap mobile-ring" style={{ width: mobileRingSize, height: mobileRingSize, margin: '0 auto' }}>
+              <svg width={mobileRingSize} height={mobileRingSize}>
+                <circle
+                  cx={mobileRingSize / 2}
+                  cy={mobileRingSize / 2}
+                  r={mobileRadius}
+                  stroke="var(--progress-track)"
+                  strokeWidth={mobileStroke}
+                  fill="none"
+                />
+                <circle
+                  className="progress-ring-circle"
+                  cx={mobileRingSize / 2}
+                  cy={mobileRingSize / 2}
+                  r={mobileRadius}
+                  stroke="var(--accent)"
+                  strokeWidth={mobileStroke}
+                  strokeDasharray={mobileCircumference}
+                  strokeDashoffset={mobileDashoffset}
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              </svg>
+
+              <div style={{ position: 'absolute', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                <span style={{ fontSize: '2.1rem', fontWeight: 800, lineHeight: 1, letterSpacing: '-0.03em', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
+                  {doneCount}
+                </span>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600, marginTop: '2px' }}>
+                  of {totalQuestions} done
+                </span>
               </div>
             </div>
-            <div style={{ textAlign: 'center', flex: 1 }}>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--hard-pill-text)' }}>Hard</div>
-              <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
-                {diffCounts.Hard.done}/{diffCounts.Hard.total}
+
+            {/* Difficulty Breakdown (Below the ring) */}
+            <div style={{ display: 'flex', gap: '0.65rem', justifyContent: 'center', marginTop: '16px', width: '100%' }}>
+              <div style={{ textAlign: 'center', flex: 1 }}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--easy-pill-text)' }}>Easy</div>
+                <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                  {diffCounts.Easy.done}/{diffCounts.Easy.total}
+                </div>
+              </div>
+              <div style={{ textAlign: 'center', flex: 1, borderLeft: '1px solid var(--glass-border)', borderRight: '1px solid var(--glass-border)' }}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--medium-pill-text)' }}>Med</div>
+                <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                  {diffCounts.Medium.done}/{diffCounts.Medium.total}
+                </div>
+              </div>
+              <div style={{ textAlign: 'center', flex: 1 }}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--hard-pill-text)' }}>Hard</div>
+                <div style={{ fontSize: '0.9rem', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                  {diffCounts.Hard.done}/{diffCounts.Hard.total}
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Desktop-only Interview / Company Prep Card in Top Row (Right of ring) */}
         <div className="home-top-interview-card-wrap">
@@ -315,57 +310,59 @@ export default function Dashboard({ onOpenAuth }) {
       </div>
 
       {/* 3 STAT CARDS (Order 4 on mobile) */}
-      <div className="home-stats-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
+      {!isNewUser && (
+        <div className="home-stats-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
         
-        {/* Stat 1: Today's Goal */}
-        <div className="glass-card home-stat-card" style={{ padding: '20px' }}>
-          <div className="home-stat-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-            <span className="home-stat-label" style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>Today's Goal</span>
-            <Target size={20} color="var(--accent)" className="home-stat-icon" />
+          {/* Stat 1: Today's Goal */}
+          <div className="glass-card home-stat-card" style={{ padding: '20px' }}>
+            <div className="home-stat-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+              <span className="home-stat-label" style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>Today's Goal</span>
+              <Target size={20} color="var(--accent)" className="home-stat-icon" />
+            </div>
+            <div className="home-stat-number" style={{ fontSize: '2rem', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: 'var(--text-color)' }}>
+              {todaySolvedCount} <span style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--text-muted)' }}>/ {dailyGoal}</span>
+            </div>
+            <span className="home-stat-mobile-label">Today's Goal</span>
+            <div className="progress-bar-container home-stat-bar" style={{ marginTop: '10px' }}>
+              <div 
+                className="progress-bar-fill" 
+                style={{ width: `${Math.min(100, Math.round((todaySolvedCount / dailyGoal) * 100))}%` }} 
+              />
+            </div>
           </div>
-          <div className="home-stat-number" style={{ fontSize: '2rem', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: 'var(--text-color)' }}>
-            {todaySolvedCount} <span style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--text-muted)' }}>/ {dailyGoal}</span>
-          </div>
-          <span className="home-stat-mobile-label">Today's Goal</span>
-          <div className="progress-bar-container home-stat-bar" style={{ marginTop: '10px' }}>
-            <div 
-              className="progress-bar-fill" 
-              style={{ width: `${Math.min(100, Math.round((todaySolvedCount / dailyGoal) * 100))}%` }} 
-            />
+
+          {/* Stat 2: Due Reviews */}
+          <Link to="/today" className="glass-card glass-card-interactive home-stat-card" style={{ padding: '20px', display: 'block', textDecoration: 'none' }}>
+            <div className="home-stat-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+              <span className="home-stat-label" style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>Due Reviews</span>
+              <ClipboardCheck size={20} color="var(--revisit-color)" className="home-stat-icon" />
+            </div>
+            <div className="home-stat-number" style={{ fontSize: '2rem', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: dueReviews.length > 0 ? 'var(--revisit-color)' : 'var(--text-color)' }}>
+              {dueReviews.length} <span style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--text-muted)' }}>pending</span>
+            </div>
+            <span className="home-stat-mobile-label">Due Reviews</span>
+            <div className="home-stat-link" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '8px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <span>Open Queue</span>
+              <ArrowRight size={12} />
+            </div>
+          </Link>
+
+          {/* Stat 3: Daily Streak */}
+          <div className="glass-card home-stat-card" style={{ padding: '20px' }}>
+            <div className="home-stat-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+              <span className="home-stat-label" style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>Daily Streak</span>
+              <Flame size={20} color="var(--revisit-color)" className="home-stat-icon" />
+            </div>
+            <div className="home-stat-number" style={{ fontSize: '2rem', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: 'var(--revisit-color)' }}>
+              {streak} <span style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--text-muted)' }}>{streak === 1 ? 'day' : 'days'}</span>
+            </div>
+            <span className="home-stat-mobile-label">Daily Streak</span>
+            <div className="home-stat-subtitle" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '8px' }}>
+              {todaySolvedCount > 0 ? "Solved today!" : "Maintain streak"}
+            </div>
           </div>
         </div>
-
-        {/* Stat 2: Due Reviews */}
-        <Link to="/today" className="glass-card glass-card-interactive home-stat-card" style={{ padding: '20px', display: 'block', textDecoration: 'none' }}>
-          <div className="home-stat-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-            <span className="home-stat-label" style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>Due Reviews</span>
-            <ClipboardCheck size={20} color="var(--revisit-color)" className="home-stat-icon" />
-          </div>
-          <div className="home-stat-number" style={{ fontSize: '2rem', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: dueReviews.length > 0 ? 'var(--revisit-color)' : 'var(--text-color)' }}>
-            {dueReviews.length} <span style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--text-muted)' }}>pending</span>
-          </div>
-          <span className="home-stat-mobile-label">Due Reviews</span>
-          <div className="home-stat-link" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '8px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span>Open Queue</span>
-            <ArrowRight size={12} />
-          </div>
-        </Link>
-
-        {/* Stat 3: Daily Streak */}
-        <div className="glass-card home-stat-card" style={{ padding: '20px' }}>
-          <div className="home-stat-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-            <span className="home-stat-label" style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)' }}>Daily Streak</span>
-            <Flame size={20} color="var(--revisit-color)" className="home-stat-icon" />
-          </div>
-          <div className="home-stat-number" style={{ fontSize: '2rem', fontWeight: 800, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: 'var(--revisit-color)' }}>
-            {streak} <span style={{ fontSize: '1rem', fontWeight: 500, color: 'var(--text-muted)' }}>{streak === 1 ? 'day' : 'days'}</span>
-          </div>
-          <span className="home-stat-mobile-label">Daily Streak</span>
-          <div className="home-stat-subtitle" style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '8px' }}>
-            {todaySolvedCount > 0 ? "Solved today!" : "Maintain streak"}
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* System Design Entry Card (SRS 4.1 Section 2, behind systemDesign flag) */}
       {FEATURES.systemDesign && <SystemDesignHomeCard />}
@@ -376,18 +373,20 @@ export default function Dashboard({ onOpenAuth }) {
       </div>
 
       {/* LOWER HOME (Desktop: 7fr / 5fr, ending on same baseline. Phone: Order 6, 7, 8) */}
-      <div className="home-bottom-grid">
+      <div className={`home-bottom-grid ${isNewUser ? 'home-bottom-grid-new' : ''}`}>
         
         {/* Left: Chapters Card with Part 1 & Part 2 tabs (Order 6 on phone) */}
         <div className="home-bottom-left-column">
-          <ChaptersProgressionCard />
+          <ChaptersProgressionCard isNewUser={isNewUser} />
         </div>
 
         {/* Right: Stacked Activity Card & Needs Attention Card (Order 7 & 8 on phone) */}
-        <div className="home-bottom-right-column">
-          <ActivityCard />
-          <NeedsAttentionCard />
-        </div>
+        {!isNewUser && (
+          <div className="home-bottom-right-column">
+            <ActivityCard />
+            <NeedsAttentionCard />
+          </div>
+        )}
 
       </div>
 

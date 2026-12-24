@@ -43,7 +43,7 @@ export default function App() {
       {/* Main Content Area (Max width 1280px, Section 5.1) */}
       <main className="main-container">
         <Routes>
-          <Route path="/" element={<Dashboard onOpenAuth={handleOpenAuth} />} />
+          <Route path="/" element={<Dashboard />} />
           <Route path="/roadmap" element={<Roadmap />} />
           <Route path="/question/:seq" element={<Question />} />
           <Route path="/today" element={<Today />} />

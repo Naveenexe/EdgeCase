@@ -9,6 +9,22 @@ import {
 
 const AppContext = createContext(null);
 
+// Signed-out progress lives only in this browser; signed-in progress lives in Supabase
+const GUEST_PROGRESS_KEY = 'chainline_guest_progress';
+
+function loadGuestProgress() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(GUEST_PROGRESS_KEY)) || {};
+    return {
+      progress: saved.progress && typeof saved.progress === 'object' ? saved.progress : {},
+      reviews: Array.isArray(saved.reviews) ? saved.reviews : [],
+      activity: Array.isArray(saved.activity) ? saved.activity : []
+    };
+  } catch (_) {
+    return { progress: {}, reviews: [], activity: [] };
+  }
+}
+
 export function AppProvider({ children }) {
   const [questions, setQuestions] = useState([]);
   const [chapters, setChapters] = useState([]);
@@ -64,10 +80,39 @@ export function AppProvider({ children }) {
   }, [language]);
 
   // State maps
-  const [progressMap, setProgressMap] = useState({});
-  const [reviews, setReviews] = useState([]);
-  const [activity, setActivity] = useState([]);
+  const [initialGuest] = useState(() => (user ? null : loadGuestProgress()));
+  const [progressMap, setProgressMap] = useState(initialGuest?.progress || {});
+  const [reviews, setReviews] = useState(initialGuest?.reviews || []);
+  const [activity, setActivity] = useState(initialGuest?.activity || []);
+  // True once a signed-in user's saved progress has actually arrived from the server
+  const [progressSynced, setProgressSynced] = useState(false);
   const [toast, setToast] = useState(null);
+
+  // Lets async work notice that the user signed out or switched while it was in flight
+  const sessionUserRef = useRef(null);
+  sessionUserRef.current = user?.username || null;
+
+  // Keep signed-out progress across refreshes
+  useEffect(() => {
+    if (user) return;
+    try {
+      localStorage.setItem(GUEST_PROGRESS_KEY, JSON.stringify({ progress: progressMap, reviews, activity }));
+    } catch (_) { }
+  }, [user, progressMap, reviews, activity]);
+
+  // Pick up signed-out progress made in another tab, so tabs do not overwrite each other
+  useEffect(() => {
+    if (user) return;
+    const handleStorage = (e) => {
+      if (e.key !== GUEST_PROGRESS_KEY) return;
+      const guest = loadGuestProgress();
+      setProgressMap(guest.progress);
+      setReviews(guest.reviews);
+      setActivity(guest.activity);
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [user]);
 
   // SRS 3.0: Stats and Interview Plan
   const [statsMap, setStatsMap] = useState(() => {
@@ -337,6 +382,7 @@ export function AppProvider({ children }) {
         }),
         syncNotesWithCloud(username, hash)
       ]);
+      if (sessionUserRef.current !== username) return;
 
       const pMap = {};
       if (Array.isArray(state?.progress)) {
@@ -345,6 +391,7 @@ export function AppProvider({ children }) {
       setProgressMap(pMap);
       setReviews(state?.reviews || []);
       setActivity(state?.activity || []);
+      setProgressSynced(true);
 
       if (extras) {
         if (extras.interview_date !== undefined || extras.interview_company !== undefined) {
@@ -445,9 +492,12 @@ export function AppProvider({ children }) {
   const logout = () => {
     setUser(null);
     setPinHash(null);
-    setProgressMap({});
-    setReviews([]);
-    setActivity([]);
+    setProgressSynced(false);
+    // Back to whatever was saved in this browser while signed out
+    const guest = loadGuestProgress();
+    setProgressMap(guest.progress);
+    setReviews(guest.reviews);
+    setActivity(guest.activity);
     setStatsMap({});
     setInterviewPlan({ date: null, company: null });
     localStorage.removeItem('chainline_session_user');
@@ -556,6 +606,7 @@ export function AppProvider({ children }) {
       });
     } catch (err) {
       console.error('Failed to save progress, rolling back:', err);
+      if (sessionUserRef.current !== user.username) return;
       setProgressMap(prevProgress);
       setReviews(prevReviews);
       setActivity(prevActivity);
@@ -1159,6 +1210,7 @@ export function AppProvider({ children }) {
     setLanguage: updateLanguage,
     updateLanguage,
     progressMap,
+    progressSynced,
     reviews,
     activity,
     streak,

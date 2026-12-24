@@ -537,8 +537,9 @@ export default function Today() {
                           width: '100%',
                           minHeight: '48px',
                           fontSize: '0.9rem',
-                          background: '#10B981',
-                          borderColor: '#10B981',
+                          background: '#047857',
+                          borderColor: '#047857',
+                          color: '#FFFFFF',
                           justifyContent: 'center',
                           gap: '0.45rem'
                         }}

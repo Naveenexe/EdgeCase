@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
-export default function ChaptersProgressionCard() {
+export default function ChaptersProgressionCard({ isNewUser = false }) {
   const { chapters, questions, progressMap, getNextUp } = useApp();
   const nextUp = getNextUp();
 
@@ -19,7 +20,9 @@ export default function ChaptersProgressionCard() {
   const part1Chapters = useMemo(() => chapters.filter(c => c.order <= 18), [chapters]);
   const part2Chapters = useMemo(() => chapters.filter(c => c.order > 18), [chapters]);
 
-  const displayedChapters = activePart === 'part1' ? part1Chapters : part2Chapters;
+  const displayedChapters = isNewUser
+    ? part1Chapters.slice(0, 6)
+    : activePart === 'part1' ? part1Chapters : part2Chapters;
 
   return (
     <div className="glass-card home-chapters-card" style={{ padding: '24px', width: '100%', boxSizing: 'border-box' }}>
@@ -27,64 +30,71 @@ export default function ChaptersProgressionCard() {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
         <div>
           <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-color)', margin: 0 }}>
-            Chapters Progression
+            {isNewUser ? 'Start With These Chapters' : 'Chapters Progression'}
           </h3>
           <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '2px 0 0 0' }}>
             {chapters.length} chapters · {questions.length} questions
           </p>
         </div>
 
-        {/* Two-part tab switch */}
-        <div 
-          style={{ 
-            display: 'inline-flex', 
-            background: 'var(--glass-surface)', 
-            border: '1px solid var(--glass-border)', 
-            borderRadius: 'var(--radius-pill)', 
-            padding: '3px',
-            gap: '3px'
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setActivePart('part1')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: 'var(--radius-pill)',
-              fontSize: '0.78rem',
-              fontWeight: 700,
-              border: 'none',
-              cursor: 'pointer',
-              transition: 'all 150ms ease',
-              background: activePart === 'part1' ? 'var(--accent)' : 'transparent',
-              color: activePart === 'part1' ? '#fff' : 'var(--text-muted)'
+        {/* New users get a link to the full roadmap; everyone else the two-part tab switch */}
+        {isNewUser ? (
+          <Link to="/roadmap" className="btn-secondary home-chapters-all-link">
+            <span>View all {chapters.length} chapters</span>
+            <ArrowRight size={14} />
+          </Link>
+        ) : (
+          <div 
+            style={{ 
+              display: 'inline-flex', 
+              background: 'var(--glass-surface)', 
+              border: '1px solid var(--glass-border)', 
+              borderRadius: 'var(--radius-pill)', 
+              padding: '3px',
+              gap: '3px'
             }}
           >
-            Part 1 (1–18)
-          </button>
+            <button
+              type="button"
+              onClick={() => setActivePart('part1')}
+              style={{
+                padding: '6px 14px',
+                borderRadius: 'var(--radius-pill)',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                border: 'none',
+                cursor: 'pointer',
+                transition: 'all 150ms ease',
+                background: activePart === 'part1' ? 'var(--accent)' : 'transparent',
+                color: activePart === 'part1' ? '#fff' : 'var(--text-muted)'
+              }}
+            >
+              Part 1 (1–18)
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setActivePart('part2')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: 'var(--radius-pill)',
-              fontSize: '0.78rem',
-              fontWeight: 700,
-              border: 'none',
-              cursor: 'pointer',
-              transition: 'all 150ms ease',
-              background: activePart === 'part2' ? 'var(--accent)' : 'transparent',
-              color: activePart === 'part2' ? '#fff' : 'var(--text-muted)'
-            }}
-          >
-            Part 2 (19–32)
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setActivePart('part2')}
+              style={{
+                padding: '6px 14px',
+                borderRadius: 'var(--radius-pill)',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                border: 'none',
+                cursor: 'pointer',
+                transition: 'all 150ms ease',
+                background: activePart === 'part2' ? 'var(--accent)' : 'transparent',
+                color: activePart === 'part2' ? '#fff' : 'var(--text-muted)'
+              }}
+            >
+              Part 2 (19–32)
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Chapter rows: 2 columns on desktop/tablet, 1 column on phone */}
-      <div className="chapters-two-columns" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px 16px' }}>
+      <div className="chapters-two-columns" style={{ display: 'grid', gridTemplateColumns: `repeat(${isNewUser ? 3 : 2}, minmax(0, 1fr))`, gap: '10px 16px' }}>
         {displayedChapters.map(ch => {
           const chQuestions = questions.filter(q => q.chapter === ch.id);
           const totalInCh = chQuestions.length || (ch.seqTo - ch.seqFrom + 1);
@@ -116,16 +126,18 @@ export default function ChaptersProgressionCard() {
                   {ch.order}. {ch.name}
                 </span>
                 <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                  {solvedInCh}/{totalInCh}
+                  {isNewUser ? `${totalInCh} Qs` : `${solvedInCh}/${totalInCh}`}
                 </span>
               </div>
 
-              <div className="progress-bar-container" style={{ height: '6px' }}>
-                <div 
-                  className="progress-bar-fill" 
-                  style={{ width: `${Math.round(chRatio * 100)}%` }} 
-                />
-              </div>
+              {!isNewUser && (
+                <div className="progress-bar-container" style={{ height: '6px' }}>
+                  <div 
+                    className="progress-bar-fill" 
+                    style={{ width: `${Math.round(chRatio * 100)}%` }} 
+                  />
+                </div>
+              )}
             </Link>
           );
         })}

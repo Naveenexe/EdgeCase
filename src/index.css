@@ -449,6 +449,16 @@ input, select, textarea {
   display: none;
 }
 
+.roadmap-status-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: 12px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
 /* Roadmap Desktop Base Styles */
 .roadmap-layout-container {
   display: grid;
@@ -989,6 +999,20 @@ h1, h2, h3, [id] {
   align-items: stretch;
 }
 
+.home-top-grid.home-top-grid-new {
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+}
+
+.home-bottom-grid.home-bottom-grid-new {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.home-chapters-all-link {
+  font-size: 0.85rem;
+  padding: 0.5rem 1rem;
+  text-decoration: none;
+}
+
 .home-bottom-left-column {
   display: flex;
   flex-direction: column;
@@ -1033,6 +1057,10 @@ h1, h2, h3, [id] {
 
   .home-top-grid {
     grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) !important;
+  }
+
+  .home-top-grid.home-top-grid-new {
+    grid-template-columns: minmax(0, 1fr) !important;
   }
 
   .home-top-interview-card-wrap {
@@ -1398,10 +1426,6 @@ h1, h2, h3, [id] {
     font-size: 28px !important;
   }
 
-  .desktop-only-btn {
-    display: none !important;
-  }
-
   .home-next-up-card {
     order: 2 !important;
   }
@@ -1582,6 +1606,7 @@ h1, h2, h3, [id] {
   }
 
   .roadmap-search-box-wrap {
+    flex: 1 0 100% !important;
     max-width: 100% !important;
     width: 100% !important;
     min-width: 0 !important;
@@ -1608,6 +1633,15 @@ h1, h2, h3, [id] {
     padding-bottom: 6px !important;
     border-top: 1px solid var(--glass-border);
     padding-top: 10px;
+    /* Fade hints at more chips; the end padding keeps the last one clear of it */
+    padding-right: 28px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    scrollbar-width: none;
+  }
+
+  .roadmap-filter-chips-row::-webkit-scrollbar {
+    display: none;
   }
 
   .filter-chip {
@@ -2749,6 +2783,16 @@ h1, h2, h3, [id] {
     gap: 0.3rem;
   }
 
+  /* Labels only, so the Sign In button always fits */
+  .nav-pill-group .nav-pill svg {
+    display: none;
+  }
+
+  .desktop-signin-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
   .streak-chip-text {
     display: none;
   }
@@ -2758,31 +2802,15 @@ h1, h2, h3, [id] {
   }
 }
 
+@media (min-width: 768px) and (max-width: 860px) {
+  .topbar-pill .brand-wordmark {
+    display: none;
+  }
+}
+
 /* =============================================================================
-   HOME NOTES TRIGGER & NOTES PAGE (/notes)
+   NOTES PAGE (/notes)
    ============================================================================= */
-.home-notes-btn {
-  padding: 0.55rem 1.05rem;
-  font-size: 0.88rem;
-  min-height: 44px;
-  text-decoration: none;
-}
-
-.home-notes-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent-soft-text);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-
 .notes-workspace-grid {
   display: grid;
   grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
