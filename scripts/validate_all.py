@@ -2,9 +2,13 @@ import json
 import os
 import sys
 
+# Update these two when questions or chapters are added
+EXPECTED_QUESTIONS = 500
+EXPECTED_CHAPTERS = 32
+
 def main():
     print("==================================================")
-    print("Running Final Step 5 Validation...")
+    print("Checking EdgeCase question data...")
     print("==================================================")
     errors = []
     warnings = []
@@ -19,8 +23,8 @@ def main():
         questions = json.load(f)
 
     print(f"Checking questions count: found {len(questions)}")
-    if len(questions) != 300:
-        errors.append(f"Expected exactly 300 questions, got {len(questions)}")
+    if len(questions) != EXPECTED_QUESTIONS:
+        errors.append(f"Expected exactly {EXPECTED_QUESTIONS} questions, got {len(questions)}")
 
     # 2. Check question fields, buildsOn, and uniqueness
     seen_lc = {}
@@ -67,8 +71,8 @@ def main():
                 if builds_on not in range(1, seq):
                     errors.append(f"Question #{seq} has invalid buildsOn={builds_on}!")
 
-    # Check seq contiguous 1 to 300
-    for s in range(1, 301):
+    # Check that no seq is missing
+    for s in range(1, EXPECTED_QUESTIONS + 1):
         if s not in seen_seqs:
             errors.append(f"Missing seq #{s} in questions.json!")
 
@@ -82,8 +86,8 @@ def main():
         chapters = json.load(f)
 
     print(f"Checking chapters count: found {len(chapters)}")
-    if len(chapters) != 18:
-        errors.append(f"Expected exactly 18 chapters, got {len(chapters)}")
+    if len(chapters) != EXPECTED_CHAPTERS:
+        errors.append(f"Expected exactly {EXPECTED_CHAPTERS} chapters, got {len(chapters)}")
 
     expected_start = 1
     chapter_ids = set()
@@ -102,8 +106,8 @@ def main():
             errors.append(f"Chapter {ch_id} has invalid range: {seq_from} to {seq_to}")
         expected_start = seq_to + 1
 
-    if expected_start != 301:
-        errors.append(f"Chapters end at {expected_start - 1}, expected 300!")
+    if expected_start != EXPECTED_QUESTIONS + 1:
+        errors.append(f"Chapters end at {expected_start - 1}, expected {EXPECTED_QUESTIONS}!")
 
     # 4. Check all solutions in public/data/solutions/
     solutions_dir = 'public/data/solutions'
@@ -111,6 +115,7 @@ def main():
         errors.append("public/data/solutions directory does not exist!")
     else:
         verified_sol_seqs = set()
+        seen_hints = {}
         for ch in chapters:
             ch_id = ch['id']
             sol_file = os.path.join(solutions_dir, f"{ch_id}.json")
@@ -146,6 +151,10 @@ def main():
                     for h_idx, h in enumerate(hints, 1):
                         if not h or not isinstance(h, str) or not h.strip():
                             errors.append(f"Seq #{s_seq} hint {h_idx} is empty or null")
+                        elif h.strip() in seen_hints:
+                            errors.append(f"Seq #{s_seq} hint {h_idx} repeats a hint from seq #{seen_hints[h.strip()]}")
+                        else:
+                            seen_hints[h.strip()] = s_seq
 
                 # Validate brute
                 brute = sol.get('brute')
@@ -178,8 +187,8 @@ def main():
                     if not code.get('python') or not code['python'].strip():
                         errors.append(f"Seq #{s_seq} optimal missing Python code")
 
-        if len(verified_sol_seqs) != 300:
-            errors.append(f"Total verified solutions count is {len(verified_sol_seqs)}, expected 300!")
+        if len(verified_sol_seqs) != EXPECTED_QUESTIONS:
+            errors.append(f"Total verified solutions count is {len(verified_sol_seqs)}, expected {EXPECTED_QUESTIONS}!")
 
     print("==================================================")
     print(f"Validation summary: {len(errors)} errors, {len(warnings)} warnings.")
