@@ -1,218 +1,252 @@
 ## What and why
 
-In our previous lesson on Service Discovery, we learned how internal microservices (`User`, `Order`, `Payment`) locate each other dynamically using Kubernetes DNS or a registry like Eureka even as containers scale and replace IP addresses.
+In the last lesson, our services learned to find each other. Now look at it from the outside. A mobile app needs users, orders, products and payments, and each is a separate service.
 
-Now look at the *outside* world: your mobile apps and web browsers. Imagine exposing 12 separate microservices straight to the public internet (`users-api.myapp.com`, `orders-api.myapp.com`, `payments-api.myapp.com`).
+**First idea:** let the app call every service directly. Then:
 
-What breaks if clients talk directly to every internal microservice?
-1. **Tight client coupling:** Moving `/orders` into a new `Checkout` service breaks every installed iOS and Android binary in the wild!
-2. **Duplicated security & policy code:** All 12 services must repeat JWT signature validation, CORS headers, TLS certificates, rate limiting, and request logging—and one team forgetting a check opens a security hole.
-3. **Chatty slow mobile screens:** Drawing one product page might force a mobile phone over slow 4G to fire 6 separate round-trip HTTP calls (`Product`, `Reviews`, `Inventory`, `Seller`, `Cart`, `Promos`).
+- The app must know 4 addresses, or 20. If we split a service later, old apps on people's phones break.
+- Every service must check logins, limit requests and handle HTTPS. We write the same code 20 times.
+- All of our services are open to the internet. Attackers have 20 doors to try.
 
-An **API Gateway** solves this by placing **one well-protected front door** in front of all backend microservices. What new problem does it create? It adds an extra network hop, can become a single point of failure without redundant instances, and turns into a tangled bottleneck if engineers sneak domain business logic inside it.
+> **In one minute:** An API gateway is one front door for all your services. The app talks only to the gateway. It checks who you are, limits how much you ask and sends each request to the right service.
 
-## How an API Gateway works step by step
+Think of the reception desk in a large office building. The receptionist checks your ID, gives you a visitor badge and says, "Payments? Third floor." You do not walk around the building trying doors.
 
-Think of the security reception desk of a large hospital or tech campus. Instead of letting delivery drivers, patients, and employees wander straight to every laboratory door, everyone arrives at **one main reception desk**:
-1. Reception checks your ID badge (**Authentication**).
-2. Reception turns away anyone spamming 1,000 requests in a minute (**Rate Limiting**).
-3. Reception stamps a visitor pass number (**`X-Request-Id` Correlation**) and tells you which internal elevator to take (**Routing**).
+## How it works
 
 ```mermaid
 flowchart TD
-    Clients["Mobile & Web Clients"] --> LB["Edge Load Balancer (HA)"]
-    LB --> GW["API Gateway Cluster"]
-    GW -->|"Auth, Rate Limit, /users/**"| U["User Service"]
-    GW -->|"Auth, Rate Limit, /orders/**"| O["Order Service"]
-    GW -->|"Auth, Rate Limit, /payments/**"| P["Payment Service"]
+    A["Mobile app and website"] --> G["API gateway"]
+    G -->|"/api/users"| U["User service"]
+    G -->|"/api/orders"| O["Order service"]
+    G -->|"/api/payments"| P["Payment service"]
 ```
 
-Let's trace an authenticated mobile call `POST /api/orders` (`Order value = ₹1,200`) step by step as it passes through the gateway:
+Let's follow one request, `GET /api/orders/99`:
 
-1. **TLS termination:** The Edge Load Balancer / API Gateway decrypts incoming HTTPS traffic (`TLS 1.3`) so internal private-network pods stay fast and manage certificates centrally.
-2. **Rate limit check:** The gateway checks Redis using the caller's IP or user ID (say, limit `100 requests/min`). If exceeded, it stops right there and returns **`429 Too Many Requests`** without waking `Order Service` or `MySQL`!
-3. **Authentication (JWT check):** The gateway validates the `Authorization: Bearer <token>` signature and expiration. Invalid tokens return **`401 Unauthorized`** immediately at the edge.
-4. **Header enrichment & routing:** The gateway strips `/api` if needed, attaches verified headers (`X-User-Id: 42`, `X-Request-Id: req-9f2a`), looks up `order-service` via Service Discovery, and forwards the request.
-5. **Internal authorization:** `Order Service` processes the order—while still checking ownership (`order.userId == 42`) inside its own code!
+1. **Is it asking too often?** The gateway counts requests for each user. Above the limit, it answers `429`.
+2. **Who is it?** The gateway checks the token. If it is missing or false, it answers `401`.
+3. **Add a request ID.** This is a unique label, so that we can follow the request later in the logs.
+4. **Where should it go?** The path begins with `/api/orders`, so it goes to the order service.
+5. **Send back the answer.**
 
 ```mermaid
 sequenceDiagram
-    participant C as Mobile Client
-    participant GW as API Gateway
-    participant R as Redis Rate Limiter
-    participant O as Order Service
-    C->>GW: POST /api/orders (Bearer JWT)
-    GW->>R: Check rate limit for user 42
-    R-->>GW: 18 of 100 req/min (Allowed)
-    Note over GW: Validate JWT & attach X-User-Id: 42
-    GW->>O: Forward POST /orders
-    O-->>GW: 201 Created
-    GW-->>C: 201 Created (+ X-Request-Id)
+    participant A as App
+    participant G as Gateway
+    participant O as Order service
+    A->>G: GET /api/orders/99 and a token
+    Note over G: Limit OK, token OK
+    G->>O: GET /orders/99 for user 42
+    Note over O: Does order 99 belong to user 42?
+    O-->>G: Order 99
+    G-->>A: Order 99
 ```
 
-## API Gateway vs Load Balancer
+Look at the note at the order service. It is very important, and we will come back to it.
 
-Beginners constantly confuse a **Load Balancer** with an **API Gateway** because both sit in front of servers. Remember our **Interview Tip** distinction:
+## What belongs in the gateway?
 
-| Aspect | Load Balancer | API Gateway |
+A good rule: only things that are the **same for every service**.
+
+| Yes | No |
+| :--- | :--- |
+| Send requests to the right service | Calculate a discount |
+| Check that the token is valid | Decide whether an order may be cancelled |
+| Limit the number of requests | Read the orders table |
+| Handle HTTPS | Send emails |
+| Add a request ID and write logs | Any business rule |
+
+**What breaks if you put business rules there?** Every team must change the gateway for its own features. Teams wait for each other again, and one bug stops the whole shop. You have built a new monolith, right at the front door.
+
+## Checking a login is not enough
+
+This is where many real data leaks come from.
+
+The gateway knows that you are **user 42**. But it does not know who owns order 99. Only the order service knows that.
+
+- **Gateway:** "Is this a real, logged-in user?" This is **authentication**.
+- **Order service:** "May this user see this order?" This is **authorization**.
+
+If the order service trusts the gateway and skips its own check, user 42 can open `/api/orders/100` and see a stranger's order.
+
+**Remember:** the receptionist checks your badge at the entrance. But each office still decides who may open its own cupboard.
+
+Services should also accept requests only from inside your network. Otherwise someone could go around the gateway.
+
+## Gateway or load balancer?
+
+They look similar, because both pass requests on. But they answer different questions:
+
+| | Load balancer | API gateway |
 | :--- | :--- | :--- |
-| Core job | Picks **which instance/pod** (`Pod 1` vs `Pod 2`) of a service handles a request | Picks **which microservice** (`/orders` -> `Order Service`) AND applies shared HTTP policies |
-| Awareness | Health checks, active connections, Layer 4 TCP / Layer 7 HTTP routing | Knows JWTs, user IDs, API keys, rate-limit quotas, route rewrites, protocol translation |
-| Typical placement | In front of the API Gateway cluster *and* in front of internal service tiers | Edge entry point between external clients and internal microservices |
+| Question | Which **copy** of this service? | Which **service**? |
+| Example | Order server 1, 2 or 3 | Orders or payments |
+| Knows about users | Usually not | Yes |
+| Limits requests per user | Usually not | Yes |
 
-In practice, they work **together**: an external **Load Balancer** (with standby failover) distributes traffic across **3 or more stateless API Gateway replicas**, so the API Gateway itself never becomes a single point of failure!
-
-## Backend for Frontend (BFF) and response shaping
-
-What happens when your **Mobile App** and your **Web Admin Dashboard** call the same `/orders/42` endpoint?
-
-- The **Web Dashboard** wants a rich 4 KB JSON object with shipping tracking logs, tax breakdowns, and seller notes.
-- The **Mobile App** over 3G mobile data wants a tiny 400-byte card (`orderId`, `status`, `eta`, `total`) plus the customer's first name—without making 3 separate calls.
-
-Putting `if (client == MOBILE) ... else if (client == ADMIN) ...` branches inside one universal API Gateway bloats it quickly. A cleaner pattern is **Backend for Frontend (BFF)**: deploy a tailored lightweight gateway per client experience—for example, `Mobile BFF` (shapes compact mobile responses and aggregates home-screen calls) and `Web BFF` (serves wide desktop views), both talking to the same core `User`, `Order`, and `Catalog` microservices.
+Most systems have both. A load balancer stands in front of several gateways, and each gateway sends requests to services, which have several copies too:
 
 ```mermaid
 flowchart TD
-    Mob["iOS / Android App"] --> MBFF["Mobile BFF (compact JSON)"]
-    Web["Web Browser"] --> WBFF["Web BFF (rich dashboard JSON)"]
-    MBFF --> O["Order Service"]
-    MBFF --> U["User Service"]
-    WBFF --> O
-    WBFF --> U
+    A["App"] --> LB["Load balancer"]
+    LB --> G1["Gateway 1"]
+    LB --> G2["Gateway 2"]
+    G1 --> O["Order service: 3 copies"]
+    G2 --> O
+    G1 --> P["Payment service: 2 copies"]
+    G2 --> P
 ```
 
-Notice how clean that separation stays: Mobile teams iterate on `Mobile BFF` payload shapes without risking any breakage on the Web portal!
+**Why two gateways?** Because everything passes through them. If you had only one and it failed, the whole shop would be closed, even though every service is healthy.
+
+## Different apps need different data
+
+The website shows an order with full details, about 4 KB of data. The mobile app shows a small card and needs only the status and the total.
+
+If both get the same answer, the phone downloads a lot that it never shows. This is slow on a weak connection.
+
+One solution is a small backend for each kind of app: one for mobile and one for web. This is called **Backend for Frontend**, or **BFF**. The mobile team can shape its own answers without disturbing the web team.
+
+- **Good:** each app gets exactly what it needs, often with one call instead of four.
+- **Bad:** more programs to build and run. Do this only when the apps are really different.
 
 ## Spring Boot connection
 
-In the Spring ecosystem, **Spring Cloud Gateway** is the standard reactive gateway built on Project Reactor and Netty (`spring-cloud-starter-gateway`), forwarding thousands of concurrent I/O connections with minimal thread usage. (Spring Cloud also offers a Servlet/WebMVC variant if your team avoids WebFlux.)
-
-```xml
-<dependency>
-    <groupId>org.springframework.cloud</groupId>
-    <artifactId>spring-cloud-starter-gateway</artifactId>
-</dependency>
-```
-
-Declarative route and rate-limit configuration in `application.yml`:
+**Spring Cloud Gateway** is a gateway that you build as a small Spring Boot app. The routes go into a settings file:
 
 ```yaml
 spring:
   cloud:
     gateway:
       routes:
-        - id: order-service-route
-          uri: lb://order-service
+        - id: orders
+          uri: http://order-service:8080
           predicates:
             - Path=/api/orders/**
           filters:
             - StripPrefix=1
-            - AddResponseHeader=X-Gateway, edge-v1
+        - id: payments
+          uri: http://payment-service:8080
+          predicates:
+            - Path=/api/payments/**
+          filters:
+            - StripPrefix=1
 ```
 
-Line by line:
-- `uri: lb://order-service` tells the gateway to resolve `order-service` dynamically through Service Discovery / LoadBalancer (`http://order-service` directly on Kubernetes works cleanly too).
-- `predicates: - Path=/api/orders/**` matches incoming paths starting with `/api/orders/`.
-- `StripPrefix=1` removes the first path segment (`/api`) before forwarding `/orders/**` downstream to `Order Service`.
+- `predicates` say **when** the route is used. Here, it depends on the path.
+- `uri` says **where** the request goes.
+- `StripPrefix=1` removes the first part of the path. So `/api/orders/99` arrives as `/orders/99`.
 
-Adding a lightweight correlation `GlobalFilter` in Java:
+**Check your version:** in newer releases, the library has a new name, and these settings are under `spring.cloud.gateway.server.webflux`. The ideas are the same.
+
+A filter that runs for every request can add the request ID:
 
 ```java
 @Component
-public class CorrelationIdFilter implements GlobalFilter, Ordered {
+public class RequestIdFilter implements GlobalFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        String requestId = UUID.randomUUID().toString();
-        // Attach trace header before passing down the reactive filter chain.
-        ServerHttpRequest mutated = exchange.getRequest().mutate()
-            .header("X-Request-Id", requestId)
-            .build();
-        return chain.filter(exchange.mutate().request(mutated).build());
+        ServerHttpRequest request = exchange.getRequest().mutate()
+                .header("X-Request-Id", UUID.randomUUID().toString())
+                .build();
+        return chain.filter(exchange.mutate().request(request).build());
     }
 
     @Override
     public int getOrder() {
-        return -1; // Run early before routing filters.
+        return -1;   // Run early
     }
 }
 ```
 
-Line by line:
-- `GlobalFilter` runs across *all* configured routes in Spring Cloud Gateway without repeating logic in downstream services.
-- `exchange.getRequest().mutate()` clones the immutable HTTP request header map safely and injects `X-Request-Id` so downstream logs across `Order`, `Payment`, and `Inventory` share one request identifier.
+- `GlobalFilter` means "for all routes".
+- `Mono` belongs to **reactive** programming, where a thread does not wait for a slow answer. So one gateway can hold many open requests with few threads.
+- **Never** use normal blocking code here, such as a JPA query. It would stop those few threads, and the whole gateway would freeze.
 
-Note: Spring Cloud Gateway (reactive) must not pull `spring-boot-starter-web` (Tomcat) onto the same classpath; check your Spring Boot / Spring Cloud BOM matrix before adding dependencies.
+You do not have to write your own gateway. Ready-made ones, such as **Kong**, **Envoy** and **AWS API Gateway**, are very common.
 
 ## Real-world example
 
-- **Netflix Zuul & Envoy:** Netflix pioneered edge API gateway routing (**Zuul**) to handle authentication, dynamic routing, canary traffic shifting, and traffic shedding across hundreds of internal microservices. Today, open-source gateways like **Envoy**, **Kong**, and managed gateways such as **AWS API Gateway** power massive production edges.
-- **Illustrative mobile storefront:** A shopping app sends every request (`GET /api/users/me`, `POST /api/orders`, `GET /api/catalog`) to one domain `api.shop.example`. The API Gateway terminates HTTPS, validates JWT tokens, enforces Redis rate limits per user, logs metrics, and routes each path internally—while internal Kubernetes pods block public internet ingress completely!
+**Netflix** built a gateway called **Zuul** and shared it publicly. It stands in front of the company's many services and handles things such as routing and security.
+
+An illustrative food delivery app shows how useful a gateway is on a busy evening:
+
+1. A badly written script sends 500 requests per second from one account. The gateway answers `429`, and the services never notice.
+2. The team tries a new version of the order service. The gateway sends 5% of the users there.
+3. The new version has a bug. The gateway sends everyone back to the old one within seconds.
+
+Nobody had to update the mobile app.
 
 ## Trade-offs
 
-| Aspect | Impact |
+| Good | Bad |
 | :--- | :--- |
-| Advantages | Single clean public URL for clients; centralizes auth, rate limits, TLS, CORS, and logging; hides internal microservice splits/renames |
-| Disadvantages | Adds an extra network hop (`1–5 ms`); must deploy HA replicas behind an edge LB; risk of accidentally stuffing domain logic into filters |
-| Alternatives | Direct Ingress/Load Balancer routing (simpler if you have only 1–2 services with identical public paths and no BFF needs); Service Mesh (handles internal pod-to-pod mTLS/retries, *complements* rather than replaces an edge API Gateway) |
-| When to choose | Use an API Gateway whenever 3+ backend services serve external clients needing shared auth, throttling, or unified routing |
+| One address for all apps | One more step for every request |
+| Security checks in one place | If it fails, everything fails |
+| You can change services freely | It can fill up with business rules |
+| Easy to test new versions | One more thing to run |
+
+**When to use it:** when you have several services, or several kinds of apps.
+
+**When not to:** when you have one Spring Boot app. Spring Security and a load balancer already do the job.
 
 ## Confusion trap
 
-### Mistake 1: Putting domain business rules inside the API Gateway
-**Wrong idea:** "Let's calculate shopping cart discounts and check stock availability inside a Spring Cloud Gateway filter so all clients get it."
-**Correct idea:** The gateway should handle only **cross-cutting infrastructure policies** (routing, auth, rate limiting, CORS, logging). Putting checkout calculations or SQL queries inside the gateway couples every release to the edge and turns your gateway into a fragile distributed monolith!
+### Mistake 1: "The gateway checks the login, so services are safe"
+**Wrong idea:** Services can trust every request.
+**Correct idea:** The gateway knows **who** you are, not **what you own**. Each service must check that itself.
 
-### Mistake 2: Treating an API Gateway as a full replacement for service-level authorization
-**Wrong idea:** "The API Gateway verified the JWT, so `Order Service` can trust every `GET /orders/999` call blindly."
-**Correct idea:** Verifying *who* the caller is (**authentication**) at the gateway does not verify whether User `42` owns Order `999` (**resource authorization**)! Every downstream service must still enforce ownership and role permissions on its own data.
+### Mistake 2: "The gateway is a good place for shared logic"
+**Wrong idea:** Put the discount rules there, so all services can use them.
+**Correct idea:** Business rules belong in services. Keep the gateway small.
 
-### Mistake 3: Deploying a single API Gateway node or skipping timeouts
-**Wrong idea:** "One gateway container in front is enough since it's just forwarding."
-**Correct idea:** Every request enters through the gateway—if one node dies or hangs on a slow downstream service, **your entire product goes down**. Always run multiple gateway instances behind a load balancer and enforce strict timeouts and circuit breakers.
+### Mistake 3: "With a gateway, I do not need a load balancer"
+**Wrong idea:** One replaces the other.
+**Correct idea:** You run several gateways, and something must share requests between them.
 
 ## Interview tip
 
-If asked: **"What does an API Gateway do, and how is it different from a Load Balancer?"**
+**Question:** "Why would you put an API gateway in front of your microservices?"
 
-Hit the exact contrast cleanly:
-> A **Load Balancer** distributes traffic across multiple instances of *one* service (`Pod 1` vs `Pod 2`), whereas an **API Gateway** sits at the edge in front of *all* microservices, routing `/orders/**` to Order Service and `/users/**` to User Service while enforcing shared policies: TLS termination, JWT authentication, Redis rate limiting, CORS, and request correlation IDs. When mobile and web need different payloads, I add a **Backend for Frontend (BFF)**—and I keep all domain business rules out of the gateway so it never becomes a monolith.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"Isn't the API Gateway a single point of failure?"* Explain deploying stateless gateway replicas across availability zones behind a redundant edge load balancer.
+> It gives all clients one address, so I can split or move services without changing the apps. It also handles things that every service needs, such as checking tokens, limiting requests, HTTPS and request IDs. I would keep business rules out of it. Each service must still check whether the user owns the data. Since all traffic passes through the gateway, I would run several copies behind a load balancer.
+
+**Follow-up questions:**
+
+- "How is it different from a load balancer?" A load balancer picks a copy. A gateway picks a service and understands users.
+- "What if one service behind it is slow?" Use a timeout and a circuit breaker, so waiting requests do not pile up. Stage 4 explains both.
+- "What is a BFF?" A small backend for one kind of app, such as mobile.
 
 ## Key takeaways
 
-1. An **API Gateway** exposes one stable public entry point across many changing internal microservices.
-2. It centralizes cross-cutting concerns: **routing**, **JWT authentication**, **rate limiting**, **TLS termination**, **CORS**, and **correlation logging**.
-3. Unlike a **Load Balancer** (which picks *which instance* of a service), an API Gateway picks *which service* owns the path and applies application-level edge filters.
-4. Deploy multiple stateless gateway instances behind an edge load balancer so the gateway never becomes a single point of failure.
-5. Keep **domain business logic** strictly inside services, never inside the gateway.
-6. Services behind the gateway must still verify **data-level authorization** (ownership/permissions), even when the gateway validates login tokens.
-7. A **Backend for Frontend (BFF)** splits gateway adapters per client type (Mobile vs Web) so payloads stay tailored without messy branching.
-8. Spring Cloud Gateway (`spring-cloud-starter-gateway`) uses YAML route predicates/filters and Java `GlobalFilter`s cleanly.
+1. An **API gateway** is one front door for all services.
+2. It sends requests to the right service, checks tokens and limits requests.
+3. Put only shared, technical work in it. Never business rules.
+4. The gateway checks **who you are**. The service checks **what you may do**.
+5. A load balancer picks a **copy**. A gateway picks a **service**.
+6. Run at least two gateways, because everything depends on them.
+7. A **BFF** gives each kind of app its own answers.
 
 ## Quick check
 
-### Name two responsibilities of an API Gateway.
-Request routing (forwarding `/orders/**` vs `/users/**` to the right service) and cross-cutting edge enforcement such as JWT authentication, rate limiting, TLS termination, or injecting request trace headers.
+### Why should a mobile app not call 20 services directly?
+It would have to know all the addresses, and every change to a service could break old apps.
 
-### How does an API Gateway differ from a Load Balancer?
-A Load Balancer picks which healthy **instance/pod** receives a request for a service, whereas an API Gateway picks **which microservice** owns a route and enforces policies like auth, rate limiting, and path rewriting.
+### The gateway checked the token. Must the order service still check anything?
+Yes. It must check that the order belongs to this user.
 
-### Should business rules (like discount math or inventory checks) live in the API Gateway?
-No. Putting domain rules in the gateway forces coupling across teams, requires gateway deploys for business edits, and recreates a monolithic bottleneck.
+### Where should the rule "10% off on Fridays" live?
+In a service, not in the gateway. It is a business rule.
 
-### What is a Backend for Frontend (BFF)?
-A dedicated API gateway tailored for a specific client type (such as one BFF shaping compact JSON payloads for Mobile and another serving rich wide tables for the Web dashboard).
+### What is the difference between a gateway and a load balancer?
+The gateway chooses which service gets the request. The load balancer chooses which copy.
 
-### If the API Gateway checks JWT authentication, can internal services skip all security checks?
-No. Authentication at the gateway proves *who* the caller is, while each internal service still needs **authorization** checks (for instance, verifying User `42` actually owns Order `999`).
-
-### How do you keep an API Gateway from becoming a single point of failure?
-Keep the gateway stateless and run multiple instances across availability zones behind a redundant edge Load Balancer.
+### Why do you need more than one gateway?
+All traffic passes through it. If the only one fails, nobody can use any service.
 
 ## Next
 
-Next: **Service Communication and Feign Client** — external traffic now passes safely through the API Gateway to `Order Service`, which then calls `Payment`, `Inventory`, and `Notification` over the network. When should services wait synchronously via REST/gRPC/OpenFeign, when should they send asynchronous events, and why do long call chains wreck reliability?
+**Service Communication and Feign Client.** Requests can now get in from outside. Next, you will learn how services should talk to each other on the inside, and why long chains of calls are dangerous.

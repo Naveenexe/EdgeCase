@@ -1,109 +1,149 @@
 ## What and why
 
-In our previous lesson on API Gateways, external clients entered cleanly through one gateway and reached `Order Service`. Now look inside our backend: `Order Service` needs data or actions from `Inventory Service`, `Payment Service`, and `Notification Service`.
+In the last lesson, the gateway brought requests to the right service. Now the order service has a customer who wants to pay. It must talk to the payment service.
 
-In a monolith, calling another module took `0.001 ms` inside JVM memory and never dropped packets. Across microservices, every arrow on your architecture diagram crosses a network cable—which adds latency, eats serialization CPU, and can time out or fail halfway through!
+In a monolith, this was one line: `paymentService.charge(order)`. It took almost no time and never got lost.
 
-What breaks if engineers treat remote calls like local Java method calls? Teams chain five synchronous REST calls together with no timeouts, turning one slow downstream service into a cascading outage across every screen. Choosing wisely between **synchronous HTTP/gRPC**, **declarative clients (`OpenFeign`, `RestClient`)**, and **asynchronous messaging (`Kafka`)** keeps distributed systems fast and resilient.
+Now the same call travels over a network. It can be slow, it can get lost, and the other side may be down. So before we write code, we must ask: **does the caller need an answer now?**
 
-## Synchronous (REST / gRPC) vs Asynchronous messaging
+> **In one minute:** If you need the answer now, call the other service directly and wait, but only for a short time. If the work can happen later, send a message and continue. Avoid long chains of services that wait for each other.
 
-Think of interacting with coworkers during a busy shift:
-- **Synchronous call (live phone call):** You dial `Payment Service` and stand idle holding the phone until she checks the card and answers `"Approved!"` or `"Declined!"`. Use when you **cannot proceed without an immediate answer right now** (such as taking payment at checkout or reading a live bank balance).
-- **Asynchronous message (sticky note / text message):** You drop `"Order #42 placed — send receipt"` into Kafka and move immediately to customer #43. `Notification Service` processes that event seconds later without delaying checkout.
+## Two ways to talk
 
-```mermaid
-flowchart LR
-    O["Order Service"] -->|"Synchronous REST/gRPC (waits for approval)"| P["Payment Service"]
-    O -->|"Async event (no wait)"| K[("Kafka Topic: orders")]
-    K --> N["Notification Service"]
-    K --> A["Analytics Service"]
-```
+### Call and wait
 
-When you *do* need a synchronous call between internal backend services, pick between two main protocols:
+This is called **synchronous**. It is like a phone call. You ask, and you hold the phone until you get an answer.
 
-| Protocol | Payload & Transport | Speed & Contract | Best Fit |
-| :--- | :--- | :--- | :--- |
-| **REST (JSON over HTTP/1.1 or HTTP/2)** | Human-readable text JSON | Moderate size (`5–10x` larger than binary); flexible JSON schemas | Public edge APIs, standard Spring Boot CRUD services, quick debugging |
-| **gRPC (Protobuf over HTTP/2)** | Compact binary Protocol Buffers (`2–5x` smaller) | Ultra-fast serialization; multiplexed HTTP/2 streams; strict `.proto` contract | High-throughput internal service-to-service calls, polyglot Java/Go/Python meshes |
+- **Example:** "Is this card valid?" The customer is waiting for the result.
+- **Good:** easy to understand. You know the result at once.
+- **Bad:** if the other side is slow, you are slow. If it is down, you have a problem.
 
-## Why long synchronous chains crush latency and availability
+### Send and continue
 
-Never forget the two mathematical traps of chaining synchronous calls (`Service A -> B -> C -> D -> E`):
+This is called **asynchronous**. It is like leaving a note on a colleague's desk. You continue with your own work.
 
-1. **Latency adds up:** Assume each hop averages `40 ms`. A chain of 5 synchronous hops adds `200 ms` on every request—and if `Service E`'s database slows to `2,000 ms`, every upstream caller (`D`, `C`, `B`, `A`, and the API Gateway) freezes for `2,000 ms`, exhausting Tomcat threads!
-2. **Availability multiplies down:** Assume each microservice hits **99% uptime (`0.99`)** independently. Calling 1 service synchronously gives `99%` availability. Chaining **5 required synchronous calls** drops combined availability to:
-
-`0.99 × 0.99 × 0.99 × 0.99 × 0.99 = 0.951 (95.1% uptime!)`
-
-At `95.1%`, your checkout endpoint suffers over **35 hours of broken windows per month**—even though every single team says *"Our service has 99% uptime!"*
-
-```mermaid
-sequenceDiagram
-    participant C as User
-    participant O as Order
-    participant P as Payment
-    participant L as Loyalty (slow 4s)
-    C->>O: POST /checkout
-    O->>P: Charge card (80 ms)
-    P-->>O: 200 Charged
-    O->>L: Add loyalty points (no timeout!)
-    Note over L: DB lock stalls Loyalty for 4,000 ms!
-    L-->>O: Late response...
-    Note over O,C: User & Order wait 4s+ even though payment succeeded!
-```
-
-Look closely at `Loyalty` in that diagram! Should earning loyalty points **synchronously block** checkout? No! Move non-critical side effects (`Loyalty`, `Email`, `Analytics`) onto Kafka so checkout stays shallow (`<= 1–2` critical sync hops) and ultra-reliable!
-
-## Timeouts and client styles: OpenFeign, RestClient, HTTP Interfaces
-
-Every synchronous network call **must configure explicit timeouts**—never wait forever when a downstream pod hangs silently! Set two separate bounds:
-- **Connect timeout** (for example, `500 ms` to `1,000 ms`): how long to wait to open the TCP handshake with the target server.
-- **Read / response timeout** (for example, `2,000 ms` to `3,000 ms`): how long to wait for the server to return bytes once connected.
+- **Example:** "Order 42 was created. Please send an email."
+- **Good:** the other side can be slow, or even down for a while.
+- **Bad:** you do not know the result immediately. This is the message queue you know from Stage 2.
 
 ```mermaid
 flowchart TD
-    Caller["OrderService calls PaymentClient"] --> TCP{"TCP Connect <= 1s?"}
-    TCP -->|"No"| FailFast["Fail Fast (free Tomcat thread)"]
-    TCP -->|"Yes"| Wait{"Response <= 3s?"}
-    Wait -->|"No"| FailFast
-    Wait -->|"Yes"| Ok["Return PaymentResponse"]
+    A{"Does the user need the answer now?"}
+    A -->|"Yes"| B["Call and wait: REST or gRPC"]
+    A -->|"No"| C["Send a message: Kafka"]
+    B --> D["Check a card, check the stock"]
+    C --> E["Send emails, count sales, give points"]
 ```
 
-This flow shows why both timers matter: connect timeout stops dead-host hangs quickly, while read timeout prevents frozen downstream databases from tying up threads.
+Most real checkouts use both. Payment is a call. Emails, points and reports are messages.
 
-Note also how Spring Boot offers three client flavors today:
-1. **Spring Cloud OpenFeign (`@FeignClient`):** Popular declarative interface style (`PaymentResponse charge(ChargeReq req)`), integrates cleanly with Spring Cloud LoadBalancer and Resilience4j circuit breakers. Catch: OpenFeign is entering maintenance-priority/feature-complete status in newer Spring Cloud releases in favor of built-in Spring HTTP Interfaces (`@HttpExchange`)!
-2. **Spring 6+ HTTP Interfaces (`@HttpExchange`):** Native built-in declarative Java interface in Spring Framework 6 / Spring Boot 3+ backed by `RestClient` or `WebClient`, requiring zero external Netflix/OpenFeign dependency!
-3. **`RestClient` / `WebClient`:** Direct fluent builder style when you need fine-grained per-call control, streaming, or custom retries.
+## Why long chains are dangerous
+
+Suppose one click causes this: Order → Payment → Fraud check → Customer → Address. Each service waits for the next.
+
+### The time adds up
+
+If each step takes 40 ms, five steps take `5 × 40 = 200 ms`. If one of them has a bad day, the user waits for all of it.
+
+### The failures multiply
+
+Suppose each service works 99% of the time. That sounds good. But all five must work **at the same moment**:
+
+`0.99 × 0.99 × 0.99 × 0.99 × 0.99 = 0.951`
+
+So about **5 of every 100** requests fail, even though every single service is "99% fine".
+
+```mermaid
+flowchart TD
+    A["1 service: 99% succeed"] --> B["2 in a chain: 98%"]
+    B --> C["5 in a chain: 95%"]
+    C --> D["10 in a chain: 90%"]
+```
+
+Think of a chain of people passing a bucket of water. The more people there are, the more chances to drop it.
+
+### How to shorten a chain
+
+1. **Send a message** for everything that can wait.
+2. **Call at the same time.** If the order service needs stock and address, and they do not depend on each other, ask both at once.
+3. **Keep a small copy.** The order service can store the delivery address inside the order. Then it does not have to ask later.
+4. **Ask whether the services should be one.** If two services always need each other, they may belong together.
+
+## Never wait forever
+
+Every call needs a time limit, called a **timeout**. There are two:
+
+| Timeout | It limits | Example |
+| :--- | :--- | :--- |
+| **Connect** | Waiting for the other side to pick up the phone | 1 second |
+| **Read** | Waiting for the answer after they picked up | 2 to 3 seconds |
+
+**What breaks without a timeout?** Suppose payments hang and never answer. Each order request keeps one Tomcat thread waiting. After 200 requests, all 200 threads are stuck. Now the order service cannot even show a simple page. One sick service has made another one sick.
+
+The next stage has a whole lesson about this.
+
+### A timeout does not mean "it failed"
+
+You ask the payment service to charge ₹500. After 3 seconds, there is no answer. Was the customer charged?
+
+**You do not know.** Maybe the request never arrived. Maybe the money was taken, and only the answer was late.
+
+So before you try again, send an **idempotency key**, which you know from the API Design lesson. Then a second attempt cannot charge twice.
+
+## REST or gRPC?
+
+Both are for "call and wait".
+
+| | REST with JSON | gRPC |
+| :--- | :--- | :--- |
+| Format | Text that people can read | Small binary messages |
+| Speed | Good | Usually faster |
+| Try it out | Easy, even in the browser | Needs special tools |
+| Rules for messages | Optional | Fixed in a shared file |
+| Best for | Most services | Very many calls between services |
+
+Start with REST. Consider gRPC when you have measured that the calls themselves are too slow.
 
 ## Spring Boot connection
 
-Let's examine both the **OpenFeign** style (widely used in existing Spring Boot codebases) and Spring Boot 3's **timeout configuration**.
+You could build each request by hand. But Spring can do it for you: you write an **interface**, and Spring writes the HTTP code. This is called a **declarative client**.
 
-First, **OpenFeign** (`spring-cloud-starter-openfeign`):
+### OpenFeign
+
+Add `spring-cloud-starter-openfeign` and put `@EnableFeignClients` on your main class. Then:
 
 ```java
-@SpringBootApplication
-@EnableFeignClients
-public class OrderServiceApplication {
-    public static void main(String[] args) {
-        SpringApplication.run(OrderServiceApplication.class, args);
+@FeignClient(name = "payment-service", url = "${payment.base-url}")
+public interface PaymentClient {
+
+    @PostMapping("/payments")
+    PaymentResult charge(@RequestHeader("Idempotency-Key") String key,
+                         @RequestBody PaymentRequest request);
+}
+```
+
+You never write the class. Use it like any other bean:
+
+```java
+@Service
+public class CheckoutService {
+
+    private final PaymentClient payments;
+
+    public CheckoutService(PaymentClient payments) {
+        this.payments = payments;
+    }
+
+    public PaymentResult pay(Order order) {
+        return payments.charge("order-" + order.getId(),
+                new PaymentRequest(order.getId(), order.getTotal()));
     }
 }
 ```
 
-```java
-// Looks like a local Java interface, yet triggers a real HTTP POST over the network!
-@FeignClient(name = "payment-service", path = "/payments")
-public interface PaymentClient {
+`payments.charge(...)` **looks** like a normal method call. It is not. It is a network call that can be slow or fail.
 
-    @PostMapping("/charge")
-    PaymentResponse charge(@RequestBody ChargeRequest request);
-}
-```
-
-Mandatory timeout properties in `application.yml`:
+Set the time limits yourself:
 
 ```yaml
 spring:
@@ -116,92 +156,140 @@ spring:
             readTimeout: 3000
 ```
 
-Line by line:
-- `@EnableFeignClients` scans for `@FeignClient` interfaces and creates dynamic proxy beans at startup.
-- `name = "payment-service"` resolves via Kubernetes DNS or Spring Cloud LoadBalancer (combine with `url` if using fixed/K8s hostnames cleanly).
-- `connectTimeout: 1000` (`1s`) fails fast if the TCP port does not accept connections (say, a dead VM).
-- `readTimeout: 3000` (`3s`) cancels waiting and throws `FeignException` / `RetryableException` if `Payment Service` stalls past 3 seconds, protecting your `Order Service` Tomcat threads from piling up!
+The default read timeout in OpenFeign is 60 seconds, which is far too long for a user who is waiting.
 
-Second, remember the clean native Spring Boot 3+ alternative (`RestClient` + `@HttpExchange`) when starting greenfield Spring Boot 3.2+ projects without extra Spring Cloud Feign dependencies:
+### Spring's own version
+
+Newer Spring versions can do the same without OpenFeign:
 
 ```java
-// Native Spring Framework 6+ declarative client backed by RestClient (zero OpenFeign dep):
-public interface InventoryHttpClient {
-    @GetExchange("/inventory/{sku}")
-    StockDto checkStock(@PathVariable String sku);
+public interface StockClient {
+
+    @GetExchange("/stock/{sku}")
+    StockDto find(@PathVariable String sku);
 }
 ```
 
-Always confirm your exact Spring Boot / Spring Cloud release train in `pom.xml` before choosing between OpenFeign and Spring's `@HttpExchange` interfaces.
+```java
+@Bean
+StockClient stockClient(RestClient.Builder builder,
+                        @Value("${stock.base-url}") String baseUrl) {
+    SimpleClientHttpRequestFactory http = new SimpleClientHttpRequestFactory();
+    http.setConnectTimeout(Duration.ofSeconds(1));
+    http.setReadTimeout(Duration.ofSeconds(3));
+
+    RestClient client = builder.baseUrl(baseUrl).requestFactory(http).build();
+    return HttpServiceProxyFactory
+            .builderFor(RestClientAdapter.create(client))
+            .build()
+            .createClient(StockClient.class);
+}
+```
+
+**Which one?** OpenFeign is very common in existing projects, so you should know it. Its team now recommends Spring's own version for new projects.
 
 ## Real-world example
 
-- **E-commerce checkout split:** An online checkout synchronously verifies card payment via REST/gRPC (`POST /payments/charge` with a `3-second` read timeout and `Idempotency-Key`) because the shopper expects an instant pass or decline screen. Once payment settles, checkout drops `OrderPlaced` into Kafka so email receipts, SMS updates, invoice PDFs, and loyalty rewards run asynchronously without slowing or jeopardizing checkout uptime.
-- **High-throughput internal microservices (gRPC):** Engineering teams at Google, Uber, and Netflix run high-QPS internal backend RPCs over **gRPC + Protocol Buffers** so compact binary payloads and HTTP/2 multiplexing keep CPU and serialization latency low across polyglot Java/Go services.
+Here is an illustrative checkout. The first version calls everything and waits:
+
+| Step | Time |
+| :--- | :--- |
+| Payment | 300 ms |
+| Stock | 50 ms |
+| Email | 400 ms |
+| Loyalty points | 100 ms |
+| Report | 150 ms |
+| **Total** | **1,000 ms** |
+
+If the points service is down, nobody can buy anything. That is absurd.
+
+In the second version, the team asks one question for each step: "Must the customer wait for this?" Only payment and stock remain:
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant O as Order service
+    participant S as Stock
+    participant P as Payment
+    participant K as Kafka
+    U->>O: Buy
+    O->>S: Reserve one
+    S-->>O: OK
+    O->>P: Charge 500
+    P-->>O: Paid
+    O->>K: Order 42 was paid
+    O-->>U: Thank you
+    Note over K: Email, points and report follow later
+```
+
+Now it takes about 350 ms. If the points service is down, the customer does not notice, and the points arrive later.
 
 ## Trade-offs
 
-| Communication Style | Advantages | Disadvantages | When to choose |
-| :--- | :--- | :--- | :--- |
-| **Sync REST (OpenFeign / RestClient)** | Easy to read, debug with curl/logs, instant success/error answer | Caller blocks; cascades failures across long chains; requires timeouts + circuit breakers | Queries needing immediate data (`GET /user`), payment authorization |
-| **Sync gRPC (Protobuf)** | Fast binary serialization; strict typed schema; HTTP/2 streaming | Harder to inspect manually in browser; extra `.proto` build codegen | High-QPS internal service calls (`10k+ req/s`), polyglot backends |
-| **Async Messaging (Kafka / RabbitMQ)** | Decouples availability & spikes; zero caller wait; replayable | Eventual consistency; needs outbox, idempotency, DLT monitoring | Emails, analytics, loyalty points, notifications, saga steps |
+| | Call and wait | Send a message |
+| :--- | :--- | :--- |
+| Answer | Immediately | Later, or never |
+| If the other side is down | You have a problem | The message waits |
+| Easy to follow | Yes | Harder |
+| Extra system | No | A broker such as Kafka |
+| Data | Up to date | May be a little behind |
 
 ## Confusion trap
 
-### Mistake 1: Treating a `@FeignClient` interface like a local Java method
-**Wrong idea:** "`paymentClient.charge(req)` is just calling an interface like `paymentService.charge(req)` in a monolith, so it either works fast or throws an unchecked validation bug."
-**Correct idea:** That single line serializes JSON, traverses TCP switches, hits a remote server, and waits for bytes back. It can stall for 30 seconds, time out *after* the remote DB already charged the card, or fail with `503 Service Unavailable`. Always configure timeouts and pass idempotency keys!
+### Mistake 1: "A Feign method is like a normal method"
+**Wrong idea:** It is only a method call, so calling it in a loop is fine.
+**Correct idea:** Each call goes over the network. A loop with 100 items makes 100 calls. Ask for all 100 in one request instead.
 
-### Mistake 2: Leaving HTTP client timeouts at "infinite" default
-**Wrong idea:** "Let's omit `connectTimeout` and `readTimeout` so slow networks never fail prematurely."
-**Correct idea:** Infinite timeouts mean 500 stuck requests pin all 500 Tomcat worker threads indefinitely—completely crashing `Order Service` even for endpoints that do not touch the slow dependency!
+### Mistake 2: "The timeout happened, so nothing was charged"
+**Wrong idea:** No answer means no action.
+**Correct idea:** The work may be finished. Use an idempotency key before you try again.
 
-### Mistake 3: Chaining 5+ synchronous microservices for one user click
-**Wrong idea:** "Clean microservices means `Gateway -> Order -> Pricing -> Discount -> Tax -> Loyalty -> Inventory` all synchronously via REST."
-**Correct idea:** Latency sums and availability multiplies downward (`0.99^5 = 95.1%`). Keep synchronous paths shallow (ideally `<= 2` hops), push non-critical side effects to Kafka, or cache read-heavy reference data locally.
+### Mistake 3: "Messages are always better"
+**Wrong idea:** Make everything asynchronous.
+**Correct idea:** If the user needs the result now, a message only makes it more complicated.
 
 ## Interview tip
 
-If asked: **"In your microservices diagram, why are some arrows REST/gRPC and other arrows Kafka?"**
+**Question:** "How should your services talk to each other?"
 
-Give the exact rule-of-thumb rule from our notes:
-> For every arrow on a diagram, state clearly whether it is **synchronous** or **asynchronous** and why. I keep a call **synchronous** (REST or gRPC with strict `1s` connect and `3s` read timeouts) only when the user cannot proceed without an immediate answer—such as authorizing payment or rejecting out-of-stock seats. I make everything else **asynchronous** over Kafka—like emails, notifications, loyalty updates, and analytics—so latency does not add up and one non-critical service failing never drags down core checkout availability.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"What happens if you call `Payment` synchronously and hit a read timeout after 3 seconds?"* Explain you do **not** know whether Payment succeeded before dying—so retry safely ONLY with an `Idempotency-Key` (connecting back to Stage 2!).
+> It depends on whether the caller needs an answer now. For a payment, I would use a direct REST call with short timeouts and an idempotency key. For emails, points and reports, I would publish an event to Kafka, so checkout does not depend on them. I would avoid long chains of waiting calls. The delays add up, and the failures multiply: five services at 99% give only about 95%.
+
+**Follow-up questions:**
+
+- "Payment timed out. What do you do?" I do not know the result. I ask for the status, or try again with the same key.
+- "When would you use gRPC?" For very many internal calls, when measuring shows that REST is too slow.
+- "How do you avoid 100 calls in a loop?" Offer an endpoint that takes many IDs at once.
 
 ## Key takeaways
 
-1. Microservice calls cross unreliable networks (`5–50 ms`), never fast in-memory method invocations (`0.001 ms`).
-2. Use **synchronous** REST or gRPC when the caller needs an immediate answer right now; use **asynchronous** queues/events whenever work can finish moments later.
-3. Chained synchronous calls **add latency** and **multiply unavailability** (`0.99^5 = 95.1%`), making deep sync chains fragile.
-4. **Every remote HTTP/gRPC call MUST set explicit connect and read timeouts** (`~1s` connect, `~2–3s` read) to prevent thread exhaustion.
-5. **OpenFeign (`@FeignClient`)** creates clean declarative clients in Spring Boot (and Spring Boot 3+ also builds in **`@HttpExchange`** + `RestClient`).
-6. Treat a `@FeignClient` interface with caution—unlike local Java methods, remote calls suffer network timeouts, serialization overhead, and partial uncertainty.
-7. Internal high-QPS polyglot paths often upgrade from JSON REST to binary **gRPC + Protocol Buffers** over HTTP/2.
-8. Pair synchronous write retries with **`Idempotency-Key`** headers so timed-out retries never double-charge customers.
+1. **Synchronous** means call and wait. **Asynchronous** means send and continue.
+2. Ask one question: does the user need the answer **now**?
+3. In a chain, delays add up and failures multiply.
+4. Five services at 99% give about 95% together.
+5. Set a **connect** and a **read** timeout for every call.
+6. After a timeout, you do not know what happened. Use an idempotency key.
+7. **OpenFeign** and Spring's HTTP interfaces turn an interface into a network client.
+8. A client method looks local, but it is a network call.
 
 ## Quick check
 
-### What must every remote synchronous service call configure?
-Explicit **connect** and **read/response timeouts** (never infinite wait) so a hanging downstream dependency cannot freeze all caller request threads.
+### Should "send a receipt by email" be a call or a message?
+A message. The customer does not need to wait for it.
 
-### When should you prefer asynchronous messaging over synchronous REST/OpenFeign?
-Whenever the caller does **not** need the result immediately to continue—such as sending confirmation emails, updating loyalty points, generating PDFs, or feeding analytics pipelines.
+### Four services in a chain each work 99% of the time. How often do all of them work?
+`0.99 × 0.99 × 0.99 × 0.99`, which is about 96%.
 
-### Why is treating a `@FeignClient` like a local Java method dangerous?
-A `@FeignClient` hides network TCP hops behind a clean Java interface; unlike a local call, it can stall for seconds, fail with network timeouts *after* the remote side already executed, or cascade failures upward.
+### What is the difference between a connect timeout and a read timeout?
+Connect limits the time to reach the other side. Read limits the time to wait for its answer.
 
-### What happens to availability across a chain of 4 synchronous services each with 99% uptime?
-Availability multiplies downward (`0.99^4 ≈ 96.06%`), meaning far more total downtime than any single team's 99% SLA suggests.
+### A payment call timed out. Was the customer charged?
+You cannot know. Check the status, or repeat the request with the same idempotency key.
 
-### Why might teams pick gRPC over JSON REST for internal service-to-service communication?
-gRPC sends compact binary Protocol Buffers over multiplexed HTTP/2 streams with strict typed `.proto` contracts, reducing CPU serialization cost and bandwidth on high-QPS internal paths.
-
-### What built-in Spring Boot 3 alternative replaces simple OpenFeign interfaces without Spring Cloud OpenFeign?
-Spring's native **`@HttpExchange`** HTTP Interfaces backed by **`RestClient`** (or `WebClient`).
+### Why is a Feign call inside a loop a bad idea?
+Every round makes a network call. 100 items mean 100 calls. Send them together instead.
 
 ## Next
 
-Next: **Config Server** — as our microservices grow (`API Gateway`, `Order`, `Payment`, `Inventory`), every service carries timeouts, Kafka broker URLs, feature flags, and database credentials across dev, staging, and prod. How do we manage all that configuration centrally without editing 10 repositories or leaking secrets into Git?
+**Config Server.** We now have many services, and each needs settings: addresses, time limits and passwords. Next, you will learn how to manage them without editing 20 files.

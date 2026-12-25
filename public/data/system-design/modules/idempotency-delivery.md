@@ -1,241 +1,282 @@
 ## What and why
 
-In our previous lesson on Consistency Models, we saw how storage systems promise whether readers see strong, read-your-writes, or eventual updates. Now step back to our **Message Queues and Kafka** pipeline and our API endpoints sitting behind load balancers.
+In the Message Queues lesson, we said something worrying: **the same message can arrive twice.** If the message is "add ₹100 to this wallet", then twice means ₹200.
 
-Suppose Kafka delivers event `evt-991` (`Credit ₹500 to Wallet #42`) to a Spring Boot worker. Watch what happens in the exact 2 milliseconds between finishing work and confirming it:
+Why would that happen? Because of one small gap:
 
-1. Worker reads `evt-991` from Partition 0 (offset `500`).
-2. Worker adds `₹500` to Wallet `#42` in MySQL and commits (`Balance: ₹1,000 -> ₹1,500`).
-3. Worker sends `Ack / Commit offset 500` toward Kafka—and **crashes or hits a network timeout right before the ack reaches the broker**.
-4. Kafka assumes `evt-991` never finished, assigns Partition 0 to a healthy worker, and delivers `evt-991` **a second time**.
-5. The second worker blindly runs `+₹500` again (`Balance: ₹1,500 -> ₹2,000`).
+1. The worker reads the message.
+2. It adds ₹100 to the wallet.
+3. The worker crashes **before** it can say "done".
+4. The broker thinks the message was never handled, so it sends it again.
 
-The customer just got free `₹500` out of thin air! The same bug happens over HTTP when a mobile user taps **Pay Now** on shaky train Wi-Fi, times out waiting for `200 OK`, and retries the exact same `POST /payments` call twice.
+> **In one minute:** Messages can get lost or arrive twice. Losing them is usually worse, so most systems accept duplicates. Your job is to make sure that handling the same message twice has the same result as handling it once.
 
-What breaks if we do not handle this? Either you ack early and **silently lose** payments on crashes, or you retry and **double-charge or double-credit** users. Because networks cannot guarantee a packet arrives cleanly once without retries, distributed systems solve this with **at-least-once delivery paired with idempotent consumers**.
+You already met this idea in the API Design lesson, with payments and lift buttons. Now we use it for messages.
 
-## The three delivery guarantees step by step
+## Three ways to deliver
 
-Think of mailing an important contract by courier:
+Think of sending a letter.
 
-- **At-most-once ("fire and forget"):** You drop the letter in a mailbox without tracking. If the truck catches fire, the letter disappears forever—it is never delivered twice, yet it **may be lost**. In code, this happens if a consumer commits offset `500` *before* updating MySQL (or sets producer `retries = 0`). Use only for loss-tolerant data like high-volume click telemetry or debug metrics.
-- **At-least-once (the practical default):** You request delivery confirmation; if no receipt comes back in 10 seconds, you resend a copy. The message is **never lost**, yet the receiver **may get duplicates** if your receipt gets lost on the return trip. Used by nearly every payment, order, and notification queue.
-- **Exactly-once:** Every message affects state *as if* processed once—neither lost nor duplicated. Crucial nuance: true end-to-end "exactly once" across the open internet is mathematically impossible because of the **Two Generals' Problem** (no final ack can itself be 100% acknowledged). Kafka's `"exactly-once semantics" (EOS)` only works **inside closed Kafka-to-Kafka boundaries** (reading one Kafka topic, writing another Kafka topic + committing consumer offsets inside one Kafka transaction). It **cannot** wrap an external REST API, an SMTP email server, or a separate MySQL commit!
+| Way | Like this | Result |
+| :--- | :--- | :--- |
+| **At most once** | Drop it in the postbox and forget it | It may get lost. Never arrives twice |
+| **At least once** | If nobody confirms it, send it again | Never lost. May arrive twice |
+| **Exactly once** | It arrives one time, always | What everybody wants |
 
-```mermaid
-sequenceDiagram
-    participant K as Kafka Broker
-    participant W1 as Worker 1 (crashes)
-    participant DB as MySQL Wallet DB
-    participant W2 as Worker 2
-    K->>W1: Deliver evt-991 (offset 500)
-    W1->>DB: Credit +500 (COMMITTED!)
-    Note over W1: Crashes before committing offset 500
-    K->>W2: Redeliver evt-991 (at-least-once)
-    W2->>DB: Needs idempotency check to avoid +500 again!
-```
+- **At most once** is fine for things like temperature readings every second. Losing one does not matter.
+- **At least once** is the usual choice for important work.
+- **Exactly once** is not something a network can promise by itself. We get the same **effect** by combining "at least once" with code that ignores duplicates.
 
-Look closely at that third step. Once `DB` committed `+500` and `W1` vanished before telling `K`, **no broker setting on earth** can undo `DB` without looking inside `DB` itself. That is why ack timing alone cannot prevent duplicates.
+### Why can a network not promise it?
 
-## Why ack timing alone fails: ack-before vs ack-after
+You send a message and get no reply. Two things may have happened:
 
-Let's test both naive ack timings with small numbers (`1,000` events/sec):
+- The message was lost.
+- The message arrived, and only the **reply** was lost.
 
-1. **Naive Option A — Ack before processing:** Worker reads `evt-991`, immediately commits offset `500`, then starts crediting MySQL. If the container gets OOM-killed 5 ms later, MySQL never updated, yet Kafka thinks offset `500` is done forever. **Result: silent data loss.**
-2. **Naive Option B — Ack after processing:** Worker reads `evt-991`, credits MySQL, then commits offset `500`. Zero data loss—until a crash hits between MySQL commit and Kafka commit. **Result: duplicate execution on redelivery.**
+From your side, both look exactly the same. If you send it again, it may arrive twice. If you do not, it may never arrive.
 
-Because losing orders or money is unacceptable, **Option B (`at-least-once`) wins**—and the consumer makes duplicate runs harmless via **idempotency**.
+## When should the worker say "done"?
 
-## Idempotent consumers and HTTP idempotency keys
+Saying "done" is called an **acknowledgement**, or **ack**. In Kafka, it means saving the offset. There are two possible moments.
 
-In math and APIs, an operation is **idempotent** if running it 1 time or 10 times produces the exact same end state: `f(f(x)) = f(x)`. Pressing an elevator call button is idempotent (pressing 5 times still calls the elevator once); toggling a light switch is *not* idempotent.
+### Ack first, then work
 
-How do we turn a non-idempotent wallet credit (`balance = balance + 500`) into an idempotent consumer?
+1. "Done!"
+2. The worker crashes.
+3. The work was never done, and nobody will try again. **The message is lost.**
 
-Give every event a unique **`event_id`** (such as UUID `evt-991`) created once by the producer, and store processed IDs in a **`processed_events`** table with a **UNIQUE / PRIMARY KEY constraint on `event_id` inside the EXACT SAME `@Transactional` database commit as the business change**.
+### Work first, then ack
+
+1. Add ₹100 to the wallet.
+2. The worker crashes.
+3. The broker sends the message again, and another ₹100 is added. **The work is done twice.**
 
 ```mermaid
 flowchart TD
-    In["Event evt-991 arrives"] --> Tx["Start @Transactional DB Transaction"]
-    Tx --> Check{"INSERT event_id into processed_events"}
-    Check -->|"Duplicate Key Error"| Skip["Rollback or Skip work"]
-    Skip --> Ack1["Commit Kafka offset (safe duplicate)"]
-    Check -->|"Inserted cleanly"| Work["Update wallet +500"]
-    Work --> Commit["Commit DB Transaction"]
-    Commit --> Ack2["Commit Kafka offset"]
+    A["Crash in the middle"] --> B{"When did you say done?"}
+    B -->|"Before the work"| C["The work is lost"]
+    B -->|"After the work"| D["The work is done twice"]
+    D --> E["We can fix this one"]
 ```
 
-Why must `processed_events` and the wallet update share the **same local database transaction**? Imagine checking Redis instead of MySQL: if MySQL commits `+500` and your app crashes before marking Redis, duplicates still slip through! Putting `processed_events` in the same ACID database makes "credit wallet + record `event_id`" all-or-nothing.
+We cannot repair work that nobody remembers. But we can notice a duplicate. So the rule is: **do the work first, say "done" after it, and handle duplicates.**
 
-The same principle protects **REST APIs** (like Stripe or Razorpay payment endpoints) against client retries on shaky mobile networks:
+## The fix: remember what you have done
 
-1. The mobile app generates a UUID `Idempotency-Key: pay-8821-abc` **before** sending `POST /payments` (and reuses that exact same key on automatic retries).
-2. The server looks up `Idempotency-Key` in an `idempotency_keys` table:
-   - First time seeing `pay-8821-abc`? Lock the key (`IN_PROGRESS`), charge once, store the JSON response (`COMPLETED`), and return `201 Created`.
-   - Seen again while `COMPLETED`? Skip charging and immediately return the stored `201 Created` body!
+Give every message a unique ID. Keep a list of the IDs you have handled. Before doing any work, look at the list.
+
+Think of a guest list at a wedding. When a guest arrives, their name is ticked. If the same name comes again, you know that they are already inside.
+
+The table is very small:
+
+```sql
+CREATE TABLE processed_events (
+    event_id     VARCHAR(64) PRIMARY KEY,
+    processed_at TIMESTAMP NOT NULL
+);
+```
+
+And the steps are:
+
+1. Start a database transaction.
+2. Try to insert the message's ID.
+3. **If it is already there**, stop. Nothing more to do.
+4. If it is new, add ₹100 to the wallet.
+5. Commit the transaction.
+6. Tell the broker "done".
 
 ```mermaid
-stateDiagram-v2
-    [*] --> NewKey: POST /payments with Idempotency-Key
-    NewKey --> InProgress: Lock key in DB
-    InProgress --> Completed: Charge succeeds & save response
-    Completed --> Completed: Duplicate retry -> return saved JSON
-    InProgress --> Failed: Payment gateway declined -> unlock or save failure
+sequenceDiagram
+    participant K as Kafka
+    participant W as Worker
+    participant D as MySQL
+    K->>W: evt-991: add 100
+    W->>D: Save evt-991 and add 100
+    Note over W: Crash before saying done
+    K->>W: evt-991 again
+    W->>D: Save evt-991
+    D-->>W: Already there
+    W->>K: Done
 ```
 
-Also watch out for **natural uniqueness vs synthetic IDs**: if inserting `orders (order_number UNIQUE)`, a `UNIQUE` constraint on `order_number` gives free idempotency without a separate table. When updates add or subtract numbers (`balance += 500`), a `processed_events` table (or an explicit `ledger_entries (transaction_id UNIQUE)`) is essential.
+The wallet gets ₹100 only once.
+
+### Both changes must be in one transaction
+
+This is the most important detail. Suppose you save the ID first and add the money later, in a separate step. If the worker crashes in between, the ID is on the list, but the money was never added. The second attempt says "already done". **The money is lost.**
+
+With one transaction, either both changes are saved, or neither is.
+
+This is why keeping the list in **Redis** while the wallet is in **MySQL** is risky. One transaction cannot cover both.
+
+## Some work is safe already
+
+Not every message needs a list. Look at what the message asks for:
+
+| Message | Safe to repeat? | Why |
+| :--- | :--- | :--- |
+| "Set the status to SHIPPED" | Yes | Doing it twice gives the same result |
+| "Delete cart 7" | Yes | It is already gone |
+| "Create order ORD-42" | Yes, with a unique rule on the number | The second insert is refused |
+| "Add ₹100" | **No** | Twice gives ₹200 |
+| "Send an email" | **No** | The customer gets two |
+
+If you can, design messages that set a value instead of changing it. "The balance is now ₹600" is safer than "add ₹100". But then the messages must arrive in the right order.
+
+```mermaid
+flowchart TD
+    A{"Does doing it twice change the result?"}
+    A -->|"No"| B["Nothing more to do"]
+    A -->|"Yes"| C{"Is the change in your database?"}
+    C -->|"Yes"| D["Save the event ID in the same transaction"]
+    C -->|"No, it calls another company"| E["Send them an idempotency key"]
+```
+
+### What about calls to other companies?
+
+Your transaction cannot undo an email or a payment at another company. Here you have two options:
+
+- **Payments:** send an idempotency key, so the other company can ignore the second call.
+- **Emails:** save "email sent" in your database. A crash at the wrong moment may still cause one duplicate. For a receipt, that is acceptable.
 
 ## Spring Boot connection
 
-Let's wire a complete idempotent Kafka consumer in Spring Boot using JPA and `@Transactional`.
+First, tell Spring to save the offset only when you say so:
 
-First, the deduplication entity mapped to a table with a `UNIQUE` constraint:
-
-```java
-@Entity
-@Table(name = "processed_events")
-public class ProcessedEvent {
-
-    @Id
-    @Column(name = "event_id", nullable = false, updatable = false)
-    private String eventId;
-
-    @Column(nullable = false)
-    private Instant processedAt;
-
-    protected ProcessedEvent() {}
-
-    public ProcessedEvent(String eventId, Instant processedAt) {
-        this.eventId = eventId;
-        this.processedAt = processedAt;
-    }
-}
+```properties
+spring.kafka.consumer.enable-auto-commit=false
+spring.kafka.listener.ack-mode=manual
 ```
 
-Next, the transactional wallet service and Kafka listener:
+The service does the work and saves the ID in **one** transaction:
 
 ```java
 @Service
-public class WalletCreditService {
+public class WalletService {
 
-    private final ProcessedEventRepository processedRepo;
-    private final WalletRepository walletRepo;
+    private final ProcessedEventRepository processed;
+    private final WalletRepository wallets;
 
-    public WalletCreditService(
-            ProcessedEventRepository processedRepo,
-            WalletRepository walletRepo) {
-        this.processedRepo = processedRepo;
-        this.walletRepo = walletRepo;
+    public WalletService(ProcessedEventRepository processed, WalletRepository wallets) {
+        this.processed = processed;
+        this.wallets = wallets;
     }
 
     @Transactional
-    public void applyCreditOnce(WalletCreditEvent event) {
-        // Insert first (or check inside transaction); unique PK rejects duplicates atomically.
-        int inserted = processedRepo.insertIgnore(event.eventId(), Instant.now());
+    public void addMoneyOnce(MoneyAdded event) {
+        int inserted = processed.insertIfNew(event.eventId());
         if (inserted == 0) {
-            // Already processed earlier: exit cleanly without touching wallet!
-            return;
+            return;   // We have handled this event before
         }
-        walletRepo.addBalance(event.walletId(), event.amount());
+        wallets.addMoney(event.walletId(), event.amount());
     }
 }
 ```
+
+The repository uses a MySQL command that skips duplicates instead of failing:
 
 ```java
-@Component
-public class WalletKafkaListener {
+@Modifying
+@Query(value = "INSERT IGNORE INTO processed_events (event_id, processed_at) "
+             + "VALUES (:id, NOW())", nativeQuery = true)
+int insertIfNew(@Param("id") String id);
+```
 
-    private final WalletCreditService creditService;
+It returns 1 if the ID was new, and 0 if it was already there.
 
-    public WalletKafkaListener(WalletCreditService creditService) {
-        this.creditService = creditService;
-    }
+The listener says "done" only after the transaction has finished:
 
-    @KafkaListener(topics = "wallet-credits", groupId = "wallet-workers")
-    public void onMessage(WalletCreditEvent event, Acknowledgment ack) {
-        creditService.applyCreditOnce(event);
-        // Acknowledge ONLY after DB transaction commits safely.
-        ack.acknowledge();
-    }
+```java
+@KafkaListener(topics = "wallet-events", groupId = "wallet-workers")
+public void onEvent(MoneyAdded event, Acknowledgment ack) {
+    walletService.addMoneyOnce(event);
+    ack.acknowledge();
 }
 ```
 
-Line by line:
-- `ProcessedEvent` stores `eventId` as the primary key (`@Id`), guaranteeing database-level uniqueness even if two threads race concurrently.
-- `insertIgnore(...)` runs a native `INSERT IGNORE INTO processed_events ...` (MySQL) or `ON CONFLICT DO NOTHING` (PostgreSQL). Returning `0` rows affected proves another run already committed that `eventId`.
-- `@Transactional` wraps both the `processed_events` insert and `walletRepo.addBalance(...)` together: either both commit or both roll back.
-- `ack.acknowledge()` fires only after `applyCreditOnce` commits, ensuring `at-least-once` safety with manual ack (`AckMode.MANUAL_IMMEDIATE`).
+If `addMoneyOnce` fails, `acknowledge` is never called, so the message will be tried again.
+
+**Keep the table small.** Delete old rows after some time, but keep them longer than a message could possibly come back. If Kafka keeps messages for 7 days, keep the IDs for longer than that, for example 14 days.
 
 ## Real-world example
 
-Payment platforms such as **Stripe** publicly document the `Idempotency-Key` HTTP header pattern so merchants retrying timed-out `POST /v1/charges` requests over flaky networks never accidentally bill a shopper twice. Stripe caches the response status and body tied to that key (commonly expiring keys after 24 hours).
+**Stripe's** public documentation describes the same idea for its API. The caller sends an `Idempotency-Key`. If the same key arrives again, Stripe returns the first result instead of charging again.
 
-In an **illustrative design** for a digital wallet service processing **2,000 top-ups/sec**, a Kafka consumer reads `WalletTopUpEvent` records and writes both a ledger row (`transaction_id UNIQUE`) and `processed_events` inside one MySQL transaction before committing offsets. Even during rolling Kubernetes deployments where pods get restarted mid-batch and Kafka redelivers the last 50 messages, duplicate `transaction_id` inserts affect `0` rows, guaranteeing every wallet receives its top-up **at most and at least once in effect**.
+In an illustrative wallet app, all three layers work together:
+
+1. The **phone** sends a key, so that pressing "Pay" twice is safe.
+2. The **worker** keeps a list of event IDs, so that a repeated message is safe.
+3. The **payment company** gets a key too, so that a repeated call is safe.
+
+Each layer protects one step. If one is missing, duplicates can get in there.
 
 ## Trade-offs
 
-| Aspect | Impact |
-| :--- | :--- |
-| Advantages | Prevents silent data loss AND duplicate charges/credits; works cleanly with standard databases and Kafka without fragile 2PC |
-| Disadvantages | Adds 1 extra DB insert/check per event; `processed_events` table grows over time and needs periodic pruning (TTL cleanup jobs) |
-| Alternatives | At-most-once (skip retries/dedup — acceptable only for loss-tolerant logs/metrics); Kafka EOS (only works inside Kafka-to-Kafka streams) |
-| When to choose | Use **at-least-once + idempotent consumers** for virtually all payments, orders, inventory, and wallet events |
+| Way | Good | Bad | Use it for |
+| :--- | :--- | :--- | :--- |
+| At most once | Fast and easy | Can lose messages | Sensor readings, page views |
+| At least once | Nothing gets lost | Duplicates | Most work, if repeating is safe |
+| At least once, plus a list of IDs | The effect happens once | An extra table and an extra write | Money, stock, points |
+
+**What does it cost?** One extra insert per message, and a table that you must clean up. For money, this is a very good deal.
 
 ## Confusion trap
 
-### Mistake 1: Acknowledging a message before processing it
-**Wrong idea:** "Commit the Kafka offset first as soon as the message arrives so it never re-triggers."
-**Correct idea:** If the worker crashes 10 ms later before finishing DB work, the message is permanently lost. Always process and commit the DB first, then acknowledge.
+### Mistake 1: "Kafka has an exactly-once setting, so I am safe"
+**Wrong idea:** Turn it on, and duplicates are gone.
+**Correct idea:** It covers work that reads from Kafka and writes back to Kafka. It does not cover your MySQL table, an email or a payment at another company.
 
-### Mistake 2: Believing Kafka's "exactly-once" stops duplicate emails or double HTTP calls
-**Wrong idea:** "I turned on `enable.idempotence=true` and Kafka transactions, so my email sender and third-party payment calls run exactly once."
-**Correct idea:** Kafka EOS covers Kafka producer -> broker -> Kafka consumer/producer pipelines. Once your listener sends an email over SMTP or calls an external bank API, Kafka cannot roll back that external side effect; you still need an idempotency key on the downstream side.
+### Mistake 2: "Check the list first, then insert later"
+**Wrong idea:** `if (!exists) { doWork(); save(); }` is enough.
+**Correct idea:** Two workers can check at the same moment, and both see "not there". Insert first, with a unique rule, and let the database decide.
 
-### Mistake 3: Storing processed IDs in Redis while updating MySQL
-**Wrong idea:** "I will keep processed `event_id` keys in Redis to save MySQL writes."
-**Correct idea:** Updating MySQL and updating Redis are two separate systems with no single atomic commit. If MySQL commits and the process crashes before Redis writes `SET`, the redelivered message skips deduplication and duplicates the work! Keep `processed_events` in the same DB transaction whenever possible.
+### Mistake 3: "Say done early, to be faster"
+**Wrong idea:** Acknowledging first is a harmless speed-up.
+**Correct idea:** If the worker crashes, the work is lost forever.
 
 ## Interview tip
 
-If asked: **"How do you guarantee a payment or wallet message isn't lost and isn't processed twice?"**
+**Question:** "A message was handled twice, and the customer got double the money. How do you prevent it?"
 
-Say the classic gold-standard phrase right away:
-> **"At-least-once delivery paired with idempotent consumers."** First, configure producers and consumers so messages are only acknowledged *after* the database commit succeeds—preventing message loss. Second, attach a unique `event_id` (or HTTP `Idempotency-Key`) and insert it into a `processed_events` table with a `UNIQUE` constraint inside the exact same ACID `@Transactional` block as the business update. Any duplicate redelivery hits the unique constraint, skips the work cleanly, and acknowledges the message.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"What if `processed_events` grows to 500 million rows?"* Mention partitioning by day/month or running scheduled retention cleanup after your broker's retention window (e.g., drop rows older than 14–30 days), and ensuring keys stay immutable for active retry windows.
+> Most queues deliver at least once, so duplicates are normal. I would give every event a unique ID. The consumer inserts that ID into a processed-events table and updates the wallet in the same database transaction. If the ID is already there, it does nothing. I would acknowledge the message only after the transaction commits. So if we crash before that, the message comes again and is either handled properly or recognised as a duplicate.
+
+**Follow-up questions:**
+
+- "Why not keep the IDs in Redis?" It cannot share a transaction with MySQL. A crash in between could lose or repeat the work.
+- "Is exactly-once delivery possible?" Not by the network alone. We get the same effect with at-least-once delivery and a consumer that ignores duplicates.
+- "How long do you keep the IDs?" Longer than a message could be sent again.
 
 ## Key takeaways
 
-1. Network timeouts and worker crashes right before acknowledgments mean brokers and API clients must retry—producing duplicates.
-2. **At-most-once** may lose work; **at-least-once** never loses work if retried, at the cost of occasional duplicates.
-3. **Exactly-once** in Kafka applies only within closed Kafka-to-Kafka transactional pipelines, never to external HTTP APIs, SMTP emails, or standalone DB commits.
-4. Never acknowledge a message before persisting the work; ack-after-work guarantees no silent loss.
-5. Make consumers **idempotent** by recording each unique `event_id` inside a `processed_events` table (with a `UNIQUE` key) in the **exact same database transaction** as the business mutation.
-6. Protect user-facing REST write endpoints (`POST /payments`) with client-generated **`Idempotency-Key`** headers stored alongside cached responses.
-7. Natural unique constraints (such as `order_number UNIQUE`) provide free idempotency on inserts, whereas balance increments need explicit deduplication IDs.
-8. Remember to prune old `processed_events` rows safely past your retention window so the deduplication index stays fast.
+1. **At most once** can lose messages. **At least once** can repeat them.
+2. A network alone cannot promise exactly once.
+3. Do the work first, and **acknowledge** after it.
+4. **Idempotent** means that doing it twice gives the same result as doing it once.
+5. Save each event's ID in the **same transaction** as the work.
+6. Let a unique rule in the database decide. Do not check first and insert later.
+7. "Set to SHIPPED" is safe to repeat. "Add ₹100" is not.
+8. For calls to other companies, send an idempotency key.
 
 ## Quick check
 
-### Why can messages repeat in a message queue?
-A worker can finish updating the database and then crash or time out right before its acknowledgment reaches the broker, causing the broker to redeliver the unacknowledged message to another worker.
+### A worker does its work and crashes before saying "done". What happens?
+The broker sends the message again, so the work may be done twice.
 
-### How do you make a Kafka consumer idempotent in Spring Boot?
-Attach a unique `event_id` to each event and insert it into a `processed_events` table with a unique primary key inside the exact same `@Transactional` database commit as the business update, skipping work if the ID already exists.
+### Why is saying "done" before the work dangerous?
+If the worker crashes after that, the work is lost, and nobody will try again.
 
-### Why is acknowledging before processing dangerous?
-If the consumer crashes after acknowledging the message but before committing its database update, the broker considers the message complete and never sends it again, silently losing data.
+### Which is safe to repeat: "set status to PAID" or "add 50 points"?
+"Set status to PAID". Doing it twice changes nothing. Adding points twice gives too many.
 
-### Does Kafka "exactly-once" protect an external email or bank API call?
-No. Kafka transactions only keep Kafka topic reads, topic writes, and offset commits atomic inside Kafka; external HTTP or SMTP calls still require downstream idempotency keys.
+### Why must the event ID and the wallet change be in one transaction?
+Otherwise a crash between them could record the event without adding the money, or add the money without recording the event.
 
-### What is the difference between `at-most-once` and `at-least-once`?
-`At-most-once` never retries (so messages can be lost on failure, never duplicated), whereas `at-least-once` retries until acknowledged (no silent loss, yet duplicates are possible).
-
-### Why must `processed_events` live in the same database as the wallet update?
-So inserting the `event_id` and updating the wallet balance succeed or fail together in one ACID transaction; storing IDs in a separate cache like Redis risks crashing between the two commits.
+### Can Kafka's exactly-once setting prevent duplicate emails?
+No. It covers only work inside Kafka. An email goes to an outside system.
 
 ## Next
 
-Next: **Distributed Transactions and Saga** — our single-service consumers handle duplicates safely inside one `@Transactional` database, yet real checkouts span multiple independent services (`Order`, `Payment`, `Inventory`) with separate databases. What happens when step 2 succeeds and step 3 fails?
+**Distributed Transactions and Saga.** We can now handle one message safely. But an order may need changes in three different databases, and any of them can fail. Next, you will learn how to keep them in agreement.

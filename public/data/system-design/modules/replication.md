@@ -1,190 +1,284 @@
 ## What and why
 
-Look at our architecture after Module 8 (**Database Indexing**):
+In the last lesson, indexes made our queries fast. But we still have **one** MySQL server, and that gives us two problems:
 
-Browser -> CDN -> Active/Standby Load Balancer -> Stateless Spring Boot Servers -> Redis Cache + 1 Indexed MySQL Database.
+1. **It can fail.** If it stops, every user sees errors, no matter how many Spring Boot servers we have.
+2. **It can get crowded.** Even fast queries add up when there are enough of them.
 
-We have tuned our SQL queries with proper B+Tree indexes and cached repeated lookups in Redis. Yet two critical problems still threaten our **single MySQL server** as traffic scales from 10,000 to 1,000,000 users:
+> **In one minute:** Replication keeps full copies of a database on several servers. One server takes all the writes. The copies help with reads, and one of them can take over if the main server fails. The copies may be slightly behind.
 
-1. **Read overload beyond caching:** Not every request can hit Redis (remember cache misses, personalized filters, paginated SQL queries, and fresh reads). Suppose our single MySQL instance handles **`1,000 queries/sec`**, while fresh uncached read traffic hits **`3,000 reads/sec`**. Even with B+Tree indexes, CPU climbs to 100%, queries queue, and HikariCP times out.
-2. **Single point of failure (SPOF):** Everything else in our stack is redundant (standby Load Balancer, 3 Spring Boot instances, CDN edges)—except our **one** MySQL machine! If its disk dies or its cloud zone goes offline, the entire business stops.
+Think of a teacher writing on a whiteboard while students copy it into their notebooks. If you missed something, you can read a friend's notebook instead of asking the teacher. But a student who writes slowly may be one line behind.
 
-Our naive solution is **Vertical Scaling** (upgrading to a giant 64-CPU database machine). That buys breathing room early on, **but** giant servers get astronomically expensive, hit hardware limits, and still leave **one** single point of failure.
+**Our system so far:** a CDN, a load balancer, several Spring Boot servers, Redis and one MySQL with good indexes.
 
-The better solution is **Database Replication**: keeping identical copies of our MySQL database on multiple machines, separating **writes** (to the Primary) from **reads** (to Replicas).
+## One primary, several replicas
 
-## Primary-Replica architecture and how replication works
+| Role | What it does |
+| :--- | :--- |
+| **Primary** | Takes all the writes: `INSERT`, `UPDATE` and `DELETE` |
+| **Replica** | Keeps a full copy and answers reads: `SELECT` |
 
-In **Primary-Replica replication** (also called Leader-Follower):
-- **One Primary database** accepts **writes** (`INSERT`, `UPDATE`, `DELETE`).
-- **Multiple Replica databases** keep copies of the Primary and serve **read** queries (`SELECT`).
+You may also see the older names **master** and **slave**.
 
 ```mermaid
 flowchart TD
-    APP["Spring Boot App"] -->|"Writes (INSERT/UPDATE/DELETE)"| P[("Primary MySQL")]
-    APP -->|"Reads (SELECT)"| R1[("Read Replica 1")]
-    APP -->|"Reads (SELECT)"| R2[("Read Replica 2")]
-    P -.->|"Streams Binlog Changes"| R1
-    P -.->|"Streams Binlog Changes"| R2
+    A["Spring Boot servers"] -->|"Writes"| P[("Primary")]
+    P -->|"Copies changes"| R1[("Replica 1")]
+    P -->|"Copies changes"| R2[("Replica 2")]
+    A -->|"Reads"| R1
+    A -->|"Reads"| R2
 ```
 
-Notice what happens inside MySQL step by step when a user updates their name:
+This fits most apps, because people read far more than they write. You may look at 100 posts and write one.
 
-1. Spring Boot sends `UPDATE users SET name = 'Rahul' WHERE id = 1` to the **Primary**.
-2. Primary updates row `1` locally and appends the change event to its **Binary Log (`binlog`)** (or WAL in PostgreSQL).
-3. Primary ships/streams those log events over the internal network to **Replica 1** and **Replica 2**.
-4. Each Replica reads the log events in order and replays the exact same `UPDATE` onto its own copy.
+### How do changes get copied?
 
-### Important reality check on read capacity
-Be careful with naive math: having `1 Primary + 3 Replicas` (each rated at `1,000 queries/sec`) does **not** automatically give you a neat `4,000 reads/sec`!
-- The **Primary** still spends CPU, disk I/O, and network bandwidth executing all **writes** and streaming `binlog` updates to every replica.
-- You must keep **headroom** across replicas—if `3` replicas run at `95%` capacity and Replica 3 dies (or gets promoted), the surviving replicas would collapse under redirected traffic. Always budget safe headroom (e.g., target <= 60–70% utilization per replica).
+1. The app changes a user's name on the primary.
+2. The primary saves it, and also writes the change in a list called the **binary log**, or **binlog**. Think of it as a diary of everything that changed.
+3. Each replica reads the diary.
+4. Each replica makes the same change to its own copy, in the same order.
 
-## Synchronous vs Asynchronous replication (and Replication Lag)
+### Does it make writes faster?
 
-Should the Primary wait for Replicas to apply every write before telling Spring Boot *"Saved!"*? That creates a core trade-off:
+No. This surprises many people. **Every write still goes to the primary**, and every replica must repeat it. Replicas help with reads, not with writes.
 
-### 1. Asynchronous Replication (Default in MySQL/AWS RDS Read Replicas)
-Primary commits the write locally and immediately returns `200 OK` to Spring Boot. Replicas pull and replay the `binlog` milliseconds later in the background.
-- **Advantage:** Fast write latency (no waiting on slow networks or sluggish replicas); stays available even if a replica is temporarily unreachable.
-- **Disadvantage:** Creates **Replication Lag** (replicas are briefly behind Primary), and if Primary's disk burns permanently right before shipping its latest second of `binlog`, those newest writes can be lost during failover.
+They also do not double your reading power perfectly. Each replica spends part of its time copying changes.
 
-### 2. Synchronous (or Semi-Synchronous) Replication
-Primary writes locally **and waits** until at least one Replica confirms receiving/applying the change before returning `200 OK` to Spring Boot.
-- **Advantage:** Zero data loss if Primary crashes right after commit; replicas stay strictly fresh.
-- **Disadvantage:** Every `INSERT`/`UPDATE` gets slower (waiting on extra network + disk acks), and if the synchronous replica hangs, writes stall too! *(Semi-synchronous waits only for one replica to persist the log, not replay the full table, reducing latency slightly.)*
+## The catch: replicas can be behind
 
-### Walking through Replication Lag (and Read-Your-Writes)
-Watch how **Eventual Consistency** appears in real user sessions under asynchronous replication:
+Copying takes time. It is often only a few milliseconds, but it can be seconds when the system is busy. This delay is called **replication lag**.
+
+It causes a very common bug:
 
 ```mermaid
 sequenceDiagram
-    participant U as "User (Rahul)"
-    participant P as "Primary DB"
-    participant R as "Read Replica (500ms lag)"
-    U->>P: "1. UPDATE name = 'Rahul'"
-    P-->>U: "2. 200 OK Saved!"
-    P--)R: "3. Binlog change in transit..."
-    U->>R: "4. Refresh Profile (SELECT)"
-    R-->>U: "5. Returns old name 'John'!"
-    Note over P,R: "500ms later: Replica catches up -> 'Rahul'"
+    participant U as User
+    participant P as Primary
+    participant R as Replica
+    U->>P: Change my name to Asha
+    P-->>U: Saved
+    U->>R: Show my profile
+    R-->>U: Old name
+    Note over U: Did it fail?
+    P->>R: Copy the change
+    U->>R: Show my profile
+    R-->>U: Asha
 ```
 
-At millisecond 50, User Rahul sees his **old name `'John'`** right after hitting Save! He thinks your app lost his update and hits Save three more times.
+The user saved a new name and still sees the old one. Nothing was lost, but it looks broken.
 
-How do engineers fix this **Read-Your-Writes** issue?
-1. Route **critical post-write reads** (like fetching a user's own profile right after editing, or checking payment status right after checkout) to the **Primary** instead of a Replica (or track a brief 2-second `"recentlyWritten"` token/cookie per user).
-2. Or store the updated profile directly into **Redis** (or cache write-through) for immediate self-reads while replicas catch up.
+### How to fix it
 
-## Failover: surviving a Primary crash (and why Replicas are NOT backups!)
+The goal is called **read your own writes**: people must always see their own changes. There are a few ways:
 
-What happens if the **Primary** database machine crashes or loses power at 3 AM?
-With Replication, **Replica 1** already holds almost all recent data. An automated health monitor (or managed RDS orchestrator) detects that Primary stopped responding, stops writes briefly, promotes **Replica 1 -> New Primary**, and reconfigures **Replica 2** and Spring Boot's write connection to point to the new Primary!
+- **Read from the primary after a change.** For a few seconds after a user saves something, send that user's reads to the primary.
+- **Always use the primary for important reads**, such as payment status.
+- **Use what you already have.** The app just sent the new name, so it can show that instead of asking again.
+
+For other people, a small delay is usually fine. Nobody notices if your friend sees your new photo one second later.
+
+## Should the primary wait for the replicas?
+
+When the primary saves something, it has a choice.
+
+### Asynchronous: do not wait
+
+The primary tells the user "saved" at once, and copies the change a moment later. This is the default in MySQL.
+
+- **Good:** writes are fast. A slow replica does not hold anyone up.
+- **Bad:** if the primary dies before copying, the last few changes may be **lost**.
+
+### Synchronous: wait
+
+The primary says "saved" only after a replica has the change too.
+
+- **Good:** a crash does not lose saved data.
+- **Bad:** every write is slower. If the replica stops answering, writes may stop too.
+
+### Semi-synchronous: a middle way
+
+The primary waits until at least **one** replica has received the change, but does not wait for all of them. It is safer than not waiting, and faster than waiting for everyone.
+
+| | Speed of writes | Risk of losing data |
+| :--- | :--- | :--- |
+| Asynchronous | Fast | Small, but real |
+| Semi-synchronous | Medium | Very small |
+| Synchronous | Slow | Lowest |
+
+## When the primary fails
+
+This is the second big reason to have replicas. If the primary dies, a replica takes its place. This is called **failover**.
+
+1. The system notices that the primary is not answering.
+2. It waits a little, to be sure it is not just a short network problem.
+3. It chooses the replica that is most up to date.
+4. That replica becomes the new primary.
+5. The app sends its writes there.
 
 ```mermaid
 flowchart TD
-    DEAD["Old Primary (Crashed)"] -. "Failover monitor promotes R1" .-> NEW["Replica 1 -> New Primary (Takes Writes)"]
-    NEW -.->|"Streams Binlog"| R2["Replica 2 (Reads)"]
-    APP["Spring Boot Write Pool"] --> NEW
+    A["Primary stops answering"] --> B["Check again to be sure"]
+    B --> C["Choose the most up-to-date replica"]
+    C --> D["Make it the new primary"]
+    D --> E["Send writes to it"]
 ```
 
-*(Watch out: with asynchronous replication, if Old Primary had 200 ms of unshipped writes when it exploded, those last few writes can be lost or conflict if Old Primary accidentally wakes back up—known as split-brain prevention / fencing.)*
+During this time, usually some seconds to a few minutes, writes fail. Reads can continue.
 
-**CRITICAL RULE — Replicas are NOT Backups!**
-Suppose an engineer accidentally runs `DELETE FROM orders;` without a `WHERE` clause (or drops a table, or pushes a bug that corrupts rows) on the Primary. What does Primary immediately do? **It faithfully ships `DELETE FROM orders;` in the `binlog` to every Replica**, wiping every copy in under 1 second! Always run scheduled **point-in-time backups** (snapshots + archived binlogs in S3/Object Storage) separately from live replicas.
+### The danger: two primaries
+
+Suppose the old primary was not dead. Only its network was broken. Now it comes back and still thinks it is in charge. Two servers accept writes, and their data starts to differ. This is called **split brain**.
+
+Good systems prevent it by making sure the old primary is shut out before the new one starts.
+
+## Replicas are not backups
+
+Read this section twice. It saves companies.
+
+Someone runs this by mistake, without a `WHERE`:
+
+```sql
+DELETE FROM orders;
+```
+
+The primary deletes everything. Then each replica faithfully copies the change, and deletes everything too. A second later, all your copies are empty.
+
+- A **replica** protects you when a **machine** fails.
+- A **backup** protects you when a **person or a bug** makes a mistake.
+
+You need both. A backup is a saved copy from an earlier time, kept somewhere else. And test that you can restore it, because a backup you cannot restore is worth nothing.
 
 ## Spring Boot connection
 
-**Critical mistake to avoid:** In Spring Boot, writing `@Transactional(readOnly = true)` does **NOT** magically send queries to Read Replicas! Without explicit routing configuration, Spring sends **both** reads and writes to your single default `DataSource` (Primary)!
-
-To split reads and writes cleanly in Spring Boot 3, configure **two `DataSource` beans** (`writeDataSource` -> Primary, `readDataSource` -> Replica load balancer) wrapped inside **`AbstractRoutingDataSource`** and **`LazyConnectionDataSourceProxy`**:
+Many people think this sends reads to a replica:
 
 ```java
-public class ReadWriteRoutingDataSource extends AbstractRoutingDataSource {
+@Transactional(readOnly = true)
+public UserDto getUser(Long id) { ... }
+```
+
+**By itself, it does not.** Spring Boot knows about one database connection by default. You must set up the choice yourself.
+
+First, write a class that picks a database for each transaction:
+
+```java
+public class RoutingDataSource extends AbstractRoutingDataSource {
+
     @Override
     protected Object determineCurrentLookupKey() {
         return TransactionSynchronizationManager.isCurrentTransactionReadOnly()
-                ? "READ"
-                : "WRITE";
+                ? "replica"
+                : "primary";
     }
 }
 ```
 
-Line-by-line wiring explanation:
-- `ReadWriteRoutingDataSource extends AbstractRoutingDataSource`: Spring asks `determineCurrentLookupKey()` right before borrowing a JDBC connection from HikariCP.
-- `TransactionSynchronizationManager.isCurrentTransactionReadOnly()`: Returns `true` ONLY when inside `@Transactional(readOnly = true)`, returning `"READ"` (picking the Replica HikariCP pool); otherwise returns `"WRITE"` (picking Primary).
-- **`LazyConnectionDataSourceProxy` (Required!):** Normally, Spring borrows a database connection from HikariCP *at the start* of `@Transactional` **before** JPA checks `readOnly` flags or prepares queries—wrapping your routing DataSource in `LazyConnectionDataSourceProxy` delays picking the physical pool until the first SQL statement actually runs!
+This says: if the transaction is read-only, use the replica. Otherwise, use the primary.
 
-*(Note: Managed proxies like Amazon RDS Proxy, ProxySQL, or MySQL Router can alternatively split reads/writes at the SQL network layer, though explicit routing in Spring Boot gives you direct control over Read-Your-Writes.)*
+Then connect it to your two databases:
+
+```java
+@Bean
+@Primary
+public DataSource dataSource(@Qualifier("primaryDs") DataSource primary,
+                             @Qualifier("replicaDs") DataSource replica) {
+    RoutingDataSource routing = new RoutingDataSource();
+    routing.setTargetDataSources(Map.of("primary", primary, "replica", replica));
+    routing.setDefaultTargetDataSource(primary);
+    routing.afterPropertiesSet();
+    return new LazyConnectionDataSourceProxy(routing);
+}
+```
+
+**Why the last line?** Spring may take a connection before it knows whether the transaction is read-only. `LazyConnectionDataSourceProxy` waits until the first query, so the right database is chosen.
+
+You also need to define `primaryDs` and `replicaDs` with their own addresses.
 
 ## Real-world example
 
-Large content platforms and social feeds see **90% to 99% read traffic** (`GET /profile`, `GET /posts`, `GET /comments`) compared to writes (`POST /post`). Sending all public visitor reads across 3–5 Read Replicas protects the single Primary database so write transactions (`@PostMapping`) remain fast and never starve behind heavy analytics or feed queries.
+Think of a news website. This is an illustrative case. For every article written, thousands of people read it.
+
+- One primary takes new articles and comments.
+- Three replicas answer the readers.
+- Reports for the business team run on a fourth replica, so a heavy report never slows the site down.
+
+If a new comment appears two seconds late for other readers, nobody minds. The person who wrote it should see it at once.
+
+Cloud databases, such as Amazon RDS, can create replicas and do failover for you.
 
 ## Trade-offs
 
-- **Advantages:** Scales read throughput significantly; removes the database single point of failure via replica promotion/failover; isolates heavy reporting or search queries onto dedicated replicas so checkout writes stay unaffected.
-- **Disadvantages:** **Replication lag** causes temporary stale reads; **does NOT scale writes** (every `INSERT`, `UPDATE`, `DELETE` must still run on the single Primary—plus every replica must replay those exact same writes too!); higher cloud costs; extra complexity configuring Spring Boot routing and handling failover lag.
-- **Alternative:** **Caching in Redis** (Module 5) absorbs identical repeated key lookups far cheaper (`< 1 ms` RAM) than adding SQL replicas—use Redis first for hot keys, and use Read Replicas for diverse SQL queries, joins, and high availability.
-- **When to choose:** Add at least **1 Replica (Multi-AZ / Standby)** early whenever downtime is unacceptable, and add **Read Replicas** once Redis + proper indexes are in place yet fresh SQL reads still saturate Primary CPU.
+| Good | Bad |
+| :--- | :--- |
+| More room for reads | Replicas can show old data |
+| The system survives a crash | Writes are not faster |
+| Reports do not slow down users | More servers to pay for and watch |
+
+**When to use it:** you have many more reads than writes, or you cannot accept long downtime.
+
+**What to try first:** indexes and a cache. They are cheaper and may be enough.
+
+**When it is not enough:** when there are too many **writes**, or too much data for one machine. That is the next lesson.
 
 ## Confusion trap
 
-### Mistake 1: "Marking methods `@Transactional(readOnly = true)` sends reads to my replica automatically."
-- **Wrong idea:** Spring Boot detects read replicas out of the box from `readOnly = true`.
-- **Correct idea:** By default `readOnly = true` only skips dirty-checking in Hibernate and sets a JDBC hint—all SQL still hits Primary unless you wire `AbstractRoutingDataSource` + `LazyConnectionDataSourceProxy` (or an external SQL proxy).
+### Mistake 1: "`readOnly = true` sends reads to a replica"
+**Wrong idea:** The annotation is enough.
+**Correct idea:** You must set up routing. Without it, everything still goes to one database.
 
-### Mistake 2: "We have 2 Read Replicas, so we do not need database backups."
-- **Wrong idea:** Replicas protect against accidental `DELETE` or bad migrations.
-- **Correct idea:** Replicas copy mistakes too! Dropping a table or running a buggy update wipes every replica immediately. You still need **offline/object-storage backups with point-in-time recovery**.
+### Mistake 2: "We have two replicas, so we do not need backups"
+**Wrong idea:** Copies are backups.
+**Correct idea:** A wrong `DELETE` is copied too, within seconds. Keep separate backups.
 
-### Mistake 3: "Adding 4 Replicas gives 4x write capacity too."
-- **Wrong idea:** Replicas scale the whole database evenly.
-- **Correct idea:** **Replication scales READS only.** Every write goes to the **one Primary**, and every replica must also spend I/O applying that write. If writes exceed Primary capacity, you need **Sharding**.
+### Mistake 3: "Four replicas let us write four times as much"
+**Wrong idea:** More database servers means more of everything.
+**Correct idea:** All writes go through one primary. Replicas add reading power only.
 
 ## Interview tip
 
-**Interviewer question:** *"Our MySQL read CPU is pegged at 100% even after adding Redis and indexes. What next?"*
+**Question:** "Your database has too many reads. How do you scale it?"
 
-**Strong answer:**
-*"Add **MySQL Read Replicas** with **read/write separation** (`AbstractRoutingDataSource` + `LazyConnectionDataSourceProxy` or SQL proxy)."*
+**A strong answer:**
 
-Then immediately bring up three signals of real production depth:
-1. **Replication lag & Read-Your-Writes:** Explain how a user editing their profile might immediately see stale data from a lagging replica unless post-write self-reads hit Primary.
-2. **Replication != Backup:** Mention separate point-in-time snapshots.
-3. **Write ceiling:** Remind the interviewer that if **writes** grow past what Primary handles, replication cannot help—that requires **Sharding** (Module 10).
+> First, I would check indexes and add a cache. If that is not enough, I would add read replicas. All writes go to the primary, and it copies its changes to the replicas, which answer most reads. The copies can be slightly behind, so a user who has just changed something should read from the primary for a short time. Replicas also give us failover. I would still keep backups, because replicas copy mistakes as well.
+
+**Follow-up questions:**
+
+- "What is replication lag?" The delay before a change appears on a replica.
+- "Synchronous or asynchronous?" Asynchronous for speed, semi-synchronous when losing data is not acceptable.
+- "What if you have too many writes?" Replication does not help. Consider sharding.
 
 ## Key takeaways
 
-1. **Database Replication** keeps copies of a database across machines: **one Primary** accepts writes, while **Replicas** serve reads.
-2. Primary records changes in a **Binary Log (`binlog`)**, which replicas fetch and replay in order.
-3. **Asynchronous replication** is fast for writes but causes **Replication Lag** (brief stale reads); **synchronous** keeps replicas fresh at the cost of slower writes.
-4. Solve **Read-Your-Writes** lag bugs by reading a user's own immediate updates from **Primary** (or updating cache).
-5. Replication improves availability via **failover** (promoting a replica when Primary crashes).
-6. Read capacity does **not** scale cleanly 1:1 per replica because writes still consume CPU on every node and failover needs headroom.
-7. **Replicas are NOT backups**—accidental `DELETE`/`DROP` commands replicate everywhere, so keep separate snapshots.
-8. In Spring Boot, `@Transactional(readOnly = true)` needs **`AbstractRoutingDataSource` + `LazyConnectionDataSourceProxy`** to actually route reads to replicas.
+1. **Replication** keeps full copies of a database on several servers.
+2. The **primary** takes all the writes. **Replicas** answer reads.
+3. Copies can be behind. This is **replication lag**.
+4. Make sure users can always see their own changes.
+5. **Asynchronous** copying is fast. **Synchronous** copying is safer but slower.
+6. In a **failover**, a replica becomes the new primary.
+7. Replicas are **not** backups. You need both.
+8. Replication does not help with too many writes.
 
 ## Quick check
 
-### Which node accepts `INSERT`, `UPDATE`, and `DELETE` writes in Primary-Replica replication?
-The **Primary** node only. Replicas are read-only copies that replay changes shipped from the Primary's `binlog`; sending writes directly to replicas would cause conflicting divergent data across nodes.
+### Which server takes the writes?
+The primary. The replicas copy its changes and answer reads.
 
-### Does setting `@Transactional(readOnly = true)` in Spring Boot automatically route queries to a Read Replica?
-No. Without explicit routing—such as `AbstractRoutingDataSource` wrapped in `LazyConnectionDataSourceProxy` checking `TransactionSynchronizationManager.isCurrentTransactionReadOnly()`, or a proxy like RDS Proxy—every query still hits your Primary DataSource.
+### A user changes their name and still sees the old one. What happened?
+Their read went to a replica that had not copied the change yet. This is replication lag.
 
-### Why are Read Replicas NOT a replacement for database backups?
-Any destructive mistake on the Primary—such as running `DELETE FROM users` without a `WHERE` clause or dropping a table—gets written to the `binlog` and immediately replicated to all replicas, destroying every copy simultaneously.
+### How can you fix that for the user?
+Send that user's reads to the primary for a few seconds after a change, or show the value they just sent.
 
-### What is Replication Lag, and what user bug does it cause?
-**Replication lag** is the millisecond-to-second delay between Primary committing a write and a Replica applying it. If a user updates their profile and immediately refreshes against a lagging replica, they see old data (**Read-Your-Writes** violation).
+### Someone deletes a table by mistake. Will a replica save you?
+No. The replica copies the deletion too. You need a backup.
 
-### If Primary handles 1,000 queries/sec, why don't 1 Primary + 3 Replicas always provide 4,000 read queries/sec?
-Because the Primary still spends CPU/I/O executing writes and shipping `binlog` streams to replicas, every replica also spends I/O replaying those writes, and you must reserve spare capacity across replicas in case one dies during failover.
+### Do replicas make writes faster?
+No. Every write still goes to one primary, and each replica must repeat it.
 
-### Does adding more Read Replicas solve a write bottleneck (e.g., 10,000 `INSERT`s/sec)?
-No. Every write still goes to the single Primary database, and adding more replicas actually increases binlog replication overhead on Primary. Scaling writes beyond one Primary requires **Sharding**.
+### What is failover?
+When the primary fails, a replica is made the new primary, so the system can continue.
 
 ## Next
 
-**Module 10: Sharding** — Replication solved our read traffic bottleneck and single-DB failure risk, but all `INSERT`, `UPDATE`, and `DELETE` writes still hit **one** Primary MySQL machine. What happens when write traffic or total data size grows far beyond what one Primary server can hold?
+**Sharding.** Replicas gave us more room for reads. But what if there are too many writes, or the data no longer fits on one machine? Next, you will learn how to split the data itself.

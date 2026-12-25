@@ -1,292 +1,458 @@
 ## What and why
 
-In our previous case study (WhatsApp), fanning out one chat message to a `256`-member group took milliseconds. Now imagine designing **Instagram Feed**: when an everyday user with `300` followers posts a photo, showing it in `300` home feeds is easy. What happens when a footballer with **50 million followers** posts **one** photo—and `50 million` users expect to see it near the top of their timeline in `< 200 ms`?
+You open Instagram and see the newest photos from the people you follow. It takes less than a second.
 
-Notice the core tension:
-- Fetching posts on the fly (`Fan-out on Read`) runs a massive `WHERE author_id IN (500 followees) ORDER BY created_at DESC` query on every feed open—crushing databases!
-- Pushing every new post into every follower's precomputed inbox (`Fan-out on Write`) flies cleanly for normal users (`300` Redis pushes), yet explodes into **50 million async writes** for one celebrity selfie!
+Now think about what must happen. You follow 300 people. The app has to find their newest posts, sort them and show the best 20. Millions of other people want the same, at the same time.
 
-Solving this **Celebrity Problem** cleanly—using a **Hybrid Fan-out**, **cursor pagination**, **ID-only Redis timelines**, and **S3 + CDN media**—makes social feeds scale smoothly. All scale numbers below are **illustrative design assumptions**, not any company's internal figures.
+In the last lesson, a group message reached 1,000 people at most. A famous person here can have **50 million** followers.
 
-## Functional and non-functional requirements
+> **In one minute:** Do not build the feed when somebody opens the app. Prepare it earlier: when someone posts, add the post to the lists of their followers. For very famous people, this would be too much work, so add their posts only when the feed is read.
+
+Think of a newspaper. You could walk to the printer each morning and collect every page yourself. Instead, a finished newspaper is lying at your door. The work was done before you woke up.
+
+## What must it do?
 
 ### Functional requirements
-1. **Create post:** Upload image/video (`S3` + CDN) with caption and tags.
-2. **Follow / Unfollow users:** Maintain social graph (`follower -> followee`).
-3. **Read home feed:** Return reverse-chronological (or ranked) posts from followed accounts with smooth **cursor pagination** (`infinite scroll`).
-4. **Like / Comment counts (lightweight display):** Show recent likes/comments quickly alongside each post.
+
+1. Post a photo with a text.
+2. Follow and unfollow people.
+3. See a feed with new posts from the people you follow.
+4. Scroll down without end.
+5. See the number of likes.
 
 ### Non-functional requirements
-- **Read-heavy & fast:** Feed loads must finish in **`< 200 ms`** (`p95`).
-- **AP availability priority:** Slight delay (`2–10 seconds`) before a friend's brand-new photo appears in followers' timelines is totally fine; failing feed loads is not!
-- **Memory efficiency:** Caching feeds for millions of users cannot store full post text or image URLs redundantly per follower.
 
-## Estimation with arithmetic
+- **Fast:** the feed should open in under 200 ms.
+- **Always available:** an old feed is better than an error.
+- **A short delay is fine:** nobody minds if a photo appears 5 seconds later.
 
-Let's walk through capacity using our **assumed baseline**:
-- **Feed reads:** Assume **100 million feed reads per day** (roughly **1,157 reads/sec** -> `~1,200 reads/sec` average; `5x` evening peak ≈ **`6,000 reads/sec`**).
-- **New photo posts:** Assume **2 million new posts per day** (`~23 writes/sec` average, `120/sec` peak).
-- **Media storage (S3 + CDN):**
-  - Assume each post stores resized JPEG/WebP copies totaling **`2 MB`**.
-  - Daily media = `2,000,000 × 2 MB =` **`4 TB/day`** (`~1.46 PB/year` in S3 Object Storage, fronted globally by CDN edges!).
-- **Feed cache RAM (Redis):**
-  - Store **only the latest `500` `post_id`s** (`8 bytes` each!) per active DAU (`assume 20M active daily readers`).
-  - `20,000,000 × 500 × 8 bytes =` **`80 GB`** of raw `post_id` data (+ ZSET overhead ≈ **`~160 GB`** across a modest Redis Cluster!). Storing full `1 KB` post JSON inside every follower's feed would bloat that to **`10 TB+`**!
+The last two points are very useful for us. In CAP words, we choose availability. In the words of the Consistency lesson, **eventual** is enough. There is one exception: you must see your **own** new post at once.
+
+## Estimation
+
+Assumptions:
+
+- 10 million people are active per day. Each opens the feed 10 times.
+- 2 million new posts per day.
+- An average person has 200 followers.
+
+| What | Calculation | Result |
+| :--- | :--- | :--- |
+| Feed reads | 100 million / 100,000 seconds | **1,000 per second** |
+| Busiest time | 1,000 × 5 | **5,000 per second** |
+| New posts | 2 million / 100,000 | **20 per second** |
+| Entries in feeds | 20 × 200 followers | **4,000 per second** |
+| Photos | 2 million × 2 MB | **4 TB per day** |
+
+**So we need:**
+
+- There are 50 reads for each new post. Reading must be cheap.
+- 4,000 small entries per second are easy for Redis.
+- 4 TB of photos per day belong in object storage and a CDN.
 
 ## API design
 
-1. **Pre-sign media upload:** `POST /api/v1/media/upload-url` -> `{ uploadUrl, mediaKey }`.
-2. **Publish post:** `POST /api/v1/posts`
+**Post a photo.** First, the app uploads it with a pre-signed URL. Then:
 
-```json
-// Request
-{ "mediaKey": "posts/2026/12/u42-991a.webp", "caption": "Sunset walk!" }
-// Response (201 Created)
-{ "postId": 982104412, "createdAt": "2026-12-10T18:30:00Z" }
+```http
+POST /api/v1/posts
+Content-Type: application/json
+
+{ "mediaKey": "photos/2026/06/7f3a.jpg", "caption": "Sunset in Goa" }
 ```
 
-3. **Read paginated home feed (Cursor Pagination!):** `GET /api/v1/feed?cursor=982104400&limit=20`
+**Read the feed:**
+
+```http
+GET /api/v1/feed?limit=20
+```
 
 ```json
 {
-  "items": [
-    { "postId": 982104390, "authorId": 77, "mediaCdnUrl": "https://cdn.example/...", "caption": "...", "likeCount": 142 }
+  "posts": [
+    {
+      "id": 98210,
+      "author": "asha",
+      "imageUrl": "https://cdn.example/photos/7f3a.jpg",
+      "caption": "Sunset in Goa",
+      "likes": 341
+    }
   ],
-  "nextCursor": "982104110"
+  "nextCursor": 98100
 }
 ```
 
+For more posts, the app sends `?cursor=98100`. This is the **cursor pagination** from the API Design lesson. With page numbers, new posts would push everything down while you scroll, and you would see some photos twice.
+
 ## Data model
 
-Separate graph, posts, cached feed IDs, and media cleanly:
+**In MySQL**, which holds the truth:
 
 ```sql
 CREATE TABLE posts (
-    post_id BIGINT PRIMARY KEY,        -- Time-ordered Snowflake ID
-    author_id BIGINT NOT NULL,
-    media_key VARCHAR(255) NOT NULL,
-    caption VARCHAR(2200),
+    id         BIGINT PRIMARY KEY,
+    author_id  BIGINT NOT NULL,
+    media_key  VARCHAR(200) NOT NULL,
+    caption    VARCHAR(2200),
     created_at TIMESTAMP NOT NULL,
-    INDEX idx_author_time (author_id, post_id DESC)
+    KEY idx_author (author_id, id)
 );
 
 CREATE TABLE follows (
     follower_id BIGINT NOT NULL,
-    followee_id BIGINT NOT NULL,
-    is_celebrity_followee BOOLEAN NOT NULL DEFAULT FALSE,
-    PRIMARY KEY (follower_id, followee_id),
-    INDEX idx_followee (followee_id)    -- Fan-out workers query "who follows author X?" fast!
+    author_id   BIGINT NOT NULL,
+    PRIMARY KEY (follower_id, author_id),
+    KEY idx_author (author_id, follower_id)
 );
 ```
 
-And in **Redis Cluster**:
-- **User Feed Cache (`ZSET` storing IDs only):** `feed:{userId}` -> scores = `post_id` (or epoch ms), members = `"982104390"`, capped at top `500` items!
-- **Celebrity Outbox (`ZSET` per mega-account):** `celeb:{authorId}` -> recent `100` `post_id`s by that celebrity.
-- **Post Hydration Cache (`String`/`Hash`):** `post:{postId}` -> serialized post JSON (caption, CDN URL, author handle).
+`follows` needs both directions: "Whom do I follow?" and "Who follows me?" That is why it has two indexes.
+
+The post IDs come from **Snowflake**. They grow with time, so sorting by ID also sorts by time.
+
+**In Redis**, which holds prepared lists:
+
+- `feed:42` → the IDs of the newest 500 posts for user 42
+- `post:98210` → the details of one post
 
 ## Simple design
 
-On Day 1, `GET /feed` runs a SQL `JOIN` / `IN` query across `follows` and `posts`, sorting the latest 20 posts live:
+The easiest way is to ask the database when someone opens the feed:
+
+```sql
+SELECT p.*
+FROM posts p
+JOIN follows f ON f.author_id = p.author_id
+WHERE f.follower_id = 42
+ORDER BY p.id DESC
+LIMIT 20;
+```
 
 ```mermaid
 flowchart TD
-    R["Reader"] --> App["Spring Boot Feed App"]
-    App --> DB[("Single MySQL (posts + follows)")]
-    R -.->|"Photos"| S3[("S3 + CDN")]
+    U["User 42 opens the app"] --> A["Spring Boot"]
+    A --> D[("MySQL: find, sort, take 20")]
 ```
+
+This is correct, and for a small app it is completely fine.
 
 ## What breaks as traffic grows
 
-Four scaling walls hit quickly as followers and posts grow:
+1. **The query is heavy.** For each reader, MySQL must collect posts from 300 people and sort them. We would do that 5,000 times per second.
+2. **It does not split well.** If posts are spread over many shards, one feed must ask all of them.
+3. **We repeat the same work.** Most people open the app 10 times a day, and nearly the same list is calculated each time.
 
-1. **`IN (500 followees)` query meltdown:** Every single feed scroll runs a massive multi-shard SQL scatter-gather sorting thousands of posts across shards!
-2. **Celebrity 50M fan-out storm:** If pure `Fan-out on Write` runs when a celebrity posts (`50M` followers), Kafka workers perform **50 million Redis `ZADD` writes** for ONE photo—lagging ordinary users' posts by 20 minutes!
-3. **Offset pagination skips & duplicates:** Calling `GET /feed?page=3&size=20` with `SQL OFFSET 40` skips or repeats photos whenever 3 new posts arrive while the user scrolls! Always use **Cursor Pagination** (`WHERE post_id < lastSeenPostId`).
-4. **Full-object duplication bloat:** Copying full captions, avatars, and like counts into `50,000` followers' Redis feeds wastes terabytes of RAM and shows stale captions after edits!
+The idea that solves it: **do the work when someone posts, because that happens 50 times less often.**
 
 ## Final architecture
 
-Use **Kafka asynchronous fan-out**, **Hybrid Push + Pull**, **ID-only Redis Sorted Sets**, **Post Hydration Cache**, and **S3 + CDN**:
-
 ```mermaid
 flowchart TD
-    Post["Author POST /posts"] --> App["Post Service"]
-    App -->|"Save metadata"| DB[("Sharded Posts / Follows DB")]
-    App -->|"Publish postCreated"| K[("Kafka: posts")]
-    K --> FW["Hybrid Fan-out Workers"]
-    FW -->|"Normal (< 50k followers): push IDs"| RF[("Redis Feed Cache (IDs only)")]
-    FW -->|"Celebrity (>= 50k): 1 write"| RC[("Redis Celebrity Outbox")]
-    Reader["Reader GET /feed"] --> FS["Feed Service"]
-    FS -->|"Merge Feed IDs + Followed Celebs"| RF
-    FS --> RC
-    FS -->|"Hydrate 20 Post IDs"| PC[("Redis Post Cache + DB")]
+    U["App"] --> A["Post and feed service"]
+    U --> C["CDN: photos"]
+    A --> D[("MySQL: posts, follows")]
+    A --> K["Kafka: new post"]
+    K --> W["Feed workers"]
+    W --> R["Redis: prepared feeds"]
+    A --> R
 ```
 
-## Deep dive 1: Hybrid Fan-out (Solving the Celebrity Problem)
+- **Posting:** save the post, send a message to Kafka and answer at once.
+- **Feed workers:** add the post's ID to the lists of the followers.
+- **Reading:** take the prepared list from Redis.
+- **Photos** go directly from the CDN to the phone.
 
-Compare the two pure models and see why **Hybrid** wins cleanly:
+## Deep dive 1: push, pull or both?
 
-1. **Fan-out on Write (Push):** When User A (`300` followers) posts `postId = 982`, Kafka fan-out workers look up User A's `300` followers (`idx_followee`), and push `982` into `feed:{followerId}` in Redis (trimming each list to top `500`). **Result:** `GET /feed` reads `feed:{userId}` in `< 5 ms`! *Weakness:* crashes or lags terribly when User B has **50 million followers**!
-2. **Fan-out on Read (Pull):** Keep zero precomputed follower lists; pull each followee's latest posts dynamically when the reader opens the app. *Result:* Zero write amplification for celebrities, **yet** slow `100–500 ms` scatter-gather reads if a normal user follows `800` friends!
-3. **Hybrid Fan-out (Best of Both):** Set a follower threshold (for example, `50,000` followers):
-   - **Normal accounts (`< 50k` followers):** **Push** `post_id` into active followers' `feed:{userId}` asynchronously via Kafka (`fast 5 ms reads` for 99% of authors!).
-   - **Celebrities (`>= 50k` followers):** Write ONLY once into `celeb:{authorId}` (skipping `50M` follower writes!). When Alice opens `GET /feed`, `Feed Service` reads Alice's precomputed `feed:{aliceId}` AND pulls recent IDs from the tiny handful (say `3–5`) of celebrities Alice follows (`celeb:{messi}`, `celeb:{nasa}`), merging & sorting top `20` in memory in `< 10 ms`!
+This is the question that every interviewer asks.
 
-```mermaid
-flowchart TD
-    Evt["Kafka: New Post by Author X"] --> Check{"Author X followers >= 50,000?"}
-    Check -->|"No (Normal user)"| Push["Push post_id to each active follower's feed:{id} ZSET"]
-    Check -->|"Yes (Celebrity!)"| Pull["Append 1 entry to celeb:{authorX} ONLY (merge on read!)"]
-```
+### Push: prepare the feed when someone posts
 
-## Deep dive 2: ID-Only Cache, Hydration, and Cursor Pagination
-
-Watch how `GET /feed?cursor=982104400&limit=20` executes cleanly step by step:
+Asha has 200 followers. She posts a photo, and a worker writes its ID into 200 lists.
 
 ```mermaid
 sequenceDiagram
-    participant R as Reader App
-    participant FS as Feed Service
-    participant RF as Redis Feed + Celebs
-    participant PC as Redis Post Cache
-    R->>FS: GET /feed?cursor=982104400&limit=20
-    FS->>RF: ZREVRANGEBYSCORE feed:alice (top 20 < cursor)
-    FS->>RF: Check 3 followed celeb:{id} ZSETs (< cursor)
-    Note over FS: Merge & pick top 20 post_ids
-    FS->>PC: MGET post:{id1} ... post:{id20}
-    Note over FS: Fetch any missing IDs from Sharded MySQL
-    FS-->>R: 20 hydrated posts + nextCursor
+    participant A as Asha
+    participant S as Post service
+    participant W as Feed worker
+    participant R as Redis
+    participant B as Ravi
+    A->>S: New photo
+    S-->>A: Saved
+    S->>W: Post 98210 from Asha
+    loop For each of 200 followers
+        W->>R: Add 98210 to their feed
+    end
+    B->>S: Show my feed
+    S->>R: Read feed:ravi
+    R-->>S: 98210, 98205, ...
+    S-->>B: 20 posts
 ```
 
-Notice two huge wins in this flow:
-1. **Storing ONLY `post_id`s in `feed:{userId}`** cuts Redis RAM by 95% AND guarantees that if an author edits a caption or deletes a photo, updating/deleting the **single** `post:{postId}` entry updates *every* follower's feed immediately without scanning millions of ZSETs!
-2. **Cursor pagination (`cursor = last post_id`):** Using `ZREVRANGEBYSCORE(feedKey, cursor - 1, -inf, 0, 20)` ensures smooth endless scrolling—new incoming posts above `cursor` never shift page 2 rows down or cause duplicate photos!
+- **Good:** reading is extremely fast. It is only one list.
+- **Bad:** famous people. One post would cause 50 million writes. At 100,000 writes per second, that takes **more than 8 minutes**, and all other posts wait behind it.
 
-## Failure handling
+This way is also called **fan-out on write**. "Fan-out" means that one thing becomes many.
+
+### Pull: build the feed when someone reads
+
+When Ravi opens the app, we get the newest posts of everyone he follows, and sort them.
+
+- **Good:** posting is cheap, no matter how many followers you have.
+- **Bad:** reading is slow, because there is a lot to collect.
+
+This is **fan-out on read**. It is also our simple design from above.
+
+### Both together
+
+- **Normal people** (up to about 50,000 followers): **push**.
+- **Famous people:** **pull**. Their posts are in one small list for each star.
+
+When Ravi opens his feed, we take his prepared list and add the newest posts of the few stars he follows:
 
 ```mermaid
 flowchart TD
-    Issue["Feed Edge Cases"] --> I1["Inactive user opens app after 60 days -> Cache evicted; rebuild lazily from follows + posts DB"]
-    Issue --> I2["User unfollows someone -> Filter unfollowed ID or remove on next feed trim"]
-    Issue --> I3["Redis Feed Cache down -> Fallback to Fan-out on Read for top 50 recent followees"]
+    A["Ravi opens the app"] --> B["His prepared list: normal friends"]
+    A --> C["Lists of the 3 stars he follows"]
+    B --> D["Put together, sort, take 20"]
+    C --> D
+    D --> E["Add photos, texts and likes"]
 ```
 
-1. **Cold/inactive user eviction:** Keeping `feed:{userId}` in Redis for users who haven't opened the app in `90 days` wastes RAM! Only push fan-outs to **recently active users** (say, active in past 14–30 days) with TTL `14 days`; if an inactive user returns after 2 months, build their feed once via a fallback DB pull!
-2. **Author deletes a post:** Mark `deleted = true` in MySQL and remove/tombstone `post:{postId}` in Redis; `Feed Service` silently skips any `post_id` whose hydrated post is missing/deleted instead of crashing!
-3. **Media resilience:** Upload originals/resized thumbnails directly via S3 pre-signed URLs and deliver images over a **CDN** so image bytes never touch Spring Boot Feed servers!
+| | Push | Pull | Both |
+| :--- | :--- | :--- | :--- |
+| Reading | Very fast | Slow | Fast |
+| Posting for normal people | 200 writes | 1 write | 200 writes |
+| Posting for stars | 50 million writes | 1 write | 1 write |
+| Complicated? | A little | No | More |
+
+**Where is the border?** There is no magic number. 50,000 is only an example. You find the right one by measuring how long the workers need.
+
+## Deep dive 2: small lists
+
+### Save only the IDs
+
+Should Ravi's list contain the whole post, with text and photo link? No, for two reasons:
+
+1. **Memory.** An ID needs about 50 bytes in Redis with everything around it. A whole post may need 1,000.
+2. **Changes.** If Asha corrects a spelling mistake, we would have to change 200 copies.
+
+So the list holds only IDs. The details are stored once, under `post:98210`.
+
+Let's calculate: `10 million users × 500 IDs × 50 bytes = 250 GB`. That fits into a Redis Cluster. With whole posts, it would be 5,000 GB.
+
+### Fill in the details
+
+1. Read 20 IDs from the list.
+2. Ask Redis for all 20 posts in **one** request.
+3. If some are missing, read them from MySQL and save them in Redis.
+
+```mermaid
+flowchart TD
+    A["feed:42 gives 20 IDs"] --> B["Ask Redis for all 20 posts at once"]
+    B --> C{"Are any missing?"}
+    C -->|"Yes"| D["Read them from MySQL and save them in Redis"]
+    C -->|"No"| E["Send the feed"]
+    D --> E
+```
+
+Step 2 matters. If you ask 20 times, one after another, you have an N+1 problem in Redis.
+
+### Not everyone needs a list
+
+Many people have not opened the app for months. Why should we prepare feeds for them?
+
+- Lists disappear after 30 days without a visit.
+- Workers skip people who have no list.
+- If someone returns after a year, we build their feed once with the slow query from the simple design. It takes a second, and after that it is fast again.
+
+This saves a lot of memory and work.
+
+## Likes
+
+A famous photo gets 100,000 likes in one minute. If each one ran `UPDATE posts SET likes = likes + 1`, they would all wait for the same row.
+
+So, as with clicks in the URL shortener:
+
+1. Save each like as a row, with a unique rule on `(post_id, user_id)`. Nobody can like twice.
+2. Count in Redis.
+3. Write the total to MySQL every few seconds.
+
+The number may be a few seconds old. It does not matter whether you see 100,341 or 100,352.
+
+## Failure handling
+
+| What happens | What we do |
+| :--- | :--- |
+| A post is deleted | Remove the details. When reading, skip IDs without details |
+| You unfollow someone | Check again when reading, or remove their posts in the background |
+| Feed workers are slow | Posts appear later, but nothing is lost. Add more workers |
+| Redis loses the lists | Build them again from MySQL when people come back. Limit how many at once |
+| A worker handles a message twice | No harm. The same ID in the list twice counts once |
+| Your own post is not there yet | Add your own newest posts when reading |
+
+Why does the fifth one work? We use a **sorted set** in Redis, in which each entry can exist only once. Adding it again changes nothing. This is idempotent by nature.
 
 ## How to present it in a 45-minute interview
 
-- **0–5 min:** Scope posting photos, following, reverse-chronological/ranked feed, cursor pagination, and media via S3+CDN.
-- **5–10 min:** Quick math (`100M reads/day ≈ 1,200/sec`, `2M posts/day × 2 MB = 4 TB/day` S3 media, `80–160 GB` Redis for ID-only caches).
-- **10–25 min:** Explain why pure SQL `IN` melts down -> present **Kafka Hybrid Fan-out -> Redis ID-only ZSETs -> Post Cache Hydration + S3/CDN**.
-- **25–38 min:** Raise the **Celebrity Problem yourself** before the interviewer asks! Walk through **Push (`<50k`) vs Pull (`>=50k`)** merge + **Cursor Pagination** + **ID-only storage**.
-- **38–45 min:** Cover inactive-user cache eviction (TTL + lazy rebuild), post deletions, ranking hook (swap sort score from timestamp to ML relevance score later), and media CDN fallback.
+| Time | What to do |
+| :--- | :--- |
+| 0 to 5 min | Agree: posts, follows, feed. Sorted by time |
+| 5 to 10 min | Maths: 50 reads for each post |
+| 10 to 20 min | API, tables and the simple SQL query |
+| 20 to 35 min | Push, then stars, then both together |
+| 35 to 45 min | Only IDs, inactive users, likes and failures |
+
+**Name the problem with stars yourself**, before the interviewer does. It shows that you think ahead.
 
 ## Spring Boot connection
 
-In Spring Boot, Kafka fan-out workers write IDs into Redis `ZSET`s (`ZSetOperations`), capped at 500 items so timelines never grow unbounded:
+The worker that adds new posts to feeds:
 
 ```java
 @Component
-public class FeedFanoutWorker {
+public class FeedWorker {
 
-    private final FollowRepository followRepo;
+    private static final int STAR_LIMIT = 50_000;
+    private static final int FEED_SIZE = 500;
+
+    private final FollowRepository follows;
     private final StringRedisTemplate redis;
 
-    public FeedFanoutWorker(FollowRepository followRepo, StringRedisTemplate redis) {
-        this.followRepo = followRepo;
+    public FeedWorker(FollowRepository follows, StringRedisTemplate redis) {
+        this.follows = follows;
         this.redis = redis;
     }
 
-    @KafkaListener(topics = "post-created", groupId = "feed-fanout-workers")
-    public void onPostCreated(PostCreatedEvent event) {
-        if (event.followerCount() >= 50_000) {
-            // Celebrity path: write ONLY to celebrity outbox (merged on read!).
-            String celebKey = "celeb:" + event.authorId();
-            redis.opsForZSet().add(celebKey, String.valueOf(event.postId()), event.postId());
-            redis.opsForZSet().removeRange(celebKey, 0, -101); // Keep newest 100
+    @KafkaListener(topics = "post-created", groupId = "feed-workers")
+    public void onPost(PostCreated post) {
+        if (post.followerCount() >= STAR_LIMIT) {
+            add("star:" + post.authorId(), post.postId(), 100);
             return;
         }
-        // Normal user path: fan out postId (NOT full post JSON!) to active followers.
-        List<Long> activeFollowers = followRepo.findActiveFollowerIds(event.authorId());
-        for (Long followerId : activeFollowers) {
-            String key = "feed:" + followerId;
-            redis.opsForZSet().add(key, String.valueOf(event.postId()), event.postId());
-            redis.opsForZSet().removeRange(key, 0, -501); // Cap timeline at 500 IDs
-        }
+
+        long lastSeen = 0;
+        List<Long> followers;
+        do {
+            followers = follows.nextActiveFollowers(post.authorId(), lastSeen, 1_000);
+            for (Long follower : followers) {
+                add("feed:" + follower, post.postId(), FEED_SIZE);
+                lastSeen = follower;
+            }
+        } while (followers.size() == 1_000);
+    }
+
+    private void add(String key, long postId, int maxSize) {
+        redis.opsForZSet().add(key, String.valueOf(postId), postId);
+        redis.opsForZSet().removeRange(key, 0, -maxSize - 1);
     }
 }
 ```
 
-Line by line:
-- Checking `event.followerCount() >= 50_000` avoids issuing millions of Redis `ZADD` calls for a single celebrity upload.
-- `redis.opsForZSet().add(key, String.valueOf(event.postId()), event.postId())` uses the chronological Snowflake `postId` as both member and ZSET score—so reverse-chronological cursor queries (`reverseRangeByScore`) work natively in `O(log N)`!
-- `removeRange(..., 0, -501)` trims old entries cleanly so each user's Redis timeline never exceeds `500` IDs.
+- Stars get only one entry in their own list. Nothing is written to followers.
+- We read followers in groups of 1,000, and not all at once.
+- `removeRange` keeps only the newest entries.
+- In a real system, send many Redis commands together, in a **pipeline**. This is much faster than one after another.
+
+**A detail about numbers:** Redis sorts by a decimal number that is exact only up to about 9 × 10¹⁵. Snowflake IDs can be larger. Two posts from almost the same moment could then get the same place in the order. You can use the time in milliseconds as the sorting number instead.
+
+Reading the feed:
+
+```java
+public FeedPage feed(long userId, Long cursor, int limit) {
+    List<Long> ids = new ArrayList<>(feedStore.prepared(userId, cursor, limit));
+    for (Long star : follows.starsFollowedBy(userId)) {
+        ids.addAll(feedStore.star(star, cursor, limit));
+    }
+
+    List<Long> newest = ids.stream()
+            .distinct()
+            .sorted(Comparator.reverseOrder())
+            .limit(limit)
+            .toList();
+
+    Long next = newest.isEmpty() ? null : newest.get(newest.size() - 1);
+    return new FeedPage(postCache.findAll(newest), next);
+}
+```
+
+Each list gives at most 20 posts that are older than the cursor. Together, we sort them and take the best 20. The last ID becomes the next cursor.
 
 ## Real-world example
 
-Large social timelines (including **Instagram**, **X/Twitter**, and **LinkedIn**) have publicly discussed mixing precomputed timeline pushes with on-demand celebrity pulls—plus separating lightweight post ID caches from media CDNs and post-hydration caches. The design above is an **illustrative design** built from standard distributed caching, Kafka fan-out, and cursor-pagination building blocks rather than claiming any specific proprietary production layout.
+**Twitter** has explained publicly how it handled this: prepared timelines in memory for most accounts, and a different way for accounts with very many followers. Many engineers know the problem from there.
+
+Our design is an illustration, and not a description of Instagram's servers. Real apps today also do not sort only by time. A program decides which posts might interest you most. In our design, this would be one more step after putting the lists together.
 
 ## Trade-offs
 
-| Decision | Chosen Approach | Alternative | Trade-off |
-| :--- | :--- | :--- | :--- |
-| Timeline strategy | **Hybrid Push + Celebrity Pull** | Pure Push or Pure Pull | Keeps reads `< 10 ms` for 99% of posts without stalling queues on 50M-follower celebrities |
-| Feed cache payload | **`post_id`s only + Post Cache hydration** | Full post JSON inside every `feed:{userId}` | Cuts Redis RAM ~95% and keeps edits/deletes instant; adds 1 fast batched `MGET` hydration step |
-| Pagination | **Cursor-based (`?cursor=postId`)** | `OFFSET` / `LIMIT` | Zero duplicate/skipped posts when live posts arrive; cannot jump straight to arbitrary "Page 14" |
+| Decision | We chose | We gave up |
+| :--- | :--- | :--- |
+| Prepare feeds | Fast reading | Extra writes and memory |
+| Two ways, for normal people and stars | No 50 million writes | More complicated code |
+| Only IDs in lists | Little memory, easy changes | One more step when reading |
+| No lists for inactive people | We save a lot | Their first visit is slower |
+| Eventual consistency | Speed and availability | New posts appear some seconds later |
 
 ## Confusion trap
 
-### Mistake 1: Pushing a celebrity's post into 50 million followers' Redis feeds
-**Wrong idea:** "Kafka is fast, so pushing 50 million `ZADD` commands per post is fine."
-**Correct idea:** A single popular celebrity post triggers `50M` Redis writes and saturates fan-out queues for everyone else! Push only for normal accounts (`< 50k` followers) and **pull-merge** celebrity outboxes at read time.
+### Mistake 1: "Push is faster, so use it for everyone"
+**Wrong idea:** Reading matters most, so always prepare.
+**Correct idea:** One post by a star would cause 50 million writes and delay everybody else. Use pull for stars.
 
-### Mistake 2: Caching full post JSON (caption, image URLs, likes) inside every follower's feed list
-**Wrong idea:** "Avoid the extra `MGET` hydration call by copying the entire `PostDto` into every follower's `feed:{id}` list!"
-**Correct idea:** Duplicating `1 KB` post JSON across thousands of followers multiplies Redis RAM by 100x AND makes editing captions or deleting a post require hunting down millions of cached feeds! Store **only `post_id`s** in `feed:{userId}` and hydrate from a single shared `post:{id}` cache.
+### Mistake 2: "Save the whole post in each feed"
+**Wrong idea:** Then one step is enough when reading.
+**Correct idea:** It needs about 20 times more memory, and each change must be made in every copy.
 
-### Mistake 3: Caching feeds forever for dormant users who haven't logged in for months
-**Wrong idea:** "Every registered user gets a permanent `feed:{userId}` kept updated in Redis."
-**Correct idea:** On a platform with `200M` registered accounts and `20M` daily users, pushing updates to `180M` dormant feeds wastes `90%` of write CPU and RAM! Expire inactive feed keys (e.g., 14–30 day TTL) and rebuild lazily when dormant users return.
+### Mistake 3: "Use page numbers"
+**Wrong idea:** Page 2 is `OFFSET 20`.
+**Correct idea:** New posts push the others down, and you see some twice. Use a cursor.
 
 ## Interview tip
 
-**Raise the Celebrity Problem yourself** before the interviewer even asks! Walk smoothly through the three options:
-> Pure **Fan-out on Read** melts down SQL with `IN (...)` joins; pure **Fan-out on Write** delivers `< 5 ms` reads yet chokes queues when a 50M-follower celebrity posts. So I use **Hybrid Fan-out**: asynchronously push **only `post_id`s** (never full JSON) via Kafka to active followers' Redis `ZSET`s for normal users, pull-merge high-follower celebrity outboxes on `GET /feed?cursor=...`, hydrate posts via a shared `post:{id}` Redis `MGET` cache, and serve all photos/videos through **S3 + CDN**.
+**Question:** "How do you handle a user with 50 million followers?"
 
-Follow-up question to expect:
-- *"How would you evolve this from reverse-chronological order to an ML-ranked feed?"* Explain precomputing a slightly wider candidate pool (`e.g. 200` recent IDs), scoring candidates asynchronously or in a Ranking service feature store, and caching the ranked cursor window briefly!
+**A strong answer:**
+
+> For normal users, I add the ID of a new post to a prepared list for each follower. For someone with 50 million followers, this would take many minutes and delay everyone else. So I treat accounts above a certain size differently. Their posts go only into one list of their own. When a follower opens the feed, I take the prepared list, add the newest posts of the few stars they follow, and sort. That costs only a few extra reads.
+
+**Follow-up questions:**
+
+- "What if somebody follows 1,000 stars?" That is rare. Keep the stars' lists in memory on each server, and limit how many you look at.
+- "What if a user passes the border from normal to star?" New posts use the new way. Old entries stay and slowly disappear.
+- "How would you sort by interest and not by time?" Take about 500 candidates from the lists, give each one a score and show the best.
 
 ## Key takeaways
 
-1. Social feeds are strongly read-heavy (`~1,200+ reads/sec` vs `23 writes/sec` assumed) and tolerate `1–5s` eventual propagation.
-2. **Fan-out on Write** gives fast reads (`< 10 ms`) yet collapses on high-follower **celebrities**; **Fan-out on Read** handles celebrities cleanly yet slows normal feed loads.
-3. **Hybrid Fan-out** pushes normal accounts (`< 50k` followers) asynchronously via Kafka and pulls/merges celebrity outboxes at read time.
-4. Store **only `post_id`s** in each user's Redis `feed:{userId}` `ZSET` (capped at ~500 entries) and hydrate post bodies via a shared `post:{id}` cache so RAM stays lean and edits/deletes update cleanly.
-5. Always use **Cursor Pagination (`?cursor=postId`)** so new arriving posts never duplicate or skip items while scrolling.
-6. Skip writing feeds for long-dormant accounts (use TTL + lazy rebuild on login) and store all heavy images/videos in **Object Storage (S3) + CDN**.
+1. A feed is read far more often than people post. So do the work **when posting**.
+2. **Push** prepares lists for followers. Reading is then very fast.
+3. **Pull** collects posts when reading. Posting is then very cheap.
+4. Use push for normal people and pull for **stars**.
+5. Store only **IDs** in the lists, and the details once.
+6. Do not prepare feeds for people who never come.
+7. Use a **cursor**, so that nothing appears twice while scrolling.
+8. A delay of a few seconds is fine, but always show people their own posts.
 
 ## Quick check
 
-### What is the major weakness of pure Fan-out on Write?
-**High follower counts (the Celebrity Problem):** when an account with tens of millions of followers makes one post, pushing into every follower's feed cache generates tens of millions of writes and clogs fan-out queues.
+### Why do we prepare feeds in advance?
+People read about 50 times for each new post. It is cheaper to do the work once, when somebody posts.
 
-### What is kept inside each user's Redis `feed:{userId}` cache, and why?
-**Only `post_id`s** (with chronological/score sorting in a ZSET, capped at ~500 items)—never full post payloads—saving huge amounts of Redis RAM and ensuring caption edits or post deletions update in one place.
+### Someone with 50 million followers posts a photo. What does push cost?
+50 million writes, which would take many minutes and block other posts.
 
-### How does Hybrid Fan-out merge celebrity posts cleanly?
-Normal accounts push `post_id`s asynchronously to followers' `feed:{userId}` caches, while celebrities write once to `celeb:{authorId}`; on `GET /feed`, the Feed Service reads `feed:{userId}` plus the few celebrities that user follows and merges top items in RAM.
+### How does a star's post reach your feed?
+It is in the star's own list. When you open the feed, it is added to your prepared list.
 
-### Why use Cursor Pagination instead of `OFFSET`/`LIMIT` on a live social feed?
-Because new posts arrive continuously at the top of the feed; `OFFSET` shifts positions and returns duplicate or skipped posts when scrolling to page 2, whereas a `cursor` anchored on `post_id`/timestamp stays exact.
+### Why do the lists contain only IDs?
+It saves a lot of memory. If a post is changed or deleted, there is only one place to update.
 
-### How do you avoid wasting Redis RAM on 100 million inactive users?
-Give `feed:{userId}` keys a TTL (e.g., 14–30 days), skip pushing fan-outs to dormant accounts, and rebuild their timeline lazily from the database when they log back in.
+### A person comes back after one year and has no list. What happens?
+We build the feed once from the database. This takes a bit longer, and then it is fast again.
 
-### Where are photos and videos stored and served in Instagram Feed?
-Stored as compressed assets in **Object Storage (S3)** and delivered globally through a **CDN**, never inside database rows or Redis feed lists.
+### Why a cursor and not page numbers?
+New posts move the others down. With page numbers, you would see some posts twice.
 
 ## Next
 
-Next: **YouTube** — Instagram Feed served photos (`~2 MB`) from S3 + CDN; what happens when users upload **`1 GB` raw videos** that must be transcoded into multiple resolutions (`360p`, `720p`, `1080p`, `4K`) and streamed smoothly over flaky mobile networks without buffering?
+**YouTube.** Photos of 2 MB were easy: object storage and a CDN. Next, you will work with videos of many gigabytes that must play smoothly, even on a train.

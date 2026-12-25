@@ -1,243 +1,295 @@
 ## What and why
 
-In our previous lesson on Delivery Guarantees and Idempotent Consumers, we used a single database's `@Transactional` block to make wallet updates and event deduplication atomic inside one service.
+In the last lesson, we made one message safe to handle twice. Our order and wallet changes were in **one** database, so one transaction could protect them.
 
-Now assume our system grows into separate services—or separate sharded databases—for **Order**, **Payment**, and **Inventory**. A customer clicks **Place Order**:
+Now imagine that three teams have three services, each with its own database:
 
-1. `Order Service` saves the new order in `Orders DB` (`PENDING`).
-2. `Payment Service` charges `₹2,000` in `Payments DB` (`CHARGED`).
-3. `Inventory Service` tries to reserve 1 pair of sneakers in `Inventory DB`—and discovers **0 items left in stock**!
+1. The **order** service saves the order.
+2. The **payment** service charges ₹500.
+3. The **stock** service takes one phone from the shelf.
 
-In a monolith with one MySQL database, Spring's `@Transactional` would roll back Steps 1, 2, and 3 together cleanly. Across three separate databases owned by three separate services, a single local `@Transactional` **cannot touch `Payments DB` or `Inventory DB`**. Now the shopper's card has been charged `₹2,000` for an out-of-stock order!
+Steps 1 and 2 work. Then step 3 fails, because the last phone has just been sold. The customer has paid for a phone that does not exist.
 
-What breaks if we ignore cross-service failures? Money gets charged without inventory, orders hang forever in half-finished states, and customer support handles angry manual refunds every day. How do distributed systems keep multi-service workflows consistent—either via **Two-Phase Commit** or **Sagas with the Transactional Outbox**?
+With one database, `@Transactional` would undo everything. But one normal transaction **cannot** cover three separate databases.
 
-## Why Two-Phase Commit (2PC) breaks down at microservice scale
+> **In one minute:** When work is spread over several databases, you cannot undo it all with one rollback. Instead, you do the steps one by one. If one fails, you run new steps that cancel the earlier ones. This is called a saga.
 
-The classical textbook solution for multi-database transactions is **Two-Phase Commit (2PC)** led by a central transaction coordinator:
+## First idea: ask everyone before saving
 
-- **Phase 1 (Prepare / Vote):** Coordinator asks `Orders DB`, `Payments DB`, and `Inventory DB`: *"Lock these rows on disk and promise you can commit."* Each DB acquires exclusive locks and replies `YES` or `NO`.
-- **Phase 2 (Commit / Abort):** Only if **all** participants reply `YES`, the coordinator tells everyone `COMMIT`. If even one replies `NO`, everyone runs `ABORT`.
+There is a classic method called **two-phase commit**, or **2PC**. A coordinator is in charge.
 
-Why do modern web microservices avoid 2PC?
+Think of a wedding. First, the official asks both people, "Do you agree?" Only if both say yes are they married.
 
-1. **Blocking on coordinator crash:** If the coordinator crashes right after Phase 1 while participants already replied `YES`, every database holds row locks **indefinitely** waiting to learn whether to commit or abort.
-2. **Slow tail latency:** Everyone moves at the speed of the slowest database over the network, holding locks across multiple round-trips (`50–200 ms`), crushing throughput under load.
-3. **Incompatible APIs:** External services (such as Stripe, Razorpay, or an airline partner API) do not expose 2PC `PREPARE` / `COMMIT` lock hooks at all!
-
-Because holding distributed locks does not scale, modern microservices replace 2PC with **Sagas**.
-
-## How the Saga pattern works (forward vs compensating actions)
-
-Think of booking a holiday package across three independent agencies: Flight, Hotel, and Car Rental. You reserve the Flight first (`Booked!`), then try to book the Hotel (`Sold out!`). You cannot ask the airline to magically erase history with an SQL `ROLLBACK`. Instead, you submit a **cancellation request** (a brand-new business action) to refund your flight!
-
-A **Saga** breaks one large distributed workflow into a sequence of **small local ACID transactions**, one per service. Every local step updates its own database and emits a success or failure signal to trigger the next step.
-
-- If every step succeeds, the saga completes.
-- If Step 3 fails, the saga executes **compensating actions** backward (Step 2 undo -> Step 1 undo) to leave business state consistent again.
+- **Phase 1, prepare:** the coordinator asks each database, "Can you save this?" Each one locks its rows and answers yes or no.
+- **Phase 2, commit:** if all said yes, the coordinator tells everyone to save. If anyone said no, everyone cancels.
 
 ```mermaid
 sequenceDiagram
-    participant O as Order Service
-    participant P as Payment Service
-    participant I as Inventory Service
-    O->>P: 1. Charge Rs 2000
-    P-->>O: 2. Charged OK
-    O->>I: 3. Reserve sneakers
-    I-->>O: 4. Out of stock! (Failure)
-    O->>P: 5. Compensate: Refund Rs 2000
-    P-->>O: 6. Refunded
-    O->>O: 7. Mark Order CANCELLED
+    participant C as Coordinator
+    participant O as Order DB
+    participant P as Payment DB
+    C->>O: Can you save this?
+    O-->>C: Yes (rows are locked)
+    C->>P: Can you save this?
+    P-->>C: Yes (rows are locked)
+    Note over C: Crash here?
+    Note over O,P: Both keep waiting, rows still locked
 ```
 
-Notice two crucial realities about Sagas:
+It keeps data correct, but it has real problems between services:
 
-1. **A compensating action is NOT a database rollback:** It is a brand-new forward transaction (a `Refund` record or `+1` stock adjustment) that stays visible in audit logs and must itself be **idempotent** in case the refund command is retried!
-2. **No Isolation (`I` in ACID is missing):** Between Step 2 (payment charged) and Step 7 (order cancelled), another screen reading the customer's account sees `Payment: CHARGED` and `Order: PENDING`. Your UI and downstream services must tolerate temporary intermediate states (like `PENDING` / `CANCELLING`).
+- **Waiting:** if the coordinator crashes after everyone said yes, the databases must wait with their rows locked. Nobody else can use those rows.
+- **Slow:** everyone waits for the slowest one.
+- **Not always possible:** a payment company will not let you lock its database.
 
-Also remember the **pivot transaction** rule: put the hardest-to-undo step (or un-cancellable step) carefully, and design steps as *compensatable* (can refund), *pivot* (the commit point—after this passes, remaining steps must succeed via retries), and *retriable* (steps after the pivot, like sending receipt emails, that are guaranteed to succeed eventually with retries).
+So most systems with many services use something else.
 
-## Choreography vs Orchestration sagas
+## The saga: small steps that can be cancelled
 
-There are two ways services coordinate a Saga:
+A **saga** splits the work into small steps. Each step is a normal transaction in one database. For each step, you also write a step that cancels it.
 
-1. **Choreography (event-driven, no central boss):** Each service listens to Kafka events and emits its own next event—`OrderService` emits `OrderCreated` -> `PaymentService` listens, charges, and emits `PaymentCharged` -> `InventoryService` listens, reserves, or emits `InventoryFailed` -> `PaymentService` listens and refunds. Good for small flows (2 to 3 steps) with loose coupling; messy once you reach 6+ steps because no single file shows the full workflow and cyclic loops are easy to trigger accidentally.
-2. **Orchestration (central coordinator):** One **Saga Orchestrator** service tells each participant what to do next (`Charge`, `Reserve`, or on failure `Refund`), often storing state in a DB state machine (`STARTED -> CHARGED -> FAILED -> REFUNDED`).
+Think of planning a trip. You book a flight, then a hotel. If there is no hotel, you do not go back in time. You **cancel** the flight and get a refund.
 
-```mermaid
-flowchart TD
-    Orch["Order Saga Orchestrator"] -->|"1. Command: Charge"| Pay["Payment Service"]
-    Pay -->|"2. Reply: Charged"| Orch
-    Orch -->|"3. Command: Reserve"| Inv["Inventory Service"]
-    Inv -->|"4. Reply: Out of Stock"| Orch
-    Orch -->|"5. Compensate: Refund"| Pay
-```
-
-| Aspect | Choreography (Events) | Orchestration (Coordinator) |
+| Step | What it does | How to cancel it |
 | :--- | :--- | :--- |
-| Control | Decentralized across listeners | Single orchestrator tracks state |
-| Adding steps | Simple for 2–3 steps; chaotic past 5 steps | Clear workflow logic in one place |
-| Risk | Hidden dependencies, event cycles | Orchestrator can become complex ("smart hub") if overloaded with domain rules |
-| Best fit | Small decoupled workflows | Complex multi-step checkouts, booking pipelines |
+| 1. Order | Create it as `PENDING` | Set it to `CANCELLED` |
+| 2. Payment | Charge ₹500 | Refund ₹500 |
+| 3. Stock | Reserve one phone | Put it back |
 
-## Closing the dual-write gap with the Transactional Outbox
+The cancelling steps are called **compensating actions**.
 
-Wait—one sneaky failure breaks both Sagas and plain Kafka producers! Look closely at Step 1 in `OrderService`:
-
-1. Insert `Order (status = PENDING)` into `Orders DB`.
-2. Call `kafkaTemplate.send("orders", event)`.
-
-What happens if `Orders DB` commits cleanly and the pod loses power `1 ms` **before** `kafkaTemplate.send` reaches Kafka? The order sits stuck in `PENDING` forever because `PaymentService` never received the event! Conversely, if you publish to Kafka first and `Orders DB` rolls back on a validation check, `PaymentService` charges money for an order that does not exist!
-
-This is the **Dual-Write Problem**, and the **Transactional Outbox** pattern fixes it cleanly:
-
-1. Add an `outbox_events` table inside **`Orders DB`** (the exact same MySQL database as `orders`).
-2. Inside one `@Transactional` method, insert the `orders` row **AND** insert an `outbox_events` row (`payload`, `topic`, `status = NEW`). Now DB write and event recording are 100% atomic!
-3. A background **relay worker** (either a Spring `@Scheduled` poller querying `outbox_events` or a Change Data Capture tool like **Debezium** reading MySQL binlogs) reads new outbox rows and publishes them to Kafka reliably (**at-least-once**).
-4. Once Kafka confirms `ack`, mark the outbox row `SENT` (and downstream consumers rely on idempotency if the relay crashes right before marking `SENT`).
+If all steps work, the order becomes `CONFIRMED`. If step 3 fails, we cancel step 2, then step 1:
 
 ```mermaid
 flowchart TD
-    Svc["OrderService (@Transactional)"] -->|"1. Atomic local commit"| DB[("MySQL: orders + outbox_events")]
-    Relay["Outbox Relay / Debezium CDC"] -->|"2. Poll or tail binlog"| DB
-    Relay -->|"3. Publish (at-least-once)"| Kafka[("Kafka Topic")]
-    Kafka --> Cons["Idempotent Consumer (Payment)"]
+    A["1. Create order: PENDING"] --> B["2. Charge 500"]
+    B --> C{"3. Is there stock?"}
+    C -->|"Yes"| D["Order: CONFIRMED"]
+    C -->|"No"| E["Refund 500"]
+    E --> F["Order: CANCELLED"]
 ```
+
+### A refund is not a rollback
+
+This difference matters.
+
+- A **rollback** makes it look as if nothing ever happened.
+- A **compensating action** is a **new** action. The bank statement shows two lines: minus ₹500, then plus ₹500.
+
+Some things cannot be undone at all, such as a sent email. So put those steps **last**.
+
+### Other people can see the middle
+
+In one database, nobody sees half-finished work. In a saga, they do. For a few seconds, the money is taken, but the order is not confirmed.
+
+That is why we use a clear status, such as `PENDING`. The app can say, "We are confirming your order", which is honest.
+
+## Who tells each service what to do?
+
+There are two styles.
+
+### Choreography: everyone listens
+
+There is no boss. Each service reacts to messages, like dancers who follow each other.
+
+1. Order service: "Order created."
+2. Payment service hears that, charges, and says, "Payment done."
+3. Stock service hears that, and reserves the phone.
+
+- **Good:** nothing extra to build. Fine for 2 or 3 steps.
+- **Bad:** with 8 steps, nobody can see the whole picture any more.
+
+### Orchestration: one conductor
+
+One program, the **orchestrator**, knows all the steps. It tells each service what to do, and what to cancel if something fails.
+
+- **Good:** the whole process is in one place. Easy to follow and fix.
+- **Bad:** one more thing to build and keep running.
+
+| Your process | Choose |
+| :--- | :--- |
+| 2 or 3 easy steps | Choreography |
+| Many steps, or complicated cancelling | Orchestration |
+
+## The hidden gap: saving and sending
+
+Look at this code. It has a bug that is easy to miss:
+
+```java
+orderRepository.save(order);          // 1. Save in MySQL
+kafkaTemplate.send("orders", event);  // 2. Tell the others
+```
+
+What if the server crashes between the two lines? The order is saved, but no other service ever hears about it. It stays `PENDING` forever.
+
+Changing the order does not help. If you send first, and then saving fails, the others work on an order that does not exist.
+
+This is called the **dual-write problem**: two systems, and no transaction that covers both.
+
+### The fix: the outbox
+
+Write the message into a table in the **same** database, in the **same** transaction as the order. This table is called the **outbox**, like the tray on a desk for letters that must be posted.
+
+```mermaid
+flowchart TD
+    A["One transaction"] --> B["Save the order"]
+    A --> C["Save the message in the outbox"]
+    C --> D["A small job reads the outbox"]
+    D --> E["Send it to Kafka"]
+    E --> F["Mark it as sent"]
+```
+
+Now either both are saved, or neither is. If Kafka is down, the message waits in the table.
+
+**Can a message be sent twice?** Yes, if the job crashes after sending but before marking it. This is fine, because your consumers ignore duplicates, as you learned in the last lesson.
 
 ## Spring Boot connection
 
-Here is a practical **Transactional Outbox** setup in Spring Boot so local DB saves and Kafka events never diverge:
+Saving the order and the message together:
 
 ```java
 @Service
-public class OrderCheckoutService {
+public class CheckoutService {
 
-    private final OrderRepository orderRepo;
-    private final OutboxRepository outboxRepo;
+    private final OrderRepository orders;
+    private final OutboxRepository outbox;
+    private final ObjectMapper json;
 
-    public OrderCheckoutService(OrderRepository orderRepo, OutboxRepository outboxRepo) {
-        this.orderRepo = orderRepo;
-        this.outboxRepo = outboxRepo;
+    public CheckoutService(OrderRepository orders, OutboxRepository outbox,
+                           ObjectMapper json) {
+        this.orders = orders;
+        this.outbox = outbox;
+        this.json = json;
     }
 
     @Transactional
-    public Order placeOrder(OrderRequest req) {
-        Order saved = orderRepo.save(new Order(req.userId(), req.sku(), "PENDING"));
-        // Same DB transaction commits both the order AND the outbox event row.
-        OutboxEvent evt = OutboxEvent.newEvent(
-            "order-events",
-            saved.getId().toString(),
-            toJson(new OrderCreatedEvent(saved.getId(), req.amount()))
-        );
-        outboxRepo.save(evt);
-        return saved;
+    public Long placeOrder(OrderRequest request) throws JsonProcessingException {
+        Order order = orders.save(new Order(request.userId(), OrderStatus.PENDING));
+
+        String body = json.writeValueAsString(
+                new OrderCreated(order.getId(), request.amount()));
+        outbox.save(new OutboxMessage("orders", order.getId().toString(), body));
+
+        return order.getId();
     }
 }
 ```
 
-And the relay publisher running on a schedule (with `SELECT ... FOR UPDATE SKIP LOCKED` when running multiple pods):
+`@Transactional` covers both tables, because they are in the same database.
+
+The small job that sends the messages:
 
 ```java
 @Component
-public class OutboxRelayScheduler {
+public class OutboxSender {
 
-    private final OutboxRepository outboxRepo;
-    private final KafkaTemplate<String, String> kafkaTemplate;
+    private final OutboxRepository outbox;
+    private final KafkaTemplate<String, String> kafka;
 
-    public OutboxRelayScheduler(
-            OutboxRepository outboxRepo,
-            KafkaTemplate<String, String> kafkaTemplate) {
-        this.outboxRepo = outboxRepo;
-        this.kafkaTemplate = kafkaTemplate;
+    public OutboxSender(OutboxRepository outbox, KafkaTemplate<String, String> kafka) {
+        this.outbox = outbox;
+        this.kafka = kafka;
     }
 
-    @Scheduled(fixedDelay = 200)
+    @Scheduled(fixedDelay = 500)
     @Transactional
-    public void publishPendingEvents() {
-        List<OutboxEvent> batch = outboxRepo.claimBatchForPublish(50);
-        for (OutboxEvent evt : batch) {
-            // Wait synchronously for broker ack before marking SENT.
-            kafkaTemplate.send(evt.getTopic(), evt.getAggregateKey(), evt.getPayload()).join();
-            evt.markSent();
+    public void sendWaiting() {
+        for (OutboxMessage message : outbox.lockNextUnsent(50)) {
+            kafka.send(message.getTopic(), message.getKey(), message.getBody()).join();
+            message.markSent();
         }
     }
 }
 ```
 
-Line by line:
-- `@Transactional` on `placeOrder` guarantees `orders` and `outbox_events` commit together—neither can exist without the other.
-- `@Scheduled(fixedDelay = 200)` wakes every 200 ms after the prior run completes, grabbing up to `50` unsent rows (`FOR UPDATE SKIP LOCKED` avoids two app pods claiming the same outbox row).
-- `.join()` waits for Kafka's broker acknowledgment before `evt.markSent()` commits, turning failures into safe retries (paired with idempotent consumers downstream).
+- `lockNextUnsent` is our own query. It locks up to 50 rows, so two servers do not take the same ones. In MySQL 8, `FOR UPDATE SKIP LOCKED` does this.
+- `join()` waits until Kafka confirms the message. Only then do we mark it as sent.
+- Turn on `@EnableScheduling` for `@Scheduled` to work.
+
+Larger systems often use a tool called **Debezium** instead. It reads the database's change log and sends new outbox rows to Kafka.
 
 ## Real-world example
 
-Booking a multi-step trip (flight + hotel + airport taxi) is the textbook Saga story. If the airline ticket succeeds (`₹12,000` charged) and the partner hotel API returns `No rooms available`, the travel orchestrator triggers a compensating `CancelFlight + Refund` command to the airline service and marks the itinerary `FAILED` instead of stranding the traveler with an unwanted ticket.
+Think of a travel website. This is an illustrative design. A customer books a flight for ₹12,000, a hotel and a taxi.
 
-In an **illustrative design** for a scalable e-commerce checkout handling `500 orders/sec`, an **Orchestrator Saga** paired with the **Transactional Outbox** ensures `Orders`, `Payments`, and `Inventory` never lock each other across slow network calls while recovering deterministically when stock runs out or a worker crashes mid-checkout.
+1. The flight is booked. ₹12,000 is paid.
+2. The hotel answers, "No rooms available."
+3. The orchestrator cancels the flight and asks for a refund.
+4. The customer sees, "Your trip could not be booked. Your money will be returned."
+
+**What if the refund itself fails?** It must be tried again until it works. If it still fails after many tries, a person must look at it. A saga needs this plan, because a forgotten refund makes customers very angry.
 
 ## Trade-offs
 
-| Pattern | Advantages | Disadvantages | When to choose |
+| | One database | 2PC | Saga |
 | :--- | :--- | :--- | :--- |
-| **Saga (Orchestration / Choreography)** | Scales without cross-DB locks; works across external APIs and different DB engines | No isolation (dirty/pending reads visible mid-saga); must code and test compensating actions | Microservices checkouts, travel bookings, multi-step fulfillment |
-| **Two-Phase Commit (2PC)** | Strong ACID atomicity across compatible DBs | Coordinator failure blocks locks; high tail latency; external REST APIs cannot join | Legacy tightly coupled DBs on the same fast LAN with tiny concurrency |
-| **Transactional Outbox** | Eliminates DB-vs-Kafka dual-write split atomically | Adds outbox table + cleanup + relay/CDC lag (`50–200 ms`); delivers at-least-once | Practically every service publishing domain events to Kafka or RabbitMQ |
+| Can undo everything | Yes | Yes | Only with new cancelling steps |
+| Others see half-finished work | No | Mostly no | Yes |
+| Speed | Fast | Slow | Good |
+| If one part is down | The request fails | Everybody waits | Steps continue later |
+| Code to write | Little | Medium | A lot |
+
+**The best advice:** avoid the problem if you can. If the order and the stock always change together, maybe they belong in **one** service with **one** database.
 
 ## Confusion trap
 
-### Mistake 1: Thinking a compensating action is an automatic database rollback
-**Wrong idea:** "In a Saga, if Step 3 throws an exception, Spring rolls back Steps 1 and 2 automatically."
-**Correct idea:** Steps 1 and 2 already committed their local DB transactions! You must write explicit forward **compensating actions** (refund payment, restock item, cancel booking) that create new compensating records.
+### Mistake 1: "A refund is the same as a rollback"
+**Wrong idea:** The database undoes the payment for me.
+**Correct idea:** A refund is a new action that you must write yourself. Both the payment and the refund stay in the history.
 
-### Mistake 2: Expecting Saga transactions to be isolated
-**Wrong idea:** "Other users will never see an order in `PENDING` or half-paid state during a Saga."
-**Correct idea:** Because each local step commits before the next begins, other requests can read intermediate states (`PENDING`, `CANCELLING`). Build your APIs and UI around explicit state transitions and retries.
+### Mistake 2: "Nobody sees the steps in the middle"
+**Wrong idea:** A saga hides unfinished work, like a normal transaction.
+**Correct idea:** Others can see it. Use a status such as `PENDING`, and show it honestly.
 
-### Mistake 3: Calling `kafkaTemplate.send()` right inside `@Transactional` without an Outbox
-**Wrong idea:** "Putting `kafkaTemplate.send()` at the bottom of my `@Transactional` method guarantees MySQL and Kafka stay in sync."
-**Correct idea:** Kafka is not part of the MySQL transaction! Either Kafka succeeds and MySQL validation fails on commit, or MySQL commits and the process dies before Kafka finishes sending. Use the **Transactional Outbox** so both state and event commit inside the same DB transaction.
+### Mistake 3: "`kafkaTemplate.send` inside `@Transactional` is safe"
+**Wrong idea:** The annotation covers Kafka too.
+**Correct idea:** By default, it covers only the database. The message may go out even if the database rolls back. Use an outbox.
 
 ## Interview tip
 
-If asked: **"How do you handle a transaction that spans Order, Payment, and Inventory microservices?"**
+**Question:** "An order touches three services. How do you keep them in agreement?"
 
-Do not just draw the happy path! Walk through the failure path and dual-write fix:
-> One `@Transactional` cannot span three separate databases, and 2PC holds slow blocking locks and breaks on external payment gateways. Instead, I use a **Saga** (orchestrated for a 3+ step checkout) where each service commits a local transaction and publishes via a **Transactional Outbox**. On the failure path—say Payment charges `₹2,000` and Inventory reports out of stock—the orchestrator triggers an idempotent **compensating action** to refund Payment and transitions the Order to `CANCELLED`. Meanwhile, the UI safely shows intermediate `PENDING` state.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"What if your refund command gets delivered twice?"* Link right back to our previous lesson: the compensating `Refund` action must itself be **idempotent** using `processed_events` or a unique `refund_id`.
+> One database transaction cannot cover three services, and two-phase commit would lock rows and make everyone wait. I would use a saga. Each service does its own small transaction, and each step has a cancelling action, such as a refund. The order stays PENDING until everything has worked. I would use an outbox, so that saving the order and publishing the event cannot get out of step. Every step and every cancelling action must be safe to repeat.
+
+**Follow-up questions:**
+
+- "Choreography or orchestration?" Choreography for a few easy steps, orchestration for longer processes.
+- "What if the cancelling step fails?" Try again with waiting time in between. After many failures, alert a person.
+- "What is the outbox for?" It closes the gap between saving to the database and sending a message.
 
 ## Key takeaways
 
-1. A single Spring `@Transactional` only protects one database; workflows spanning independent services need **2PC** or **Sagas**.
-2. **Two-Phase Commit (2PC)** locks resources across network calls and stalls if the coordinator crashes, making it unsuitable for most microservices.
-3. A **Saga** runs a chain of local transactions; when one fails, **compensating actions** undo prior committed steps with new forward business operations.
-4. Sagas sacrifice isolation (**I** in ACID), so APIs and UIs see explicit intermediate states like `PENDING` and `CANCELLED`.
-5. Use **Choreography** (event listeners) for small 2–3 step flows and **Orchestration** (a coordinator state machine) when workflows grow complex.
-6. Writing to a database and publishing to Kafka separately creates a **dual-write bug** where crashes leave them out of sync.
-7. The **Transactional Outbox** commits both business data and an `outbox_events` row in the same local transaction, then a relay or Debezium CDC publishes safely to Kafka.
-8. Every Saga action and compensating action must be **idempotent** because outbox relays deliver at-least-once.
+1. One normal transaction covers **one** database only.
+2. **2PC** asks everyone first. It is safe, but it locks rows and can get stuck.
+3. A **saga** is a chain of small transactions with cancelling steps.
+4. A **compensating action** is a new action, not a rollback.
+5. Others can see unfinished work, so use a status such as `PENDING`.
+6. **Choreography** has no boss. **Orchestration** has one conductor.
+7. The **outbox** saves the message together with the data, in one transaction.
+8. Every step must be safe to repeat.
 
 ## Quick check
 
-### What is a compensating action in a Saga?
-A new forward business transaction (such as issuing a refund or releasing reserved inventory) that reverses the business effect of an earlier committed local transaction when a later step fails.
+### Why can `@Transactional` not cover three services?
+Each service has its own database. A normal transaction works inside one database only.
 
-### What problem does the Transactional Outbox pattern solve?
-It solves the dual-write problem between a local database and a message broker by saving both the business entity and the event row in the exact same ACID database transaction before a relay publishes to Kafka.
+### In 2PC, what happens if the coordinator crashes after everyone said yes?
+The databases must wait with their rows locked, because they do not know whether to save or cancel.
 
-### Why do microservices generally avoid Two-Phase Commit (2PC)?
-Because 2PC holds exclusive locks across multiple network round-trips, suffers from coordinator crash blocking, and cannot include external REST/payment gateways that lack prepare/commit protocols.
+### The payment worked, but there is no stock. What does the saga do?
+It refunds the payment and sets the order to CANCELLED.
 
-### What is the difference between Saga Choreography and Orchestration?
-In Choreography, services listen and emit events with no central coordinator; in Orchestration, one central orchestrator commands each step and triggers compensations on failure.
+### Why should sending the confirmation email be the last step?
+An email cannot be taken back. Send it only when nothing else can fail.
 
-### Do Sagas provide full ACID isolation?
-No. Each local step commits immediately, meaning other queries can observe intermediate states (`PENDING` or `CANCELLING`) until the Saga finishes or compensates.
+### What is the dual-write problem?
+You write to a database and to a message broker. A crash between the two leaves them out of step.
 
-### Why must compensating actions be idempotent?
-Because outbox relays and message brokers deliver commands **at-least-once**, so a retried refund or cancel command must refund or cancel only once.
+### How does the outbox fix it?
+The message is saved in the same database and the same transaction as the data. A job sends it later.
 
 ## Next
 
-Next: **Leader Election and Consensus** — across our Kafka partitions, Redis Cluster primaries, DB primaries, and Saga orchestrators, one critical question remains: when the current leader machine crashes, how do distributed nodes safely elect **exactly one** new leader without splitting into two competing leaders?
+**Leader Election and Consensus.** Our outbox job runs on several servers, but sometimes only one server should do a job. Next, you will learn how a group of servers agrees on who is in charge.

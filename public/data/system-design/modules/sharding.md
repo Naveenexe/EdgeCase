@@ -1,190 +1,258 @@
 ## What and why
 
-Look at our architecture after Module 9 (**Database Replication**):
+In the last lesson, we added replicas. Each one holds a **full copy** of the data, so we can answer more reads. But two problems remain:
 
-Browser -> CDN -> Active/Standby Load Balancer -> Stateless Spring Boot Servers -> Redis Cache -> 1 Primary MySQL + Read Replicas.
+1. **Too many writes.** Every write still goes to one primary.
+2. **Too much data.** Every server must hold everything. If the data grows to 20 TB, each server needs 20 TB.
 
-Replication solved our read bottleneck and removed the single-DB failure point. Yet look closely at two walls that still stop a fast-growing app:
+> **In one minute:** Sharding splits the data between several databases, so each holds only a part. It lets you handle more writes and more data. It also makes many normal things harder, so use it only when nothing else is enough.
 
-1. **Write capacity ceiling:** Every `INSERT`, `UPDATE`, and `DELETE` still goes to **one single Primary MySQL server**. If our Primary handles `1,500 writes/sec` and traffic jumps to **`6,000 writes/sec`** (millions of chats, orders, or GPS pings), Replication cannot help—adding more replicas actually loads Primary slightly *more*.
-2. **Storage & index size ceiling:** Each node still stores **100% of the entire database**. When a table reaches **10 TB** (`10 billion` rows), even a big B+Tree index grows larger than RAM, forcing slow disk reads on every query and multi-hour backups.
+Think of a library that is too big for one building. You open three. Books by authors A to H go in the first, I to P in the second, and Q to Z in the third. Each building is smaller and less crowded. But now you must know which building to visit.
 
-Remember our filing cabinet analogy? When 50 clerks write into one `A–Z` cabinet, they collide in line. Adding 3 photocopiers (Replicas) helps people *read* files faster, but everyone still lines up at the **exact same cabinet** to insert new folders.
+Each part is called a **shard**.
 
-The solution is **Sharding (Horizontal Partitioning)**: splitting one huge database across multiple independent database servers (**Shards**), where **each shard holds a different subset of the rows**.
+## Replication or sharding?
 
-## Replication vs Sharding (and how they work together)
+These two are easy to mix up:
 
-Developers constantly mix up Replication and Sharding:
-- **Replication:** Every node holds **the same 100% copy** of the data. Scales **reads** and improves **availability**.
-- **Sharding:** Each node holds **different disjoint rows** (for example, `33%` of users on Shard 1, `33%` on Shard 2, `33%` on Shard 3). Scales **writes** and **storage**!
+| | Replication | Sharding |
+| :--- | :--- | :--- |
+| What each server holds | All the data | Only a part of it |
+| Helps with | Reads, and surviving a crash | Writes, and very large data |
+| Compare it to | Copies of the same book | Different books in different buildings |
 
-In real production clusters, large systems combine **both**: each Shard has its own **Primary** (taking writes for those users) plus **Replicas** (for failover and extra reads)!
-
-```mermaid
-flowchart TD
-    APP["Spring Boot App / Shard Router"] -->|"hash(userId)"| R{"Which Shard?"}
-    R -->|"Users A (1/3)"| S1[("Shard 1 Primary + Replicas")]
-    R -->|"Users B (1/3)"| S2[("Shard 2 Primary + Replicas")]
-    R -->|"Users C (1/3)"| S3[("Shard 3 Primary + Replicas")]
-```
-
-Walk through small numbers: suppose 1 MySQL Primary handles `1,500 writes/sec` and holds `1 TB` comfortably. With **4 Shards**, total write capacity scales to roughly `4 * 1,500 = 6,000 writes/sec`, and `4 TB` of data becomes `1 TB` per shard—fitting smoothly inside memory!
-
-## Sharding strategies: Range vs Hash vs Directory
-
-How does the router know whether `user_id = 42` belongs on Shard 1, Shard 2, or Shard 3? That depends on your **Shard Key** (the column used to split rows) and your partitioning strategy:
-
-### 1. Range-Based Sharding
-Split rows by continuous ranges of the shard key—for instance: `user_id 1..1,000,000 -> Shard 1`, `1,000,001..2,000,000 -> Shard 2`, `2,000,001..3,000,000 -> Shard 3`.
-- **Example:** Queries like `WHERE user_id BETWEEN 500 AND 800` hit only Shard 1 cleanly.
-- **Advantage:** Simple to understand and supports contiguous range scans easily.
-- **Disadvantage:** **Hot Shards!** If most active users joined recently (IDs `2,500,000+`), 90% of daily traffic slams **Shard 3** while Shard 1 (old inactive accounts) sits idle!
-
-### 2. Hash-Based Sharding
-Compute a hash function on the shard key and pick the shard: `shard_index = hash(user_id) % 3`.
-- **Example:** `user_id = 1001` hashes onto Shard 2; `1002` hashes onto Shard 0; `1003` hashes onto Shard 1. Even brand-new signups spread evenly across all 3 shards!
-- **Advantage:** Prevents sequential signup hot shards and keeps write load balanced across hardware.
-- **Disadvantage:** Breaks multi-user range queries (scanning IDs `1000..1100` hits every shard), and **changing `N` (from `3` shards to `4` shards) remaps most keys**—forcing huge data migrations (which we fix in Module 11: Consistent Hashing!).
-
-### 3. Directory (Lookup Table) Sharding
-Maintain a separate fast lookup service/table mapping each `tenant_id` (or `user_id`) explicitly to a `shard_id` (cached in Redis!).
-- **Advantage:** Ultra flexible—you can move one giant enterprise customer onto its own dedicated VIP shard without touching anyone else's hash math.
-- **Disadvantage:** Extra network lookup on every query (must cache aggressively), and the directory itself becomes a critical dependency that cannot go down.
+Large systems use both. The data is split into shards, and each shard has its own replicas:
 
 ```mermaid
 flowchart TD
-    S["Sharding Strategy Choice"] -->|"Sequential IDs / Dates"| RNG["Range: Easy scans, risks Hot Shard"]
-    S -->|"Even Write Spread"| HSH["Hash: Balanced load, hard range scans"]
-    S -->|"Enterprise VIP Tenants"| DIR["Directory: Flexible moves, lookup dependency"]
+    A["App"] --> S0[("Shard 0: users 0, 3, 6...")]
+    A --> S1[("Shard 1: users 1, 4, 7...")]
+    A --> S2[("Shard 2: users 2, 5, 8...")]
+    S0 --> R0[("Copy of shard 0")]
+    S1 --> R1[("Copy of shard 1")]
+    S2 --> R2[("Copy of shard 2")]
 ```
 
-## Choosing a shard key and handling hot shards
+If shard 1 fails and its copy cannot take over, a third of the users are affected. The others can still use the app.
 
-Picking the wrong **Shard Key** ruins a sharded architecture. A good shard key has two traits:
-1. **High cardinality & even spread:** Many distinct values so load distributes across shards (e.g., `user_id` or `tenant_id`, NOT `country = India` where 80% of users land on one shard!).
-2. **Present in almost every query:** If 95% of endpoints filter by `user_id` (`GET /users/{id}/orders`), sharding both `users` and `orders` by **`user_id`** keeps all of one user's data on **the exact same shard**—avoiding cross-shard queries!
+## How do you decide where a row goes?
 
-### The Hot Shard (Celebrity) problem
-What if you shard `posts` by `author_id`, and a celebrity with 80 million followers posts a photo? Millions of likes and reads pound **that single shard** holding `author_id = celebrity`! Even Hash Sharding puts all keys for one `author_id` on one shard.
+You choose a column, called the **shard key**, and a rule. Suppose the key is `user_id`. There are three common rules.
 
-To mitigate extreme hot shards: cache the celebrity's post heavily in Redis/CDN, or append a small random suffix to split viral write counters across shards (`celebrity_post_0..9` -> sum reads later).
+### 1. By range
 
-## What breaks once you shard a database
+| Shard | Users |
+| :--- | :--- |
+| 0 | 1 to 1,000,000 |
+| 1 | 1,000,001 to 2,000,000 |
+| 2 | 2,000,001 to 3,000,000 |
 
-Sharding unlocks massive write scale—**and breaks four things you took for granted on one MySQL server**:
+- **Good:** easy to understand. Finding users 500 to 800 needs only one shard.
+- **Bad:** new users all land on the last shard, and new users are often the most active. One shard is very busy while the others rest. This is called a **hot shard**.
 
-1. **Cross-shard `JOIN`s break:** You cannot run one fast SQL `JOIN` across `Shard 1` and `Shard 3` on different physical servers. You either co-locate related tables by the same shard key (`user_id`), duplicate small lookup fields, or fetch separately and merge in Spring Boot.
-2. **Scatter-gather queries slow everything down:** If `orders` is sharded by `user_id`, what happens when Customer Support runs `SELECT * FROM orders WHERE order_date = '2026-12-10'` (missing `user_id`)? The router must query **ALL 10 shards** in parallel and merge 10 partial lists!
-3. **Cross-shard ACID transactions fail or crawl:** Deducting money on `Shard 1` and crediting a merchant on `Shard 3` cannot use a normal single-DB `@Transactional`. Multi-node distributed locks (Two-Phase Commit) are slow and brittle, leading systems toward **Saga patterns** (covered in Stage 2).
-4. **Auto-increment primary keys collide:** If both `Shard 1` and `Shard 2` use MySQL `AUTO_INCREMENT`, both generate `order_id = 500`! You need a globally unique ID scheme (UUIDs, Snowflake IDs, or shard-embedded IDs—covered in Stage 2).
+### 2. By hash
+
+`shard = hash(user_id) % 3`
+
+A hash turns the ID into a number that looks random, so users are spread out.
+
+- **Good:** the work is shared evenly.
+- **Bad:** users 500 to 800 are now spread over all the shards. And if you go from 3 shards to 4, most users have to move.
+
+### 3. By a lookup table
+
+A small table says where each customer lives: "Customer 77 is on shard 2".
+
+- **Good:** very flexible. You can give one huge customer a shard of their own.
+- **Bad:** every request needs a lookup first, and if the table is not available, nothing works. So it must be cached and copied.
+
+| Rule | Even spread | Search by range | Easy to move data |
+| :--- | :--- | :--- | :--- |
+| Range | Often not | Yes | Medium |
+| Hash | Yes | No | Hard |
+| Lookup table | You decide | Depends | Yes |
+
+## Choosing the shard key
+
+This is the most important decision, because it is very painful to change later. A good key has three qualities:
+
+1. **Many different values.** `user_id` has millions. `country` may have only a few that matter, and most users may live in one.
+2. **An even spread.** No single value should hold a large part of the data.
+3. **It appears in most queries.** This is the one people forget.
+
+Why does the third matter? Suppose orders are split by `user_id`:
+
+- "Show the orders of user 42" goes to **one** shard. Fast.
+- "Show the 100 newest orders in the shop" must ask **every** shard, then combine the answers. Slow.
 
 ```mermaid
 flowchart TD
-    Q1["Query WITH Shard Key (user_id=42)"] -->|"Direct Route (Fast)"| ONE[("Hits ONLY Shard 2")]
-    Q2["Query WITHOUT Shard Key (date=today)"] -->|"Scatter-Gather (Slow)"| ALL1[("Shard 1")]
-    Q2 --> ALL2[("Shard 2")]
-    Q2 --> ALL3[("Shard 3")]
+    Q1["Orders of user 42"] --> A["Ask 1 shard"]
+    Q2["100 newest orders in the shop"] --> B["Ask shard 0"]
+    Q2 --> C["Ask shard 1"]
+    Q2 --> D["Ask shard 2"]
+    B --> M["Combine and sort"]
+    C --> M
+    D --> M
 ```
+
+Asking every shard and combining the answers is called **scatter-gather**. It is as slow as the slowest shard. A few such queries are fine, but if most of your queries are like this, you chose the wrong key.
+
+### The celebrity problem
+
+Even a good key can fail. If one user has 50 million followers, the shard that holds them gets far more work than the others. Common fixes are caching that user's data, or giving them a shard of their own.
+
+## What becomes harder
+
+Sharding is not free. Things that were easy in one database stop working:
+
+| Before | After sharding | What people do |
+| :--- | :--- | :--- |
+| `JOIN` any two tables | Rows may be on different servers | Keep related data on the same shard |
+| One transaction for everything | A normal transaction covers one shard only | Design so that most changes stay in one shard |
+| `AUTO_INCREMENT` gives unique IDs | Two shards both create order 500 | Use a special ID generator |
+| One `ALTER TABLE` | Run it on every shard | Automate it |
+
+The first fix deserves an example. If both `users` and `orders` are split by `user_id`, then user 42 and all of their orders are on the same shard. Joins and transactions for one user still work.
+
+You will learn the other fixes in later lessons, called **ID Generation** and **Distributed Transactions**.
+
+## Try everything else first
+
+Sharding should be close to last on your list:
+
+```mermaid
+flowchart TD
+    A["The database is struggling"] --> B["1. Add indexes, fix slow queries"]
+    B --> C["2. Add a cache"]
+    C --> D["3. Use a bigger machine"]
+    D --> E["4. Add read replicas"]
+    E --> F["5. Move old data elsewhere"]
+    F --> G["6. Shard"]
+```
+
+Each step is easier than the next one. A single modern database server can be surprisingly powerful, and many successful companies never need to shard.
 
 ## Spring Boot connection
 
-Spring Data JPA expects **one** logical `DataSource` (or read/write pair), so sharding requires an external routing proxy or a routing library:
-
-1. **External Sharding Proxy (e.g. Vitess for MySQL, Citus for PostgreSQL):** Your Spring Boot app keeps using standard `spring-boot-starter-data-jpa` and connects to the proxy just like a single MySQL host; the proxy parses SQL and routes to the right shard automatically.
-2. **Application-side Routing (e.g. Apache ShardingSphere-JDBC or custom `AbstractRoutingDataSource`):** Your Java app hashes the shard key in code and picks the matching shard pool:
+Here is a small version of how an app can pick a shard. First, remember the chosen shard for the current request:
 
 ```java
-public class ShardContext {
-    private static final ThreadLocal<String> CURRENT_SHARD = new ThreadLocal<>();
-    public static void setShard(String shard) { CURRENT_SHARD.set(shard); }
-    public static String getShard() { return CURRENT_SHARD.get(); }
-    public static void clear() { CURRENT_SHARD.remove(); }
-}
+public final class ShardContext {
 
-// Inside service or filter before DB call:
-String shardKey = "shard_" + (Math.abs(userId.hashCode()) % totalShards);
-ShardContext.setShard(shardKey);
-try {
-    return orderRepository.findByUserId(userId);
-} finally {
-    ShardContext.clear(); // Always clear ThreadLocal on Tomcat worker threads!
+    private static final ThreadLocal<String> CURRENT = new ThreadLocal<>();
+
+    public static void set(String shard) { CURRENT.set(shard); }
+    public static String get() { return CURRENT.get(); }
+    public static void clear() { CURRENT.remove(); }
+
+    private ShardContext() { }
 }
 ```
 
-Line-by-line notes:
-- `ThreadLocal<String>`: Holds the chosen shard name for the active HTTP request thread so `AbstractRoutingDataSource.determineCurrentLookupKey()` routes HikariCP to `shard_0`, `shard_1`, or `shard_2`.
-- `finally { ShardContext.clear(); }`: **Mandatory!** Embedded Tomcat reuses worker threads across users—forgetting `.clear()` leaks User A's shard onto User B's next request!
-- Never rely on `@GeneratedValue(strategy = GenerationType.IDENTITY)` across sharded tables—generate IDs in the application (Snowflake / UUIDv7) before calling `save()`.
+A `ThreadLocal` is a variable with a separate value for each thread. So two requests running at the same time do not mix up their shards.
+
+Then use it before asking the database:
+
+```java
+public List<Order> findOrders(long userId) {
+    int shard = Math.floorMod(Long.hashCode(userId), SHARD_COUNT);
+    ShardContext.set("shard_" + shard);
+    try {
+        return orderRepository.findByUserId(userId);
+    } finally {
+        ShardContext.clear();
+    }
+}
+```
+
+- `floorMod` always gives 0 or more. Java's normal `%` can give a negative number.
+- An `AbstractRoutingDataSource`, which you saw in the last lesson, reads `ShardContext` and chooses the database.
+- `finally` always clears the value. Tomcat uses its threads again and again, so a value left behind could send the **next** user to the wrong shard.
+- Do not call this inside a transaction that is already open. The connection was chosen when that transaction started.
+
+In real projects, teams usually use a ready-made tool, such as **Vitess** or **Apache ShardingSphere**, or a database that does this by itself.
 
 ## Real-world example
 
-**Instagram engineering** has publicly described sharding PostgreSQL across thousands of logical shards mapped onto physical database servers. To avoid scatter-gather lookups when opening a single photo URL, Instagram embedded the **logical shard ID bits directly inside each generated 64-bit photo ID**—so any app server reading the photo ID immediately computes which shard holds that photo with zero extra directory lookup!
+**Instagram's** engineers have written publicly about how they split their PostgreSQL data. They made several thousand **logical shards**, spread over a much smaller number of real servers. When they need more servers, they move some logical shards, and users do not have to be sorted again.
+
+They also put the shard number **inside** each photo's ID. So when someone opens a photo, the app can read the ID and know which shard to ask.
+
+**The idea to remember:** create many small shards from the start, even if they share a few machines. Growing then means moving whole shards.
 
 ## Trade-offs
 
-- **Advantages:** Scales **writes** (`INSERT`/`UPDATE`/`DELETE`) and **total storage** near-linearly across many commodity DB servers; keeps hot working sets small enough to fit inside each shard's buffer pool RAM; isolates failure blast radius (if Shard 2 goes down, 2/3 of users still work!).
-- **Disadvantages:** Huge jump in operational complexity; breaks cross-shard SQL `JOIN`s and normal ACID `@Transactional`; requires distributed unique IDs; scatter-gather queries are slow; resharding live clusters (`4 -> 8` shards) is stressful and risky.
-- **Alternative:** Before sharding, exhaust **indexing, query tuning, archiving old rows, Redis caching, Read Replicas, and Vertical Scaling** on one well-tuned Primary—modern single PostgreSQL/MySQL instances easily handle tens of terabytes and thousands of writes/sec!
-- **When to choose:** Shard **only** when a single Primary genuinely hits write saturation, storage/backup limits, or maintenance downtime even after caching, indexing, and vertical upgrades.
+| Good | Bad |
+| :--- | :--- |
+| Handles many more writes | Joins and transactions become hard |
+| Data can grow past one machine | Much more to run and monitor |
+| A failure affects only some users | A bad shard key is very hard to fix |
+
+**When to use it:** one primary cannot keep up with the writes, or the data is too big for one machine, and you have already tried the easier steps.
+
+**When not to:** because the system "might be big one day".
+
+**Alternative:** a database that splits data by itself, such as Cassandra, DynamoDB or CockroachDB. It hides much of the work, but has its own rules to learn.
 
 ## Confusion trap
 
-### Mistake 1: "We just passed 1 million rows in MySQL—time to shard!"
-- **Wrong idea:** Sharding is needed as soon as tables hit millions of rows.
-- **Correct idea:** 1 million rows with proper indexes is tiny (`< 1 GB`) and runs in `< 1 ms` on a single server. Sharding is one of the **last** scaling steps, after indexing, caching, replicas, and vertical scaling.
+### Mistake 1: "We have 1 million rows, so it is time to shard"
+**Wrong idea:** A million rows is a lot.
+**Correct idea:** With good indexes, one server can handle many millions of rows. Look at the load and the size, not only the number of rows.
 
-### Mistake 2: "Sharding and Replication are two names for having multiple databases."
-- **Wrong idea:** Adding shards and adding replicas solve the same problem.
-- **Correct idea:** **Replication** copies the *same* data across nodes to scale **reads** and add failover. **Sharding** splits *different* subsets of rows across nodes to scale **writes** and **storage**.
+### Mistake 2: "Sharding and replication are the same thing"
+**Wrong idea:** Both mean several databases.
+**Correct idea:** Replicas hold the **same** data. Shards hold **different** data.
 
-### Mistake 3: "After sharding, Spring Boot `@Transactional` still protects updates across two users."
-- **Wrong idea:** Hibernate transactions automatically work across Shard 1 and Shard 3.
-- **Correct idea:** A local JDBC transaction only runs on **one** database connection/shard. Updating User A on Shard 1 and User B on Shard 3 requires application-level compensation (Sagas) or expensive distributed coordinators.
+### Mistake 3: "`@Transactional` still protects everything"
+**Wrong idea:** A transfer between two users is safe as before.
+**Correct idea:** If the users are on different shards, one normal transaction cannot cover both.
 
 ## Interview tip
 
-**Interviewer question:** *"Our single Primary MySQL server is maxed out on writes at 8,000 inserts/sec and data reached 12 TB. What do you do?"*
+**Question:** "How would you shard an orders table?"
 
-**Strong answer:**
-*"First confirm we already pruned/archived cold history and tuned indexes. Since writes and storage exceed one primary, introduce **Hash Sharding** across N database shards (each paired with replicas)."*
+**A strong answer:**
 
-Immediately address the 3 follow-up checkpoints interviewers look for:
-1. **Shard key choice:** State the exact column (e.g., `user_id` or `tenant_id`) and why it keeps common queries on one shard.
-2. **Hot shard mitigation:** Explain how viral celebrities/tenants are protected (cache + key salting).
-3. **Broken SQL features:** Explicitly mention distributed IDs (no `AUTO_INCREMENT`), avoiding cross-shard joins, and how resharding motivates **Consistent Hashing**.
+> First, I would confirm that we need it, after indexes, caching, replicas and a bigger machine. Then I would look at the queries. Most of them are "show my orders", so I would use user_id as the shard key and spread users by hash. All of a user's orders are then on one shard. A search across all orders would have to ask every shard, so I would send those to a separate search or reporting system. I would also need IDs that are unique across shards.
+
+**Follow-up questions:**
+
+- "What if one user is huge?" Cache their data, or move them to their own shard.
+- "How do you add a shard later?" With `hash % N`, most rows move. Use many logical shards or consistent hashing.
+- "Why not use the date as the key?" All of today's writes would go to one shard.
 
 ## Key takeaways
 
-1. **Sharding** splits a single database horizontally so each **shard** stores a distinct subset of rows.
-2. **Replication** scales **reads**; **Sharding** scales **writes and storage** (production clusters often use both per shard).
-3. **Range sharding** supports range queries easily but suffers **hot shards** on sequential signups.
-4. **Hash sharding** spreads writes evenly across shards, though changing shard count (`N`) remaps keys unless managed carefully.
-5. **Directory sharding** gives flexible per-tenant placement at the cost of maintaining a highly available lookup map.
-6. A strong **shard key** has high cardinality, even distribution, and appears in most queries to avoid slow **scatter-gather** fan-outs.
-7. Sharding breaks **cross-shard `JOIN`s**, local **ACID transactions**, and per-table **`AUTO_INCREMENT` IDs**.
-8. **Shard late:** Always optimize indexes, queries, caching, replicas, and vertical size before accepting sharding complexity.
+1. **Sharding** splits data so that each database holds a part.
+2. **Replication** helps with reads. Sharding helps with writes and size.
+3. You can split by **range**, by **hash** or with a **lookup table**.
+4. A good **shard key** has many values, spreads evenly and appears in most queries.
+5. Asking every shard is called **scatter-gather**, and it is slow.
+6. Joins, transactions and automatic IDs become harder.
+7. Try indexes, caching, a bigger machine and replicas first.
 
 ## Quick check
 
-### What is the fundamental difference between Database Replication and Sharding?
-**Replication** keeps complete copies of the **exact same data** on multiple servers to scale reads and survive crashes. **Sharding** splits **different subsets of rows** across separate database servers to scale writes and storage capacity.
+### What is the main difference between a replica and a shard?
+A replica holds all of the data. A shard holds only a part of it.
 
-### Why can Range Sharding by `user_id` or `created_at` create a Hot Shard?
-Because brand-new users and today's active writes all fall at the top end of the sequence, concentrating 90% of daily traffic onto the newest shard while older shards holding older inactive accounts sit underused.
+### Why can splitting by range create a hot shard?
+New users get the highest IDs, so they all land on the last shard. New users are often the most active.
 
-### What makes a Shard Key a bad choice?
-Low cardinality or skew (putting 80% of traffic onto one shard, like `country`), or choosing a column missing from your primary API queries—which forces slow scatter-gather scans across every shard.
+### Orders are split by `user_id`. Why is "the newest 100 orders in the shop" slow?
+Those orders can be on any shard. The app must ask all of them and combine the answers.
 
-### Why do MySQL `AUTO_INCREMENT` IDs break when you shard the `orders` table?
-Each shard generates its own independent sequence starting at `1, 2, 3...`, so Shard 1 and Shard 2 will both produce duplicate `order_id = 100` rows, colliding when referenced globally.
+### Why does `AUTO_INCREMENT` cause trouble?
+Each shard counts by itself, so two shards can create the same ID.
 
-### Why must a custom Spring Boot `ThreadLocal` shard context always call `.clear()` in a `finally` block?
-Because Embedded Tomcat reuses worker threads across requests. Leaving `shard_2` stuck on a thread after a request finishes causes the next unrelated user on that thread to read or write to the wrong database shard!
+### Why is `country` a poor shard key?
+There are few values, and most users may live in one country. One shard would get most of the work.
 
-### When should you actually introduce Database Sharding in a growing product?
-Only as a **late step**—once indexes, query optimization, Redis caching, Read Replicas, archiving old data, and reasonable vertical scaling can no longer keep up with Primary write volume or storage limits.
+### What should you try before sharding?
+Indexes, better queries, a cache, a bigger machine and read replicas.
 
 ## Next
 
-**Module 11: Consistent Hashing** — Remember the huge pain we just saw in Hash Sharding (`hash(key) % N`) and distributed Redis caching? When adding or removing a single server changes `N` from `3` to `4`, almost every key moves at once. Let's fix that using a hash ring.
+**Consistent Hashing.** We saw that going from 3 shards to 4 moves most of the data. Next, you will learn a clever way to add a server while moving only a small part.

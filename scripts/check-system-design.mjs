@@ -135,8 +135,19 @@ async function main() {
   const pendingSlugs = [];
   let totalMermaidParsed = 0;
 
+  const comingSoonSlugs = [];
+
   for (const mod of allModules) {
     const filePath = path.join(MODULES_DIR, `${mod.slug}.md`);
+
+    // Coming-soon lessons are listed in the app but have no lesson file yet
+    if (mod.status === 'coming-soon') {
+      comingSoonSlugs.push(mod.slug);
+      if (fs.existsSync(filePath)) {
+        failures.push(`[${mod.slug}] Marked coming-soon but its lesson file is still published`);
+      }
+      continue;
+    }
 
     if (!fs.existsSync(filePath)) {
       failures.push(`[${mod.slug}] Missing module file: ${filePath}`);
@@ -261,6 +272,10 @@ async function main() {
 
   if (pendingSlugs.length > 0) {
     console.log(`\nPending modules (${pendingSlugs.length}): ${pendingSlugs.join(', ')}`);
+  }
+
+  if (comingSoonSlugs.length > 0) {
+    console.log(`\nComing soon (${comingSoonSlugs.length}): ${comingSoonSlugs.join(', ')}`);
   }
 
   if (failures.length > 0) {

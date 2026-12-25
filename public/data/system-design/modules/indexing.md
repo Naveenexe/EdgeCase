@@ -1,110 +1,171 @@
 ## What and why
 
-In Module 7 (**SQL vs NoSQL**), we saw why core transactional data like `users` and `orders` belongs in **MySQL** for ACID safety and clean relational queries.
-
-Now trace what happens six months after launch. Your `orders` table grows from `500` rows to **`10,000,000` rows**. Suddenly, your user profile page calling:
+In the last lesson, we decided to keep orders and payments in MySQL. At first, it is fast. A year later, the `orders` table has 10 million rows, and this query takes 5 seconds:
 
 ```sql
-SELECT * FROM orders WHERE user_id = 42 ORDER BY created_at DESC LIMIT 20;
+SELECT * FROM orders WHERE user_id = 42;
 ```
 
-jumps from `3 ms` to **`3,500 ms`**! Remember Module 2: HikariCP's 10 connections stall behind 3.5-second queries, Tomcat threads pile up, and the whole app feels broken.
+Nothing is broken. MySQL is checking all 10 million rows, one by one, to find the few that belong to user 42.
 
-Why did MySQL suddenly slow down 1,000x? Because without an **index**, MySQL has no shortcut to find `user_id = 42`—it reads **all 10,000,000 rows from first to last** (**Full Table Scan**)!
+> **In one minute:** An index is a sorted list that tells the database where each row is. It turns a search through millions of rows into a few quick steps. The cost is slower writes and extra space.
 
-Think of a 1,000-page printed textbook on computer networks. If I ask *"Find every page mentioning DNS"*, without an index you must flip through pages 1, 2, 3... all the way to page 1,000. With the alphabetical **Index** at the back of the book, you look up `"D -> DNS"` in seconds and jump straight to pages `18, 104, 312`.
+Think of a 600-page textbook. To find "photosynthesis", you could read every page. Or you could open the index at the back, find the word and go straight to page 214. A database index is the same idea.
 
-A **database index** is that alphabetical shortcut: a separate sorted data structure that lets MySQL jump directly to matching rows in milliseconds instead of reading the entire table.
+**This is usually the first thing to check when a query is slow.** It is cheaper than adding a cache, a server or a new database.
 
-## How B-Tree indexes work in MySQL InnoDB
+## Without an index: read everything
 
-Most SQL indexes use a **B+Tree** (a balanced tree kept automatically sorted by key). Let's trace small numbers to see why B+Tree speed feels magical:
+When MySQL has no index to use, it does a **full table scan**. It reads every row and asks, "Is this one user 42?"
 
-- Suppose your `orders` table holds **10,000,000 rows**.
-- **Without an index (Full Table Scan):** MySQL checks up to `10,000,000` rows (`O(N)` work—seconds on disk/buffer pool).
-- **With a B+Tree index:** Each tree node holds hundreds of keys/pointers (`fan-out ~500`), so a tree storing 10,000,000 entries is only **3 or 4 levels tall**! MySQL follows just **3 to 4 page hops** (`O(log N)` work—under `1 ms`) straight to the matching leaf pages!
+| Rows in the table | Rows checked |
+| :--- | :--- |
+| 1,000 | 1,000 |
+| 1 million | 1 million |
+| 10 million | 10 million |
+
+The work grows with the table. That is why an app can be fast in testing, with 100 rows, and slow in real life.
+
+## With an index: a few steps
+
+MySQL keeps an index in a structure called a **B+ tree**. You do not need the details. You need the idea: **it is sorted, and every step throws away most of what is left.**
+
+Think of guessing a number between 1 and 1,000. If someone says "higher" or "lower" each time, you need at most 10 guesses, not 1,000. A B+ tree is even better, because each step has hundreds of choices instead of two.
 
 ```mermaid
 flowchart TD
-    Q["Find 'Rohan'"] --> R["Root Node: M"]
-    R -->|"Rohan < M"| L["Branch: A to L"]
-    R -->|"Rohan >= M"| RG["Branch: M to Z"]
-    L --> L1["Leaf: A..F"]
-    L --> L2["Leaf: G..L"]
-    RG --> R1["Leaf: M..S (Found Rohan!)"]
-    RG --> R2["Leaf: T..Z"]
+    R["Top: which range has 42?"] --> A["1 to 1,000"]
+    R --> B["1,001 to 2,000"]
+    R --> C["2,001 and above"]
+    A --> A1["1 to 40"]
+    A --> A2["41 to 80"]
+    A2 --> L["user 42: orders 7, 58 and 910"]
 ```
 
-### Clustered Index vs Secondary Index (InnoDB detail)
-In MySQL's **InnoDB** storage engine, there are two types of indexes:
-1. **Clustered Index (Primary Key `id`):** The table *itself* is physically stored inside the `id` B+Tree, sorted by `id`. Looking up `WHERE id = 500` takes one tree search and gives you the full row immediately.
-2. **Secondary Index (e.g. on `email` or `user_id`):** A separate B+Tree sorted by `email` whose leaf nodes store `(email -> primary_key_id)`. When you run `SELECT * FROM users WHERE email = 'a@b.com'`, InnoDB searches the `email` B+Tree to find `id = 500`, then does a second quick hop into the Clustered Index (`id = 500`) to grab `name`, `phone`, and remaining columns!
+Suppose each step has 500 choices. Then:
+
+- 2 steps can reach `500 × 500 = 250,000` rows.
+- 3 steps can reach **125 million** rows.
+
+So MySQL finds one user among 10 million rows in about 3 steps.
+
+## Two kinds of index in MySQL
+
+This explains many things that look strange at first.
+
+- The **primary key** index holds the **whole row**. The table itself is stored in order of `id`. It is also called the **clustered index**.
+- Every other index is a **secondary index**. It holds only the indexed column and the `id` of the row.
+
+So a search by email takes two trips:
 
 ```mermaid
 flowchart TD
-    Q["SELECT * FROM users WHERE email='a@b.com'"] --> SEC["1. Search Secondary Index (email -> id=500)"]
-    SEC --> PRI["2. Lookup Primary Clustered Index (id=500 -> full row)"]
+    A["Find email asha@mail.com"] --> B["Email index says: id is 42"]
+    B --> C["Primary key index: go to id 42"]
+    C --> D["Read the whole row"]
 ```
 
-*(Bonus optimization: if a query only needs columns already inside the index, like `SELECT id FROM users WHERE email = 'a@b.com'`, InnoDB skips step 2 completely—called a **Covering Index**!)*
+The second trip can be skipped. If the index already has every column you asked for, MySQL does not need the row. This is called a **covering index**. It is one more reason to avoid `SELECT *`.
 
-## Composite indexes and the leftmost prefix rule
+## Indexes on two columns
 
-Real Spring Boot queries rarely filter by only one column. Most look like:
+You often search by one column and sort by another:
 
 ```sql
-SELECT * FROM orders
+SELECT id, total, created_at
+FROM orders
 WHERE user_id = 42
 ORDER BY created_at DESC
 LIMIT 20;
 ```
 
-You can create a **Composite Index** spanning two columns: `(user_id, created_at)`. InnoDB sorts entries **first by `user_id`**, and for rows with the **same `user_id`**, sorts them by **`created_at`**.
+The best index here covers both columns:
 
-Think of a printed phone directory sorted by `(LastName, FirstName)`:
-- Finding everyone named **`LastName = Sharma`**: super fast! All `"Sharma"` entries sit together in one contiguous block.
-- Finding **`LastName = Sharma AND FirstName = Rahul`**: super fast! Inside the `"Sharma"` block, first names are already sorted!
-- Finding everyone with **`FirstName = Rahul`** *(ignoring `LastName`)*: **broken!** `"Rahul"` appears scattered inside `"Agarwal"`, `"Gupta"`, `"Patel"`, and `"Sharma"`—you have to read almost the entire directory!
+```sql
+CREATE INDEX idx_user_created ON orders (user_id, created_at);
+```
 
-This is the **Leftmost Prefix Rule**: an index on `(a, b, c)` speeds up filters on `(a)`, `(a, b)`, and `(a, b, c)`, **but does NOT help queries filtering only on `(b)` or `(c)`**.
+This is a **composite index**. It is sorted by `user_id` first. For each user, it is then sorted by `created_at`.
+
+### The order of the columns matters
+
+Think of a phone book. It is sorted by last name, then by first name.
+
+| You look for | Easy? | Why |
+| :--- | :--- | :--- |
+| Last name Sharma | Yes | All the Sharmas are together |
+| Last name Sharma, first name Rahul | Yes | Inside Sharma, first names are sorted |
+| First name Rahul only | No | Rahuls are spread all over the book |
+
+An index on `(user_id, created_at)` behaves the same way:
+
+| Query filters on | Does the index help? |
+| :--- | :--- |
+| `user_id` | Yes |
+| `user_id` and `created_at` | Yes |
+| `created_at` only | Usually not |
+
+This is called the **leftmost prefix rule**: you must use the index's columns from the left, without skipping the first.
+
+**A simple guide:** put the columns you compare with `=` first, and the column you sort or use as a range last.
+
+## When MySQL ignores your index
+
+You created an index, but the query is still slow. These are the usual reasons:
+
+| Problem | Example | Better |
+| :--- | :--- | :--- |
+| A function on the column | `WHERE YEAR(created_at) = 2026` | `WHERE created_at >= '2026-01-01' AND created_at < '2027-01-01'` |
+| A wildcard at the start | `LIKE '%gmail.com'` | `LIKE 'rahul%'` can use it |
+| Too many rows match | 99% of the rows have `active = 1` | Reading the whole table is faster |
+| Different types | `phone = 98765` when `phone` is text | `phone = '98765'` |
+
+The first one makes sense if you think of the phone book again. It is sorted by name. If someone asks for "names with 6 letters", the order does not help you.
+
+## Every index has a cost
+
+If indexes are so good, why not index every column?
+
+Because each index is a separate sorted list, and it must be updated on every write. With 8 indexes, adding one order means updating the table and 8 lists.
 
 ```mermaid
 flowchart TD
-    IDX["Composite Index: (user_id, created_at)"] --> Q1["WHERE user_id = 42 -> Uses Index (Fast!)"]
-    IDX --> Q2["WHERE user_id = 42 ORDER BY created_at DESC -> Uses Both (Super Fast!)"]
-    IDX --> Q3["WHERE created_at > '2026-01-01' -> Skips Prefix, Full Scan (Slow!)"]
+    I["Insert 1 order"] --> T["Update the table"]
+    I --> A["Update index 1"]
+    I --> B["Update index 2"]
+    I --> C["Update index 3"]
 ```
 
-Also remember **Module 3 (Cursor Pagination)**: `WHERE user_id = 42 AND id < 90000 ORDER BY id DESC LIMIT 20` uses `(user_id, id)` cleanly—every page from page 1 to page 100,000 stays under `5 ms`!
+Indexes also take up disk space and memory. So add an index for a real, frequent query, and remove the ones nobody uses.
 
-## When indexes fail or slow your system down
+## Check with EXPLAIN
 
-Indexes are not free magic. Watch out for two critical failure cases:
+Never guess whether an index is used. Ask MySQL. Put `EXPLAIN` in front of the query:
 
-### 1. Queries that silently bypass an existing index
-Even if `created_at` or `email` is indexed, MySQL ignores the index when you write:
-- **Functions on the indexed column:** `WHERE YEAR(created_at) = 2026` disables the index. Write a range instead: `WHERE created_at >= '2026-01-01' AND created_at < '2027-01-01'`.
-- **Leading wildcards:** `LIKE '%gmail.com'` cannot use a standard B+Tree sorted from the left character (`LIKE 'rahul%'` *can*).
-- **Low-cardinality boolean columns:** Indexing `is_deleted` where 99% of rows are `false` rarely helps—reading 99% via an index does extra random hops compared to scanning sequentially.
+```sql
+EXPLAIN SELECT id, total, created_at FROM orders WHERE user_id = 42;
+```
 
-### 2. The hidden write penalty (why you never index every column)
-Every time your Spring Boot app runs `INSERT`, `UPDATE`, or `DELETE` on `orders`, MySQL cannot just append the row once—it must update the Clustered Index **plus every single Secondary Index** on that table to keep B+Trees sorted!
+Look at three columns in the answer:
 
-Suppose a table has **10 secondary indexes**: 1 `INSERT` actually triggers **11 separate B+Tree updates** plus extra disk/RAM consumption (bloating the InnoDB Buffer Pool so hot rows get evicted!).
+| Column | Bad sign | Good sign |
+| :--- | :--- | :--- |
+| `type` | `ALL`, which means a full scan | `ref`, `range` or `const` |
+| `key` | `NULL`, so no index is used | The name of your index |
+| `rows` | Millions | A small number |
 
 ## Spring Boot connection
 
-In Spring Boot, declare deliberate indexes using **Flyway SQL migrations** (best for production control) or JPA `@Table(indexes = ...)`, and always verify with `EXPLAIN`:
+You can describe an index on the entity:
 
 ```java
 @Entity
 @Table(
     name = "orders",
-    indexes = {
-        @Index(name = "idx_orders_user_created", columnList = "user_id, created_at")
-    }
+    indexes = @Index(name = "idx_user_created", columnList = "user_id, created_at")
 )
 public class Order {
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -117,94 +178,104 @@ public class Order {
 }
 ```
 
-Line-by-line explanation:
-- `@Table(name = "orders", indexes = ...)`: Instructs Hibernate schema generation (if enabled in dev) about required indexes—note that in production you should manage DDL via **Flyway** (`V2__add_orders_user_created_idx.sql`) rather than `spring.jpa.hibernate.ddl-auto=update`.
-- `@Index(name = "idx_orders_user_created", columnList = "user_id, created_at")`: Builds a composite index ordered by `user_id` first, then `created_at`—matching `findTop20ByUserIdOrderByCreatedAtDesc(Long userId)`.
-
-In Flyway (`V2__add_orders_idx.sql`) and while debugging in MySQL CLI:
+**Be careful:** `@Index` works only when Hibernate creates the tables for you. In real projects, that is normally turned off. Create the index in a migration file instead, using a tool such as **Flyway**:
 
 ```sql
-CREATE INDEX idx_orders_user_created ON orders (user_id, created_at DESC);
-
-EXPLAIN SELECT id, total_cents, created_at
-FROM orders
-WHERE user_id = 42
-ORDER BY created_at DESC
-LIMIT 20;
+-- V7__add_order_index.sql
+CREATE INDEX idx_user_created ON orders (user_id, created_at);
 ```
 
-When reading `EXPLAIN` output:
-- `type: ALL` and `key: NULL` -> **Danger!** Full Table Scan across all rows.
-- `type: ref` or `range` and `key: idx_orders_user_created` -> **Healthy!** B+Tree index used cleanly.
+A **migration** is a file that changes the database step by step, so every environment ends up the same.
+
+Your repository method stays simple:
+
+```java
+List<Order> findTop20ByUserIdOrderByCreatedAtDesc(Long userId);
+```
+
+Spring writes a query with a filter on `user_id` and a sort on `created_at`, which is exactly what our index is made for.
 
 ## Real-world example
 
-Think of an **"Order History"** screen on Amazon or Zomato showing *"Your latest 20 orders"*. Out of 50 million total platform orders across millions of customers, Customer #42 only owns 35 orders. With `(user_id, created_at DESC)` indexed, MySQL jumps straight to those exact 20 rows in ~`1 ms` regardless of whether total platform orders double next year!
+Think of the "Your orders" page in a shopping app. This is an illustrative case. The table has 50 million orders, and you have 35 of them.
+
+- **Without an index:** 50 million rows are checked, each time anyone opens the page.
+- **With the index on `(user_id, created_at)`:** MySQL jumps to your section, which is already sorted by date, and reads 20 entries.
+
+The page stays fast even if the table doubles, because **your** section stays small.
 
 ## Trade-offs
 
-- **Advantages:** Turns `O(N)` multi-second scans into `O(log N)` sub-millisecond lookups; cuts MySQL CPU and disk I/O dramatically; enforces uniqueness (`UNIQUE INDEX` for emails and Module 3 idempotency keys).
-- **Disadvantages:** Slows down `INSERT`, `UPDATE`, and `DELETE` (every modified indexed column updates its B+Tree); consumes extra disk space and precious InnoDB Buffer Pool RAM; adds lock overhead on heavy write tables.
-- **Alternative:** For wildcard text search (`"%blue wireless headphones%"`) or multi-filter faceting across 15 optional attributes, offload search to a dedicated **Full-Text Search Engine** (like Elasticsearch / OpenSearch) instead of piling 15 indexes onto MySQL.
-- **When to choose:** Index `FOREIGN KEY`s (`user_id`), `UNIQUE` business keys (`email`, `idempotency_key`), and columns appearing frequently in `WHERE`, `JOIN`, and `ORDER BY` clauses of your slow queries.
+| Good | Bad |
+| :--- | :--- |
+| Reads become much faster | Every write does more work |
+| One line of SQL, no new servers | Uses disk space and memory |
+| Can also keep values unique | Too many indexes are hard to manage |
+
+**When to add one:** on columns used often in `WHERE`, `JOIN` and `ORDER BY`.
+
+**When not to:** on tiny tables, on columns nobody searches, or on columns with only two values.
+
+**One warning:** adding an index to a very large, busy table can take a long time and slow the system down. Do it at a quiet hour, and test it first.
 
 ## Confusion trap
 
-### Mistake 1: "Let's index every column on the table just in case!"
-- **Wrong idea:** More indexes = always faster database.
-- **Correct idea:** Unused indexes waste gigabytes of disk and RAM, slow every `INSERT`/`UPDATE`/`DELETE`, and push genuinely hot working data out of MySQL's memory buffer pool. Index **query patterns**, not random columns.
+### Mistake 1: "Index every column to be safe"
+**Wrong idea:** More indexes mean a faster database.
+**Correct idea:** Each one slows down every write. Add an index only for queries you really run.
 
-### Mistake 2: "My composite index on `(user_id, created_at)` will speed up `WHERE created_at >= '2026-12-01'`."
-- **Wrong idea:** A composite index works equally well for any column listed inside it.
-- **Correct idea:** By the **Leftmost Prefix Rule**, `(user_id, created_at)` only sorts globally by `user_id` first. Queries omitting `user_id` fall back to scanning the index or whole table unless `created_at` has its own separate index.
+### Mistake 2: "An index on (user_id, created_at) helps a search by date"
+**Wrong idea:** Both columns are in the index, so both are fast.
+**Correct idea:** It is sorted by user first. For a search by date only, you need another index that starts with `created_at`.
 
-### Mistake 3: "Our table has 5 million rows and reads are slow—we need Sharding!"
-- **Wrong idea:** Millions of rows automatically require distributed database shards.
-- **Correct idea:** Five million indexed rows easily fit inside a single modern MySQL instance in under 1–2 GB and answer indexed queries in `1 ms`. Always check `EXPLAIN` and fix missing indexes **months or years before** considering sharding!
+### Mistake 3: "Our table has 5 million rows, so we need more servers"
+**Wrong idea:** Millions of rows are too many for one MySQL server.
+**Correct idea:** With good indexes, one server can often handle many millions of rows. Check the indexes first.
 
 ## Interview tip
 
-**Interviewer question:** *"Our `orders` table has 20 million rows and `GET /users/{id}/orders` takes 4 seconds. How do you speed it up?"*
+**Question:** "A query became slow as the table grew. What do you do?"
 
-**Strong answer:**
-*"First, inspect the query with **`EXPLAIN`** and check MySQL's slow query log before changing infrastructure—most single-table slowdowns come from missing or misaligned indexes."*
+**A strong answer:**
 
-Then state the exact fix:
-1. Add a composite index on `(user_id, created_at DESC)` (or `(user_id, id DESC)` with cursor pagination) so MySQL jumps straight to that user's newest orders in `O(log N)` time.
-2. Select only needed DTO columns (`Covering Index` if possible) rather than `SELECT *` with lazy Hibernate joins.
-3. Explicitly note the write trade-off: avoid redundant indexes because each extra index slows writes and consumes RAM.
+> I would run EXPLAIN to see whether it does a full table scan. If it does, I would add an index that matches the query, with the equality columns first and the sort column last. I would check that the query does not use a function on the column, because that stops the index from working. Then I would run EXPLAIN again to prove it is used. I would also remember that each index makes writes a little slower.
+
+**Follow-up questions:**
+
+- "Why not index everything?" Writes would become slow, and memory would be wasted.
+- "What is a covering index?" An index with all the columns the query needs, so the row itself is not read.
+- "When will an index not help?" When most rows match, or when the query changes the column with a function.
 
 ## Key takeaways
 
-1. Without an index, MySQL performs a **Full Table Scan** (`O(N)`), reading up to every row on disk/buffer.
-2. Standard SQL indexes use a **B+Tree**, letting MySQL locate rows among millions in **3–4 page hops** (`O(log N)`).
-3. In InnoDB, the primary key is the **Clustered Index** (holds row data); **Secondary Indexes** point to the primary key (`id`).
-4. **Composite indexes** follow the **Leftmost Prefix Rule**: `(a, b)` helps `(a)` and `(a, b)`, not `(b)` alone.
-5. Functions on columns (`YEAR(created_at)`) and leading wildcards (`'%foo'`) prevent B+Tree usage.
-6. Every index speeds up **reads** while slowing down **writes** (`INSERT`/`UPDATE`/`DELETE`) and using extra RAM/storage.
-7. Never index every column—index columns used in `WHERE`, `JOIN`, `ORDER BY`, and `UNIQUE` constraints.
-8. Run `EXPLAIN` and tune indexes **before** introducing Redis, Replicas, or Sharding.
+1. Without an index, MySQL reads every row. This is a **full table scan**.
+2. An **index** is a sorted structure that finds rows in a few steps, even among millions.
+3. The primary key index holds the whole row. Other indexes hold the column and the `id`.
+4. In a **composite index**, the order of the columns matters. Start from the left.
+5. Functions on a column and a leading `%` stop the index from being used.
+6. Every index makes writes slower. Add only the ones you need.
+7. Use `EXPLAIN` to check, before and after.
 
 ## Quick check
 
-### Why does a Full Table Scan become catastrophic as a table grows?
-Reading every row sequentially scales linearly (`O(N)`): scanning 10,000 rows might finish in 5 ms in memory, but scanning 10,000,000 rows reads gigabytes of pages, taking seconds and saturating disk I/O and HikariCP connections.
+### Why does a query get slower as the table grows?
+If there is no useful index, MySQL checks every row. More rows mean more work.
 
-### Why do indexes slow down `INSERT`, `UPDATE`, and `DELETE` operations?
-Every time a row is inserted, deleted, or has an indexed column modified, MySQL must update not only the primary Clustered Index table, but also rebalance and update **every Secondary Index B+Tree** attached to that table.
+### How is a database index like the index of a book?
+Both are sorted lists that tell you where to look, so you do not have to read everything.
 
-### Does a composite index on `(user_id, created_at)` speed up `SELECT * FROM orders WHERE created_at > '2026-01-01'`?
-Generally no. By the **Leftmost Prefix Rule**, the B+Tree is sorted primarily by `user_id` first, so filtering solely on `created_at` cannot jump to a contiguous range and usually triggers a full scan.
+### You have an index on `(user_id, created_at)`. Which search will not use it well?
+A search by `created_at` only, because the index is sorted by `user_id` first.
 
-### How is InnoDB's Clustered Index different from a Secondary Index?
-The **Clustered Index** (the primary key `id`) stores the actual row columns right inside its leaf pages. A **Secondary Index** (such as `email`) stores only the indexed value plus the `id`, requiring a second lookup into the Clustered Index unless all requested columns sit in the index (a Covering Index).
+### Why is `WHERE YEAR(created_at) = 2026` slow?
+The index is sorted by the full date, not by the year. Use a date range instead.
 
-### Why does `WHERE YEAR(created_at) = 2026` fail to use an index on `created_at`?
-Because the B+Tree stores raw `created_at` timestamps, not precomputed `YEAR(...)` outputs—MySQL would have to compute `YEAR(...)` on every single row. Rewriting it as a range (`created_at >= '2026-01-01' AND created_at < '2027-01-01'`) lets MySQL use the B+Tree directly.
+### What is the cost of adding an index?
+Every insert, update and delete does more work, and the index uses disk space and memory.
 
-### Why should you verify slow queries with `EXPLAIN` before jumping to Database Sharding?
-Sharding introduces massive operational complexity, breaks cross-shard joins, and complicates transactions. Often a slow query on 10–50 million rows is just missing a single composite index that fixes latency from seconds down to 1 ms on one server.
+### What does `type: ALL` mean in EXPLAIN?
+MySQL is reading the whole table. On a large table, you probably need an index.
 
 ## Next
 
-**Module 9: Database Replication** — Once queries are indexed cleanly and Redis caches hot keys, what happens when cache misses and fresh SQL reads still push `4,000 reads/sec` at a single MySQL server whose ceiling is `1,000 reads/sec`—or when that single MySQL box crashes?
+**Database Replication.** Our queries are fast now, but there is still only one MySQL server. If it fails, everything stops. Next, you will learn how to keep copies of the whole database.

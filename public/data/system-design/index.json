@@ -236,27 +236,27 @@
     {
      "slug": "zomato",
      "title": "Zomato",
-     "status": "ready"
+     "status": "coming-soon"
     },
     {
      "slug": "netflix",
      "title": "Netflix",
-     "status": "ready"
+     "status": "coming-soon"
     },
     {
      "slug": "amazon",
      "title": "Amazon",
-     "status": "ready"
+     "status": "coming-soon"
     },
     {
      "slug": "google-drive",
      "title": "Google Drive",
-     "status": "ready"
+     "status": "coming-soon"
     },
     {
      "slug": "distributed-cache",
      "title": "Distributed Cache",
-     "status": "ready"
+     "status": "coming-soon"
     }
    ]
   },
@@ -267,17 +267,17 @@
     {
      "slug": "docker",
      "title": "Docker",
-     "status": "ready"
+     "status": "coming-soon"
     },
     {
      "slug": "docker-compose",
      "title": "Docker Compose",
-     "status": "ready"
+     "status": "coming-soon"
     },
     {
      "slug": "aws-basics",
      "title": "AWS Basics",
-     "status": "ready"
+     "status": "coming-soon"
     },
     {
      "slug": "kubernetes",
@@ -287,7 +287,7 @@
     {
      "slug": "ci-cd",
      "title": "CI/CD",
-     "status": "ready"
+     "status": "coming-soon"
     }
    ]
   }

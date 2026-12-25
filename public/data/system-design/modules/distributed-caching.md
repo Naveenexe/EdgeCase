@@ -1,233 +1,272 @@
 ## What and why
 
-In our previous lesson on Message Queues and Kafka, we moved slow background work onto asynchronous brokers so traffic spikes would not stall our Spring Boot APIs. Now look back at the single Redis cache we added in Stage 1 (`Caching and Redis`) and the `Consistent Hashing` algorithm we covered right after `Sharding`.
+In the caching lesson, we put **one** Redis server in front of MySQL. It worked very well. Now the app has grown, and that one server has three problems:
 
-Until now, our architecture placed **one Redis server** in front of our database shards. That single server works well until data size or request volume outgrows one box:
+1. **Not enough memory.** We want to cache 180 GB, but the machine has 64 GB.
+2. **Too many requests.** One Redis server runs commands mostly one at a time, so it has a limit.
+3. **It can fail.** If it does, every request goes to MySQL at once, and MySQL may fail too.
 
-1. **Memory limit:** Suppose your system needs to cache **180 GB** of sessions, shopping carts, and product data (an assumption), while one Redis machine has **64 GB** of RAM. Keys get evicted constantly, hit rate crashes, and queries flood MySQL.
-2. **CPU ceiling:** Redis executes commands on one main event-loop thread, handling roughly 100,000 ops/sec on typical hardware (an assumption). If a flash sale hits **300,000 cache reads/sec**, that single box hits 100% CPU and latency climbs from `1 ms` to `80 ms`.
-3. **Single point of failure:** If one standalone Redis server crashes, 100% of requests miss and slam the database at once—a total **thundering herd** outage.
+> **In one minute:** A distributed cache spreads its data over several servers. Redis Cluster does this by cutting all the keys into 16,384 small groups, and giving each server some of the groups. Each server also has a copy that can take over.
 
-What breaks if we ignore this? Scaling vertically (buying a huge 512 GB machine) hits cost walls and keeps a single point of failure. Running isolated Redis boxes with naive `hash(key) % N` drops most cached keys whenever you add a node.
+This is the same idea as **sharding** and **replication**, which you already know. This time we use them for a cache.
 
-**Distributed caching (specifically Redis Cluster)** fixes this by spreading the keyspace across several primary nodes, each backed by replicas. What new problem does this create? Multi-key operations fail across different nodes, async replication can drop the newest writes on failover, and a single viral **hot key** can still overload one primary.
+## Why not use `hash % 3`?
 
-## How Redis Cluster splits data across 16,384 hash slots
+With three Redis servers, we could choose one like this: `hash(key) % 3`.
 
-Remember from **Consistent Hashing** how classic rings place servers along a `0` to `2^32 - 1` circle? Redis Cluster uses a related **fixed-bucket** design: it splits the entire keyspace into **16,384 fixed hash slots**, numbered `0` through `16383`.
+You already saw the problem in the Consistent Hashing lesson. When we add a fourth server, about 75% of the keys get a new home. Those keys are now "missing", and all of those requests go to MySQL.
 
-Every primary node owns a slice of those slots. In an assumed 3-primary cluster storing **180 GB** total:
+We need a way to add servers and move only a few keys.
 
-- **Primary 1** owns slots `0` to `5460` (`~60 GB`)
-- **Primary 2** owns slots `5461` to `10922` (`~60 GB`)
-- **Primary 3** owns slots `10923` to `16383` (`~60 GB`)
+## The answer: 16,384 slots
 
-Each primary pairs with at least one **Replica** node copying its writes asynchronously. If Primary 2 dies, Replica 2 wins promotion from surviving primaries and serves slots `5461` to `10922`.
+Redis Cluster puts a middle step between keys and servers. The middle step is called a **hash slot**.
+
+Think of a large office with many letters to sort. Instead of deciding for each person, you make 16,384 numbered boxes. Each worker looks after some of the boxes. When a new worker joins, you hand over some boxes. You do not sort every letter again.
+
+There are always exactly 16,384 slots. With three servers:
+
+| Server | Slots it looks after | Data (example) |
+| :--- | :--- | :--- |
+| Redis 1 | 0 to 5460 | About 60 GB |
+| Redis 2 | 5461 to 10922 | About 60 GB |
+| Redis 3 | 10923 to 16383 | About 60 GB |
+
+### Finding a key
+
+1. The app wants `product:105`.
+2. The Redis client in your app calculates `CRC16(key) % 16384`. CRC16 is only a hash function. Suppose the answer is **7210**.
+3. The client has a small map of which server has which slots. Slot 7210 is on Redis 2.
+4. It asks Redis 2 directly.
 
 ```mermaid
 flowchart TD
-    App["Spring Boot App (Lettuce Client)"] -->|"Slot 0..5460"| P1["Primary 1 (0-5460)"]
-    App -->|"Slot 5461..10922"| P2["Primary 2 (5461-10922)"]
-    App -->|"Slot 10923..16383"| P3["Primary 3 (10923-16383)"]
-    P1 -->|"Async sync"| R1["Replica 1"]
-    P2 -->|"Async sync"| R2["Replica 2"]
-    P3 -->|"Async sync"| R3["Replica 3"]
+    K["product:105"] --> H["Hash it: slot 7210"]
+    H --> M["Look at the map"]
+    M --> R1["Redis 1: 0 to 5460"]
+    M ==> R2["Redis 2: 5461 to 10922"]
+    M --> R3["Redis 3: 10923 to 16383"]
 ```
 
-Let's trace `GET product:105` from your Spring Boot app step by step:
+There is no extra server in the middle. The app goes straight to the right place.
 
-1. The Redis client (Lettuce) computes `CRC16("product:105")`.
-2. It calculates `slot = CRC16("product:105") % 16384`. Assume the result is `7210`.
-3. The client looks up slot `7210` in its locally cached **slot map** and sees `Primary 2`.
-4. It sends `GET product:105` straight to `Primary 2` in **1 network hop** (no central proxy needed).
+### Adding a server
 
-Why exactly `16,384` slots? Cluster nodes send gossip heartbeats to one another every second, including a bitmap showing which slots each node owns. A 16,384-bit bitmap fits inside **2 KB**, keeping heartbeat traffic tiny while dividing keys smoothly across up to ~1,000 nodes.
+When Redis 4 joins, an administrator starts a command that moves some slots from each old server to the new one. Only the keys in those slots move, which is about a quarter of them. Everything else stays where it is, and the cache keeps working.
 
-## Slot resharding, redirects, and hash tags
+**Is this consistent hashing?** It solves the same problem, but it is not the ring you learned about. Redis uses a fixed number of slots, and people decide who gets which slots.
 
-When 3 primaries fill up and you add **Primary 4**, Redis does not invalidate the whole cache. An operator migrates a range of slots (for instance, ~4,096 slots drawn evenly from Primaries 1, 2, and 3) to Primary 4 while traffic keeps running.
+## What if my map is old?
 
-If a Spring Boot client still holds an older slot map, Redis replies with two redirect codes:
+Slots can move while your app is running. Redis handles this with two short answers:
 
-- **MOVED redirect:** Slot `7210` moved permanently. Redis answers `-MOVED 7210 10.0.1.14:6379`. The client updates its local slot table and retries on Primary 4.
-- **ASK redirect:** Slot `7210` is currently mid-transfer between Source and Target. If that specific key already moved, Source replies `-ASK 7210 10.0.1.14:6379`. The client sends `ASKING` + the command once to Target without updating its permanent map yet.
+- **MOVED:** "Slot 7210 lives on Redis 4 now." The client updates its map and asks Redis 4.
+- **ASK:** "I am moving this slot right now. Ask Redis 4 this one time." The client does not change its map yet.
 
 ```mermaid
 sequenceDiagram
-    participant App as App Client (stale map)
-    participant P2 as Primary 2 (old owner)
-    participant P4 as Primary 4 (new owner)
-    App->>P2: GET product:105 (slot 7210)
-    P2-->>App: MOVED 7210 Primary4
-    Note over App: Update local slot map
-    App->>P4: GET product:105
-    P4-->>App: Cached product JSON
+    participant A as App
+    participant R2 as Redis 2
+    participant R4 as Redis 4
+    A->>R2: Get product:105
+    R2-->>A: MOVED, it is on Redis 4
+    Note over A: Update the map
+    A->>R4: Get product:105
+    R4-->>A: Here it is
+    A->>R4: Next time, ask directly
 ```
 
-Now look at multi-key commands such as `MGET user:42:profile user:42:cart` or Lua scripts. Because `user:42:profile` and `user:42:cart` hash differently, they usually land on different primaries. Redis Cluster rejects cross-node multi-key commands with `CROSSSLOT Keys in request don't hash to the same slot`.
+You do not write code for this. The Redis client in Spring Boot does it for you.
 
-Fix this with **hash tags** using curly braces `{...}`. When a key contains `{...}`, Redis hashes **only the substring inside the first braces**:
+## Keys that must stay together
 
-- `user:{42}:profile` hashes only `"42"`
-- `user:{42}:cart` hashes only `"42"`
+Redis has commands that use several keys at once, such as `MGET`. In a cluster, these keys may be on different servers, and Redis refuses:
 
-Both keys land in the exact same hash slot on the exact same primary, so `MGET`, `MULTI`/`EXEC`, and Lua scripts succeed. Avoid broad tags like `{global}` on millions of keys, or every key piles onto one slot and breaks balancing.
+`CROSSSLOT Keys in request don't hash to the same slot`
 
-## Failure cases: failover loss, hot keys, and cluster outages
+The fix is a **hash tag**. If part of a key is inside curly brackets, only that part is hashed:
 
-Redis Cluster provides horizontal scale and automatic failover, yet four failures still cause incidents.
+- `cart:{42}` uses only `42`
+- `session:{42}` uses only `42`
 
-First, **asynchronous replication loses recent writes on crash**. Primary 2 replies `OK` to Spring Boot *before* Replica 2 receives the write. If Primary 2 loses power `2 ms` later, Replica 2 promotes to Primary missing those `2 ms` of writes. For a cache, a miss loads cleanly from MySQL, so small write loss is usually acceptable—unlike a primary financial ledger.
+Both keys now land in the same slot, so one command can read both.
 
-Second, **a hot key bottlenecks one primary**. If a celebrity shares `product:999` and **250,000 req/sec** hit that one key, even a 10-node cluster sends every single request to the **one primary** owning `product:999`'s slot. Fix hot keys in two ways:
-- **L1 local cache (Caffeine):** Cache ultra-hot entries inside each Spring Boot pod's RAM for `1 to 3 seconds`, absorbing 99% of reads locally.
-- **Salted key copies:** Store copies `product:999:copy:0` through `copy:9` across different slots and read one at random (best for read-heavy values).
+**Do not overuse it.** If you wrote `{shop}` in every key, all of your data would land on one server.
+
+## What can go wrong?
+
+### One server fails
+
+Each main server, called a **primary**, has at least one **replica**. If a primary stops answering, the other primaries agree that it is gone, and its replica takes over.
+
+Copying to replicas is asynchronous. So the last few writes before the crash may be lost. For a cache, this is fine, because the real data is in MySQL.
+
+### One key is far too popular
+
+A famous cricketer posts a photo, and 200,000 requests per second ask for `post:999`. That is one key, so it is in one slot, on one server. Adding ten more servers does **not** help. This is called a **hot key**.
+
+Two common fixes:
+
+1. **Keep it in each app server's memory** for 1 to 3 seconds. With 50 app servers and a 1-second copy, Redis gets only about 50 requests per second for that key.
+2. **Make several copies** under different names, such as `post:999:1` to `post:999:10`. Each reader picks one at random, so the work is spread out.
 
 ```mermaid
 flowchart TD
-    Traffic["250,000 req/s for product:999"] --> App["Spring Boot Instances"]
-    App -->|"Check 2s L1 Caffeine cache"| Local{"Local Hit?"}
-    Local -->|"Yes (99%)"| Fast["Return in 0.05 ms"]
-    Local -->|"No (1%, ~100 req/s)"| Redis["Redis Cluster Primary"]
+    U["200,000 requests per second"] --> A["50 app servers, each keeps a 1-second copy"]
+    A -->|"About 50 per second"| R["Redis"]
+    R -->|"Only on a miss"| M[("MySQL")]
 ```
 
-Third, **replica reads risk stale data**. Setting `ReadFrom.REPLICA_PREFERRED` spreads read load onto replicas, but async replication lag means reads can return an older value right after a write.
+A cache inside the app is often called **L1**, and Redis is then called **L2**. **Caffeine** is a popular Java library for L1.
 
-Fourth, **what if a cache cluster goes down?** If a bad deploy or multi-node split takes out slots, the database needs protection from the sudden miss wave. Pair Redis Cluster with short timeouts (`300–500 ms`), circuit breakers, per-instance request coalescing (so 500 concurrent misses make 1 DB query), and edge rate limits.
+### The whole cache is down
+
+If every request suddenly goes to MySQL, it may fall over. To protect it:
+
+- Use **short timeouts**, so a slow Redis does not block your app.
+- **Limit** how many requests may go to MySQL at once.
+- Show a simpler page if you must. A page without recommendations is better than no page.
 
 ## Spring Boot connection
 
-Spring Boot configures Redis Cluster cleanly with `spring-boot-starter-data-redis` (backed by the non-blocking Lettuce client).
-
-```xml
-<dependency>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-data-redis</artifactId>
-</dependency>
-```
-
-Configuration in `application.yml`:
+Your code does not change much. You list some of the servers, and the client finds the rest:
 
 ```yaml
 spring:
   data:
     redis:
+      timeout: 500ms
       cluster:
         nodes:
-          - redis-node-1:6379
-          - redis-node-2:6379
-          - redis-node-3:6379
+          - redis-1:6379
+          - redis-2:6379
+          - redis-3:6379
         max-redirects: 3
-      timeout: 500ms
       lettuce:
         cluster:
           refresh:
             adaptive: true
-            periodic: 30s
+            period: 30s
 ```
 
-Line by line:
-- `nodes`: initial seed hosts used by Lettuce to fetch the full 16,384-slot topology.
-- `max-redirects: 3`: stops infinite redirect loops during cluster failover.
-- `timeout: 500ms`: fails fast instead of freezing Spring Tomcat threads on a dead Redis node.
-- `refresh.adaptive: true`: updates the client's local slot table immediately when `MOVED` errors or disconnects happen, while `periodic: 30s` refreshes softly in the background.
+- `timeout: 500ms` gives up quickly if Redis is slow.
+- `max-redirects` limits how many times the client follows a MOVED or ASK answer.
+- `adaptive` and `period` keep the slot map up to date. **Lettuce** is the Redis client that Spring Boot uses by default.
 
-Co-locating related keys with hash tags in Java:
+Reading two keys with a hash tag:
 
 ```java
 @Service
-public class CartCacheService {
+public class CartCache {
 
-    private final StringRedisTemplate redisTemplate;
+    private final StringRedisTemplate redis;
 
-    public CartCacheService(StringRedisTemplate redisTemplate) {
-        this.redisTemplate = redisTemplate;
+    public CartCache(StringRedisTemplate redis) {
+        this.redis = redis;
     }
 
-    public List<String> getSessionAndCart(long userId) {
-        // {userId} hash tag puts both keys on the exact same slot and primary.
-        return redisTemplate.opsForValue().multiGet(
-            List.of("session:{" + userId + "}", "cart:{" + userId + "}")
-        );
+    public List<String> sessionAndCart(long userId) {
+        String tag = "{" + userId + "}";
+        return redis.opsForValue().multiGet(
+                List.of("session:" + tag, "cart:" + tag));
     }
 }
 ```
 
-Line by line:
-- `{` and `}` around `userId` force `session:{42}` and `cart:{42}` into the same hash slot (`CRC16("42") % 16384`).
-- `multiGet` executes a single `MGET` command safely without throwing `CROSSSLOT`.
+Both keys contain `{42}` for user 42, so they are in the same slot. One command reads both. A missing key comes back as `null`, so check for that.
 
 ## Real-world example
 
-Consider an **illustrative design** for a large retail storefront serving **100,000 requests/sec** across user sessions, shopping carts, and product pages. A 6-primary, 6-replica Redis Cluster holds **300 GB** of shared cache data across three availability zones so every Spring Boot app server shares one unified view of user carts and inventory flags.
+This is an illustrative setup for a large online shop with 100,000 requests per second and 300 GB of cached data:
 
-Per-user keys share `{userId}` hash tags so checkout reads and updates session + cart atomically. For flash-sale items that would create hot keys on one Redis primary, a `2-second` Caffeine L1 cache on each Spring Boot instance cuts Redis reads by ~99%, leaving Redis primaries comfortably under 40% CPU and protecting MySQL replicas during peak sales.
+- 6 primaries with about 50 GB of data each, plus free memory for growth.
+- 6 replicas, each in a different data centre from its primary.
+- A small L1 cache inside each app server for the ten most popular products.
+- A limit on the number of queries that may reach MySQL if Redis has a problem.
+
+Each primary answers about 17,000 requests per second, which is comfortable.
+
+Cloud providers offer this as a service, such as **Amazon ElastiCache**, so you do not have to run it yourself.
 
 ## Trade-offs
 
-| Aspect | Impact |
+| Good | Bad |
 | :--- | :--- |
-| Advantages | Scales RAM and throughput horizontally across primaries; automatic replica failover; direct 1-hop smart clients |
-| Disadvantages | Multi-key ops fail without hash tags; async replication can lose recent writes; hot keys still hit one primary; clients manage slot maps |
-| Alternatives | Single Redis + replica (far simpler if cache < 32–64 GB and < 80k ops/sec); Memcached + client consistent hashing (simple key-value cache without rich structures or cluster failover) |
-| When to choose | Pick Redis Cluster when cached data exceeds one server's RAM, CPU saturates, or automatic shard failover is needed |
+| Can hold more than one machine's memory | More servers to pay for and watch |
+| Shares the requests | Commands with several keys need care |
+| Survives the loss of a server | Does not fix hot keys by itself |
+
+### Which setup do you need?
+
+| Setup | Use it when |
+| :--- | :--- |
+| One Redis | Small app. A short outage is acceptable |
+| One primary and replicas with **Sentinel** | The data fits on one machine, but you need automatic failover |
+| **Redis Cluster** | The data or the traffic is too big for one machine |
+
+**Sentinel** is a helper program that watches Redis and promotes a replica when the primary fails.
+
+Many apps never need a cluster. A single Redis server is very fast.
 
 ## Confusion trap
 
-### Mistake 1: Assuming Redis Cluster uses classic consistent hashing
-**Wrong idea:** "Redis Cluster places nodes and keys on a continuous `0..2^32` consistent hashing ring."
-**Correct idea:** Redis Cluster uses **16,384 fixed hash slots** (`CRC16(key) % 16384`), not a continuous ring. Both minimize key movement during scaling, via different mechanics.
+### Mistake 1: "Redis Cluster uses a consistent hashing ring"
+**Wrong idea:** It is the same ring as in the earlier lesson.
+**Correct idea:** It uses 16,384 fixed slots. The goal is the same, but the method is different.
 
-### Mistake 2: Thinking `MGET` works on arbitrary keys after clustering
-**Wrong idea:** "Switching from standalone Redis to Redis Cluster requires zero changes to multi-key code."
-**Correct idea:** Multi-key commands and Lua scripts fail with `CROSSSLOT` unless keys share a slot via `{hashTag}` prefixes.
+### Mistake 2: "More servers will fix my hot key"
+**Wrong idea:** Traffic for one popular key is spread over all servers.
+**Correct idea:** One key is always in one slot. Use a small local cache or several copies.
 
-### Mistake 3: Assuming a clustered cache means the DB never gets hit during cache incidents
-**Wrong idea:** "Because Redis Cluster has replicas, we no longer need DB protection on cache misses."
-**Correct idea:** Misconfigurations, network splits, or multi-node outages can still trigger massive cache misses. Always keep short timeouts, request coalescing, and fallback limits protecting the database.
+### Mistake 3: "Nothing else changes when we move to a cluster"
+**Wrong idea:** Every command works as before.
+**Correct idea:** Commands with several keys fail unless the keys share a slot. Check your code first.
 
 ## Interview tip
 
-If asked: **"Your single Redis server is full and at 95% CPU. How do you scale it, and what happens if one product goes viral?"**
+**Question:** "Your Redis server is full. How do you scale it?"
 
-A crisp answer:
-> Move to **Redis Cluster**, which shards data across primaries using **16,384 fixed hash slots** (`CRC16 % 16384`) with replicas for automatic failover. Use **hash tags** like `cart:{42}` whenever keys must stay together for `MGET` or Lua scripts. Because sharding alone leaves a viral **hot key** hitting one primary, add a 1-to-2 second **L1 in-memory cache** (like Caffeine) inside each app server or replicate copies across salted keys. Finally, protect the database against cache outages with short timeouts, single-flight coalescing, and circuit breakers.
+**A strong answer:**
 
-Follow-ups to expect:
-- *"Why 16,384 slots?"* Fits in a `2 KB` gossip bitmap while dividing smoothly across hundreds of primaries.
-- *"Can a Redis Cluster failover lose writes?"* Yes, because primary-to-replica replication is asynchronous by default.
+> First, I would check what is in it. Old keys without a TTL or very large values may be wasting memory. If we really need more, I would use Redis Cluster. It splits keys into 16,384 slots and shares the slots between several primaries. The client hashes the key and goes directly to the right server. Each primary has a replica for failover. I would use hash tags for keys that must be read together, and a small local cache for very popular keys.
+
+**Follow-up questions:**
+
+- "What happens when you add a server?" Some slots move to it. Only the keys in those slots move.
+- "Can you lose data in a failover?" Yes, the last few writes, because copying is asynchronous.
+- "How do you handle a hot key?" A short local cache in each app server, or several copies.
 
 ## Key takeaways
 
-1. Redis Cluster scales cache memory and single-thread CPU across multiple primaries while pairing each with replicas for failover.
-2. Unlike continuous ring hashing, Redis Cluster uses **16,384 fixed hash slots** (`CRC16(key) % 16384`).
-3. Smart clients such as Lettuce cache the slot map for 1-hop reads and adapt via `MOVED` and `ASK` redirects during live resharding.
-4. Multi-key operations require keys in the same slot, enforced with curly-brace **hash tags** such as `cart:{42}`.
-5. Async replication means failover can drop the last few milliseconds of writes, making Redis better as cache/ephemeral state than a strict financial ledger.
-6. Sharding does not prevent **hot keys**, because one key always hashes to one slot; solve hot keys with short L1 local caches or salted copies.
-7. Spring Boot enables cluster routing with `spring.data.redis.cluster.nodes`, adaptive refresh, and short timeouts.
-8. Always shield databases from cache-cluster outages using timeouts, circuit breakers, and single-flight coalescing.
+1. A **distributed cache** spreads data over several servers.
+2. Redis Cluster has **16,384 slots**. Each key belongs to one slot, and each slot to one primary.
+3. Adding a server moves some slots, not all the keys.
+4. **MOVED** and **ASK** tell the client where to look when slots move.
+5. A **hash tag**, such as `{42}`, keeps related keys together.
+6. A **hot key** is on one server only. Use a local cache or copies.
+7. The last writes can be lost in a failover, so keep the real data in a database.
+8. Protect your database for the day when the cache is down.
 
 ## Quick check
 
-### How many hash slots does Redis Cluster have?
-16,384 fixed hash slots (`0` to `16383`), computed with `CRC16(key) % 16384`.
+### Why is `hash % 3` a bad way to choose a Redis server?
+When the number of servers changes, most keys get a new home. The cache would be almost useless for a while.
 
-### Does Redis Cluster use classic ring-based consistent hashing?
-No. It uses 16,384 fixed hash slots assigned to primaries rather than a continuous `0..2^32-1` consistent hashing ring.
+### What is a hash slot?
+One of 16,384 small groups of keys. Each primary looks after some of the groups.
 
-### What is a hot key and how do you fix it?
-A hot key receives far more traffic than other keys and overloads the single primary owning its slot. Fix it with a 1–3 second L1 in-process cache (such as Caffeine) or salted key copies across multiple slots.
+### What does MOVED mean?
+The slot now belongs to another server. The client updates its map and asks there.
 
-### Why do we use hash tags like `cart:{42}`?
-Redis rejects multi-key commands (`MGET`, Lua scripts) across different slots with `CROSSSLOT`. Wrapping `42` in `{...}` hashes only `42` so related user keys land in the same slot.
+### How do you make sure that `cart` and `session` of user 42 are on the same server?
+Use a hash tag, such as `cart:{42}` and `session:{42}`. Only `42` is hashed.
 
-### What is the difference between `MOVED` and `ASK`?
-`MOVED` means a slot permanently belongs to a new node (update the client slot map), while `ASK` means a slot is currently migrating so the client sends just one `ASKING` request to the target node.
+### One key gets 200,000 requests per second. Will more servers help?
+No, because one key is always on one server. Keep a short copy in each app server instead.
 
-### Why does Redis Cluster use async replication, and what is the risk?
-Async replication keeps write latency near 1 ms without waiting for replicas, at the cost of possibly losing the newest milliseconds of writes if a primary crashes before syncing.
+### Is it a problem if a failover loses the last few writes?
+Usually not for a cache, because the data can be loaded from the database again.
 
 ## Next
 
-Next: **CAP Theorem** — now that our databases and Redis Cluster primaries replicate across multiple machines over a network, what happens when the network link between two nodes breaks? Can a distributed system stay both 100% consistent and 100% available?
+**CAP Theorem.** Our data is now spread over many servers that talk over a network. Networks break. Next, you will learn what a system must give up when its servers cannot reach each other.

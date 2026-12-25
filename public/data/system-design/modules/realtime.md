@@ -1,214 +1,297 @@
 ## What and why
 
-In our previous lesson on Object Storage, we wrapped up Stage 2 storage and messaging patterns—from message queues and CAP theorem to unique IDs and S3 buckets. Look at every client-to-server call we built so far: **the client always speaks first**. The browser sends `GET /orders/42`, Spring Boot replies with JSON, and the interaction finishes.
+In every lesson so far, the browser asks and the server answers. The server never speaks first.
 
-Now imagine building a **live chat room**, a **stock price ticker**, or a **food-delivery map** tracking a scooter moving every 2 seconds. The user opens the screen and waits—they should not click **Refresh** ten times a minute just to see if a friend replied!
+Now think of a chat. Asha sends Ravi a message. It reaches our server, but Ravi's phone has not asked for anything. How does he find out?
 
-What breaks if we only use normal request-response HTTP? Either the user sees frozen, stale data, or the client hammers your API continuously asking *"Anything new yet? Anything new yet?"* At `100,000` online users polling every `2 seconds`, your servers field **50,000 requests/sec** where 98% return empty `[]` responses—burning CPU, battery, and database connections for zero reason.
+The same question comes up for live scores, food delivery tracking and notifications.
 
-Four techniques solve real-time updates: **Short Polling**, **Long Polling**, **Server-Sent Events (SSE)**, and **WebSockets**. What new problem do persistent connections create? Holding tens of thousands of open sockets consumes RAM, complicates deployments and load balancers, and breaks when two connected users land on two different backend servers.
+> **In one minute:** There are four ways to get news from a server. The browser can ask again and again, or ask and wait. Or it can keep a connection open, either one-way (SSE) or two-way (WebSocket). Choose the simplest one that does the job.
 
-## The four real-time approaches step by step
+Imagine that you are waiting for a parcel. You can check the door every five minutes. Or you can stay on the phone with the courier. We will use this picture for all four.
 
-Think of waiting for a parcel delivery at home:
-- **Short Polling:** You walk to the front door every 5 minutes to check the porch. Easy to build, tiring and wasteful.
-- **Long Polling:** You call the courier and stay silently on the phone until they arrive at the gate, then hang up and call right back for the next parcel.
-- **Server-Sent Events (SSE):** You open a one-way intercom speaker where the courier announces every update as it happens (`Order packed`, `Out for delivery`).
-- **WebSockets:** You open a full two-way phone call where both sides speak simultaneously anytime.
+## Way 1: short polling
 
-```mermaid
-flowchart TD
-    Need["Need live updates from server"] --> Dir{"Need client-to-server fast chat/gaming?"}
-    Dir -->|"Yes (two-way)"| WS["WebSockets (full-duplex TCP)"]
-    Dir -->|"No (server pushes only)"| Freq{"Updates frequent (< 30s)?"}
-    Freq -->|"Yes"| SSE["Server-Sent Events (one-way HTTP stream)"]
-    Freq -->|"No / legacy proxy"| Poll["Short or Long Polling"]
-```
+The browser asks every few seconds: "Anything new?"
 
-Walk through each mechanism step by step:
+**The parcel:** you walk to the door every five minutes.
 
-1. **Short Polling:** The frontend runs `setInterval(() => fetch('/messages'), 3000)`. Every 3 seconds, every open tab hits Spring Boot, queries DB/cache, and usually gets `200 OK []`. Easy to scale horizontally (pure stateless HTTP), yet terrible for bandwidth, battery, and `<= 1s` latency.
-2. **Long Polling:** The client calls `GET /messages/wait`. Spring Boot holds the HTTP request open (up to `30 seconds`) without replying until either a new message arrives *or* the timeout hits (`204 No Content`). The client immediately sends a new `GET /messages/wait`. Less wasted empty traffic than short polling, still adds HTTP header overhead and connection re-establishment after every single message.
-3. **Server-Sent Events (SSE):** Client opens **one long-lived HTTP response** with header `Accept: text/event-stream`. Whenever an event fires, Spring Boot writes a small line (`data: {"status":"DELIVERED"}\n\n`) down that same stream without closing the response! Browsers include `EventSource` out of the box—automatically reconnecting after drops and sending `Last-Event-ID` so missed events replay cleanly. Catch: strictly **one-way** (server to client).
-4. **WebSockets:** The browser starts with a normal HTTP request carrying `Upgrade: websocket`. The server replies **`101 Switching Protocols`**, turning that TCP socket into a **persistent, full-duplex binary/text pipe** (`ws://` or encrypted `wss://`). Both browser and server can push tiny frames (`2 bytes` overhead) at any millisecond without HTTP headers. Catch: browsers do not auto-reconnect raw WebSockets with event IDs; your client code must manage heartbeats (`PING`/`PONG`) and exponential-backoff reconnects.
+Suppose 10,000 users ask every 3 seconds:
+
+- `10,000 / 3 =` about **3,300 requests per second**
+- Almost all of the answers are "no, nothing new".
 
 ```mermaid
 sequenceDiagram
-    participant C as Browser Client
-    participant S as Spring Boot Server
-    C->>S: GET /ws (Upgrade: websocket)
-    S-->>C: HTTP 101 Switching Protocols
-    Note over C,S: Persistent two-way TCP pipe open
-    C->>S: Frame: {"chat":"Hi Bob"}
-    S-->>C: Frame: {"from":"Bob","chat":"Hey!"}
-    C->>S: Heartbeat PING
-    S-->>C: Heartbeat PONG
+    participant B as Browser
+    participant S as Server
+    B->>S: Anything new?
+    S-->>B: No
+    B->>S: Anything new?
+    S-->>B: No
+    B->>S: Anything new?
+    S-->>B: Yes, one message
 ```
 
-## Scaling persistent connections across multiple servers
+- **Good:** very easy. Works everywhere.
+- **Bad:** a lot of wasted work, and news can be 3 seconds late.
+- **Use it when:** updates are rare and a delay is fine, such as "is my report ready?"
 
-Holding `10,000` idle WebSocket connections on one server consumes roughly `50–150 MB` of socket/buffer RAM (an assumption depending on framework buffers and payload sizes). Eventually, one server hits file-descriptor or CPU ceilings and you add **Socket Server 2** behind your Load Balancer.
+## Way 2: long polling
 
-Now watch what breaks! **Alice** connects to `Socket Server 1` over WebSocket. **Bob** connects to `Socket Server 2`. Alice types `"Hey Bob!"`. Her message arrives at `Socket Server 1`, which checks its in-memory `Map<UserId, WebSocketSession>`—and **Bob is NOT there!** Bob's socket lives inside `Socket Server 2`'s RAM!
+The browser asks, and the server **does not answer yet**. It waits until there is news, or until about 30 seconds have passed. Then the browser asks again at once.
+
+**The parcel:** you call the courier, and they stay on the line until the parcel arrives.
+
+- **Good:** news arrives quickly, with far fewer empty answers.
+- **Bad:** the server holds many open requests. After every message, the browser must ask again.
+- **Use it when:** something newer is not possible, for example because of old network equipment.
+
+## Way 3: Server-Sent Events (SSE)
+
+The browser opens **one** connection, and the server keeps sending news through it. It goes in **one direction** only, from server to browser.
+
+**The parcel:** the courier has a loudspeaker and announces every step. You can listen, but you cannot talk back.
+
+- **Good:** normal HTTP. Browsers reconnect by themselves if the connection drops.
+- **Bad:** one direction only, and only text.
+- **Use it when:** the user mostly watches, such as live scores, order tracking or an AI answer that appears word by word.
+
+To send something, the browser uses a normal `POST`. That is often enough.
+
+## Way 4: WebSocket
+
+The browser and the server open a connection that both can use at any time.
+
+**The parcel:** a phone call. Both sides can speak whenever they want.
+
+It starts as a normal HTTP request that asks to change to WebSocket. The server answers with code `101`, which means "switching". From then on, both sides send small messages.
+
+- **Good:** fast in both directions.
+- **Bad:** more work to build. You must handle reconnecting yourself, and scaling is harder.
+- **Use it when:** both sides talk a lot, such as chat, games or editing a document together.
+
+## All four side by side
+
+| | Who starts? | Direction | Speed | Effort |
+| :--- | :--- | :--- | :--- | :--- |
+| Short polling | Browser, again and again | One answer per question | Slowest | Very low |
+| Long polling | Browser, then waits | One answer per question | Fast | Medium |
+| SSE | Browser, once | Server to browser | Fast | Low |
+| WebSocket | Browser, once | Both ways | Fast | High |
 
 ```mermaid
 flowchart TD
-    A["Alice Browser"] <-->|"Open WebSocket"| S1["Socket Server 1"]
-    S1 -->|"1. Persist message"| DB[("MySQL Message History")]
-    S1 -->|"2. PUBLISH chat:room-9"| Bus[("Redis Pub/Sub")]
-    Bus -->|"3. Deliver to subscribers"| S2["Socket Server 2"]
-    S2 <-->|"4. Push down Bob's socket"| B["Bob Browser"]
+    A{"Is a delay of some seconds fine?"}
+    A -->|"Yes"| B["Short polling"]
+    A -->|"No"| C{"Does the browser also send a lot?"}
+    C -->|"No"| D["SSE"]
+    C -->|"Yes"| E["WebSocket"]
 ```
 
-Trace the fix step by step:
+## The new problem: many servers
 
-1. Alice sends `"Hey Bob!"` over her open WebSocket to `Socket Server 1`.
-2. `Socket Server 1` saves the message to MySQL/Cassandra first (critical—remember Bob might be offline right now!).
-3. `Socket Server 1` publishes the event to a shared message bus such as **Redis Pub/Sub** (or Kafka/NATS) on channel `chat:user-bob` or `chat:room-9`.
-4. `Socket Server 2` subscribes to `Redis Pub/Sub`, receives the broadcast in `< 1 ms`, finds Bob's active `WebSocketSession` in local RAM, and pushes `"Hey Bob!"` down Bob's open socket.
+Suppose we choose WebSockets for our chat, and we have two servers:
 
-Also watch two operational realities at scale:
-- **Sticky sessions during handshake:** When using libraries with HTTP fallback transports (like SockJS), enable sticky sessions on the load balancer, though raw `wss://` WebSocket connections automatically stay pinned on one TCP socket once upgraded.
-- **Graceful deploys:** Restarting a server with `30,000` live WebSockets disconnects `30,000` clients at once! If all `30,000` immediately reconnect in millisecond `0`, that **thundering herd** can crash your auth service. Add jitter (`random 1–10s`) to client reconnect logic and drain pods gradually.
+- Asha is connected to server 1.
+- Ravi is connected to server 2.
+
+Asha sends a message, and it reaches server 1. But server 1 has no connection to Ravi. He gets nothing.
+
+This is the stateless problem from the Load Balancers lesson again. An open connection lives in **one** server's memory. We cannot move it to Redis.
+
+### The fix: let the servers talk to each other
+
+```mermaid
+sequenceDiagram
+    participant A as Asha
+    participant S1 as Server 1
+    participant D as Database
+    participant R as Redis
+    participant S2 as Server 2
+    participant B as Ravi
+    A->>S1: Hi Ravi
+    S1->>D: Save the message
+    S1->>R: News for Ravi
+    R->>S2: News for Ravi
+    S2->>B: Hi Ravi
+```
+
+1. Server 1 saves the message in the database.
+2. It publishes "news for Ravi" to Redis. This uses a feature called **Pub/Sub**: some programs publish, and others subscribe.
+3. Server 2 is subscribed, because Ravi is connected to it. It gets the news.
+4. Server 2 sends it to Ravi.
+
+### Why save first?
+
+Redis Pub/Sub does **not** store anything. If Ravi's phone is off, the news disappears.
+
+So the database is the truth, and Pub/Sub is only a doorbell. When Ravi comes back online, his app asks: "What have I missed since message 812?"
+
+## Three practical problems
+
+### Dead connections
+
+A phone goes into a tunnel. The connection is gone, but the server does not know. So both sides send a tiny "are you there?" message, for example every 30 seconds. This is called a **heartbeat**. If there is no answer, close the connection.
+
+### Everybody reconnects at once
+
+You restart a server with 30,000 open connections. All 30,000 phones reconnect in the same second, and the other servers may fall over.
+
+The fix: each app waits for a **random** time, such as 1 to 10 seconds. If that fails, it waits longer the next time. The random part is called **jitter**.
+
+### Every connection costs memory
+
+A normal request is over in 50 ms. A WebSocket may stay open for hours. Suppose one connection costs 50 KB. Then 100,000 connections need about 5 GB. So plan your servers by the number of **open connections**, not only by requests per second.
 
 ## Spring Boot connection
 
-Spring Boot gives first-class support for both **SSE** (built right into `spring-boot-starter-web`) and **WebSockets** (`spring-boot-starter-websocket`).
-
-First, **Server-Sent Events (`SseEmitter`)**—ideal for live order updates, dashboards, or streaming AI tokens with zero extra dependency:
+SSE needs no extra library:
 
 ```java
 @RestController
-@RequestMapping("/orders")
-public class OrderStreamController {
+public class OrderTrackingController {
 
-    private final Map<Long, SseEmitter> emitters = new ConcurrentHashMap<>();
+    private final Map<Long, List<SseEmitter>> watchers = new ConcurrentHashMap<>();
 
-    @GetMapping(value = "/{orderId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter streamOrder(@PathVariable long orderId) {
-        // Keep connection open up to 5 minutes; clean up map when done or timed out.
-        SseEmitter emitter = new SseEmitter(300_000L);
-        emitters.put(orderId, emitter);
-        emitter.onCompletion(() -> emitters.remove(orderId));
-        emitter.onTimeout(() -> emitters.remove(orderId));
+    @GetMapping(value = "/orders/{id}/live", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter watch(@PathVariable Long id) {
+        // In a real app, first check that this order belongs to the user
+        SseEmitter emitter = new SseEmitter(300_000L);   // 5 minutes
+        List<SseEmitter> list =
+                watchers.computeIfAbsent(id, key -> new CopyOnWriteArrayList<>());
+        list.add(emitter);
+
+        emitter.onCompletion(() -> list.remove(emitter));
+        emitter.onTimeout(() -> list.remove(emitter));
         return emitter;
     }
 
-    public void pushStatusUpdate(long orderId, String status) throws IOException {
-        SseEmitter emitter = emitters.get(orderId);
-        if (emitter != null) {
-            emitter.send(SseEmitter.event().id(UUID.randomUUID().toString()).data(status));
+    public void sendStatus(Long id, String status) {
+        for (SseEmitter emitter : watchers.getOrDefault(id, List.of())) {
+            try {
+                emitter.send(status);
+            } catch (IOException | IllegalStateException ex) {
+                emitter.completeWithError(ex);   // This browser has gone
+            }
         }
     }
 }
 ```
 
-Line by line:
-- `produces = MediaType.TEXT_EVENT_STREAM_VALUE` sets `Content-Type: text/event-stream` so browsers treat it as a live SSE stream.
-- `SseEmitter(300_000L)` keeps the response open for 5 minutes and registers cleanup callbacks (`onCompletion`, `onTimeout`) so disconnected clients never leak memory inside `emitters`.
+- `SseEmitter` is one open connection to one browser.
+- We keep a **list**, because a user may have the page open on a phone and a laptop.
+- We remove connections that are finished. Otherwise memory fills up slowly.
+- After 5 minutes, the connection ends, and the browser opens a new one by itself.
 
-Second, **WebSockets** (`spring-boot-starter-websocket`):
+In the browser, it takes two lines:
 
-```xml
-<dependency>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-websocket</artifactId>
-</dependency>
+```javascript
+const live = new EventSource('/orders/99/live');
+live.onmessage = (event) => showStatus(event.data);
 ```
+
+For WebSockets, add `spring-boot-starter-websocket`:
 
 ```java
 @Configuration
 @EnableWebSocket
 public class WebSocketConfig implements WebSocketConfigurer {
 
-    private final ChatSocketHandler chatHandler;
+    private final ChatHandler chatHandler;
 
-    public WebSocketConfig(ChatSocketHandler chatHandler) {
+    public WebSocketConfig(ChatHandler chatHandler) {
         this.chatHandler = chatHandler;
     }
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        // Exposes ws://host/ws/chat and ties into Redis Pub/Sub in ChatSocketHandler.
-        registry.addHandler(chatHandler, "/ws/chat").setAllowedOrigins("https://myapp.com");
+        registry.addHandler(chatHandler, "/ws/chat")
+                .setAllowedOrigins("https://myapp.com");
     }
 }
 ```
 
-Line by line:
-- `@EnableWebSocket` activates Spring's raw `WebSocketHandler` routing (or `@EnableWebSocketMessageBroker` if you also want STOMP topic subscriptions).
-- `.setAllowedOrigins("https://myapp.com")` restricts browser Cross-Site WebSocket Hijacking rather than leaving `"*"` open in production.
-- Inside `ChatSocketHandler`, store connected sessions in a thread-safe map, send incoming frames to DB + `StringRedisTemplate.convertAndSend(...)`, and forward incoming Redis Pub/Sub events back to matching local `WebSocketSession`s.
+- `ChatHandler` is your own class. It gets called when someone connects, sends a message or leaves.
+- `setAllowedOrigins` lets only your own website connect. Do not use `*` in production.
 
 ## Real-world example
 
-- **AI chatbots and live order tracking (SSE):** Publicly documented streaming chat interfaces (including major LLM APIs) stream token-by-token answers over **SSE** because data flows strictly from server to browser, works effortlessly over standard HTTP/2 proxies and corporate firewalls, and reconnects automatically via `EventSource`. Likewise, tracking an e-commerce delivery status (`Confirmed -> Packed -> Out for delivery`) fits SSE cleanly.
-- **Slack / WhatsApp Web / Multiplayer games (WebSockets):** When both sides emit rapid, small payloads—chat messages, live typing indicators (`"Alice is typing..."`), read receipts, or live cursor positions—full-duplex **WebSockets** backed by a shared Pub/Sub layer (an illustrative design using Redis Pub/Sub or partitioned chat gateways) minimize frame overhead and round-trip latency.
+AI chat apps show an answer word by word. The public APIs of the large AI companies commonly send these words with **SSE**. The user sends one question, and then a lot of text flows in one direction. A WebSocket would work too, but it is not needed.
+
+A food delivery app may mix several ways. This is an illustrative choice:
+
+- **Order status:** SSE, because the user only watches.
+- **Chat with the rider:** WebSocket, because both sides write.
+- **"Is my invoice ready?":** short polling, because it is rare.
+- **App closed:** a push notification through Apple or Google. An open connection cannot help when the app is not running.
 
 ## Trade-offs
 
-| Approach | Latency | Direction | Server State | When to choose |
-| :--- | :--- | :--- | :--- | :--- |
-| **Short Polling** | Slow (interval lag) | Client -> Server | Stateless | Infrequent updates (every 30–60s), legacy simplicity |
-| **Long Polling** | Low | Server -> Client (per req) | Held HTTP request | Rarely needed new today; fallback for locked-down proxies |
-| **SSE** | Very low (`< 50 ms`) | One-way (Server -> Client) | Open HTTP stream | Dashboards, notifications, live feeds, AI text streaming |
-| **WebSockets** | Ultra-low (`< 10 ms`) | Two-way (Full-duplex) | Stateful TCP session | Chat, multiplayer gaming, live collaborative editing |
+| Good | Bad |
+| :--- | :--- |
+| Users see news at once | Open connections use memory |
+| Fewer useless requests | Servers must pass messages to each other |
+| Feels alive | Restarts and lost connections need care |
+
+**Start simple.** If your users are happy with an update every 10 seconds, short polling is a perfectly good design.
 
 ## Confusion trap
 
-### Mistake 1: Using Redis Pub/Sub alone as message storage for chat
-**Wrong idea:** "When Alice chats Bob, sending through Redis Pub/Sub means Bob will receive it whenever he opens the app tomorrow."
-**Correct idea:** Redis Pub/Sub is **fire-and-forget in memory**—it keeps zero history! If Bob's phone is offline when Redis broadcasts, that event vanishes forever. Always persist chat messages in a durable database (or Kafka/Redis Streams) so offline users fetch missed history on reconnect.
+### Mistake 1: "Real-time means WebSocket"
+**Wrong idea:** Every live feature needs one.
+**Correct idea:** If only the server sends news, SSE is easier and does the job.
 
-### Mistake 2: Picking WebSockets automatically for every live UI feature
-**Wrong idea:** "Live sports scores or order status bars need WebSockets."
-**Correct idea:** If the browser only *listens* while updates come from the server, **SSE** uses plain HTTP, traverses corporate proxies reliably, requires zero custom frame parsing, and handles browser reconnects via `Last-Event-ID` automatically.
+### Mistake 2: "Redis Pub/Sub keeps my messages"
+**Wrong idea:** An offline user will get them later.
+**Correct idea:** It forgets them at once. Save every message in a database first.
 
-### Mistake 3: Forgetting connection limits and reconnect jitter
-**Wrong idea:** "Moving from polling to WebSockets reduces load, so deploy restarts need zero care."
-**Correct idea:** Restarting a WebSocket node drops thousands of clients simultaneously; without **randomized backoff reconnect jitter** and graceful connection draining, the reconnect storm can overload login/auth databases immediately.
+### Mistake 3: "WebSockets scale like normal requests"
+**Wrong idea:** Add servers behind the load balancer, and it works.
+**Correct idea:** Each connection belongs to one server. The servers need a way to pass messages to each other.
 
 ## Interview tip
 
-If asked: **"How would you push live order updates—or build real-time chat—for 50,000 concurrent users?"**
+**Question:** "How does a chat message reach the other person immediately?"
 
-Pick the right tool for the direction first!
-> First match the protocol to communication direction: for one-way live updates (order status, notifications, AI token streaming), **SSE** is lighter and stays over standard HTTP. For bidirectional low-latency chat or collaboration, use **WebSockets** (`HTTP 101` upgrade). Because multiple backend instances hold different users' open sockets in RAM, bridge servers with **Redis Pub/Sub** (after writing messages to durable DB storage for offline delivery), authenticate connections on handshake, and add reconnect jitter during deploys.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"What happens to unread messages if a user loses subway signal for 5 minutes?"* They miss the live Pub/Sub broadcast, so on WebSocket reconnect (or SSE `Last-Event-ID`), the client runs a catch-up sync query against the message database!
+> Both users have an open WebSocket, perhaps to different servers. The sender's server first saves the message in the database. Then it publishes it through something like Redis Pub/Sub. The server that holds the other user's connection receives it and sends it to them. If that user is offline, we send a push notification, and the app loads the missed messages when it opens. I would also add heartbeats, and random waiting times for reconnecting.
+
+**Follow-up questions:**
+
+- "Why not SSE?" It goes in one direction only. Chat needs both, though SSE plus normal `POST` requests can also work.
+- "How many connections can one server hold?" It depends on memory. Test it, and plan for open connections.
+- "What happens when you restart a server?" Its users reconnect to others. Random waits spread out the load.
 
 ## Key takeaways
 
-1. **Short Polling** wastes bandwidth and DB load checking empty updates repeatedly; **Long Polling** cuts empty polls by holding requests until events fire or time out.
-2. **Server-Sent Events (SSE)** stream one-way updates over a single long-lived HTTP `text/event-stream` response with automatic reconnect and `Last-Event-ID`.
-3. **WebSockets** upgrade HTTP (`101 Switching Protocols`) to a persistent, two-way TCP tunnel ideal for chat, gaming, and collaborative apps.
-4. Both SSE and WebSockets hold stateful connections in server memory, consuming RAM/file descriptors and requiring careful graceful shutdown and reconnect jitter.
-5. With multiple servers behind a load balancer, route messages between socket servers through **Redis Pub/Sub** (or Kafka).
-6. Redis Pub/Sub does **not** persist messages—always store events in a durable DB before publishing so offline clients recover missed state.
-7. Spring Boot provides `SseEmitter` built into Spring Web and `spring-boot-starter-websocket` for WebSocket endpoints.
-8. Always choose the lightest protocol that meets your direction and latency requirements—prefer SSE when client-to-server push is unnecessary.
+1. **Short polling** asks again and again. Easy, but wasteful.
+2. **Long polling** asks and waits for news.
+3. **SSE** keeps one connection open, from server to browser.
+4. **WebSocket** keeps one open in both directions.
+5. An open connection lives in one server, so servers must pass messages to each other.
+6. Save the message first, then announce it. Pub/Sub does not store anything.
+7. Use **heartbeats** to find dead connections, and **jitter** when reconnecting.
+8. Choose the simplest way that does the job.
 
 ## Quick check
 
-### When is Server-Sent Events (SSE) enough instead of WebSockets?
-When updates only flow **one way** from the server to the browser (such as live order tracking, stock tickers, notification streams, or streaming LLM text), because SSE uses standard HTTP with automatic reconnects.
+### 10,000 users poll every 5 seconds. How many requests per second is that?
+`10,000 / 5 = 2,000` per second, and most of them find nothing new.
 
-### How do two WebSocket servers exchange messages when User A and User B connect to different pods?
-Server 1 saves the message durably and publishes it to a shared broker such as **Redis Pub/Sub**, which broadcasts to Server 2 so Server 2 can push it down User B's open socket.
+### A page shows a live cricket score. SSE or WebSocket?
+SSE. The user only watches, so one direction is enough.
 
-### Why is Redis Pub/Sub alone unsafe for chat delivery?
-Redis Pub/Sub does not store messages on disk or replay missed events; if User B is offline for 10 seconds, the Pub/Sub message is gone forever unless persisted in a database.
+### Asha is on server 1 and Ravi is on server 2. How does her message reach him?
+Server 1 saves and publishes it. Server 2 gets it, for example through Redis Pub/Sub, and sends it to Ravi.
 
-### What HTTP status code upgrades a connection to a WebSocket?
-`101 Switching Protocols`, returned in response to the client's `Upgrade: websocket` HTTP handshake request.
+### Ravi's phone was off. How does he get the message later?
+It was saved in the database. When his app opens, it asks for everything after the last message it has.
 
-### Why is short polling problematic at high scale?
-With `100,000` connected tabs polling every `2 seconds`, the server answers `50,000 req/sec` continuously even when zero new data exists, wasting CPU, network, and DB connections.
-
-### What happens if 30,000 WebSocket clients reconnect at the exact same millisecond after a deploy?
-They trigger a thundering-herd reconnect storm against your auth and socket servers; mitigate it with gradual pod draining and randomized client exponential-backoff jitter.
+### Why do apps wait for a random time before they reconnect?
+So that thousands of phones do not come back in the same second and overload the servers.
 
 ## Next
 
-Next: **Monolith vs Microservices** — we have completed Stage 2 Distributed Systems! Now step back and ask an architectural question as we enter **Stage 3 (Microservices)**: should all these features run inside **one deployable Spring Boot application**, or split across independent services with separate databases?
+**Monolith vs Microservices.** You have finished Stage 2. You know how data and messages move between many servers. In Stage 3, you will learn how to organise the code itself: one large app, or many small ones?

@@ -1,87 +1,131 @@
 ## What and why
 
-In our previous lesson on Timeouts and Retries, we capped slow calls at `2 seconds` and added jittered retries for brief network glitches. Now imagine a worse problem: `Recommendation Service` crashes completely and stays dead for **5 minutes**.
+In the last lesson, we used timeouts and retries for short problems. Now the recommendation service, which shows "Products you may like", is down for **ten minutes**.
 
-Even with a `2-second` read timeout and zero retries, watch what happens at **500 checkout page loads/sec**:
-- Every single request waits `2 seconds` before timing out (`500 × 2s = 1,000` Tomcat threads tied up simultaneously!).
-- Your `Catalog` or `Checkout` pods run out of threads waiting on a service that is 100% dead.
-- Meanwhile, whenever `Recommendation Service` tries to reboot, `500` incoming requests/sec immediately crush it before it even warms its caches!
+Every user who opens the home page now waits 2 seconds for a timeout. Maybe twice, because of the retry. We already know that the call will fail. Why do we keep trying?
 
-What breaks without protection during sustained outages? Timeouts alone still let every request wait several seconds and keep pounding a broken service. A **Circuit Breaker** stops sending calls to a failing dependency immediately—**failing fast in under 1 millisecond**—giving your app threads back and letting the broken service recover cleanly.
+It hurts both sides:
 
-## How the three Circuit Breaker states work step by step
+- **Our users** wait for nothing.
+- **The broken service** gets thousands of calls while it is trying to restart.
 
-Think of the electrical **circuit breaker switch** in your home panel. Normally power flows smoothly (**Closed**). When a faulty toaster draws dangerous overload current, the switch **trips Open** in a split second so wires do not melt. After you unplug the toaster and flip the switch back (**Half-Open** test), power flows safely again once confirmed healthy!
+> **In one minute:** A circuit breaker watches the calls to another service. If too many fail, it stops making calls for a while and fails at once. After some time, it lets a few calls through to test whether the service is back.
+
+The name comes from your home. If something is wrong with the electricity, a small switch turns it off before the wires burn. You fix the problem, and then you turn it on again.
+
+## The three states
+
+A circuit breaker is always in one of three states.
+
+| State | What happens | In your home |
+| :--- | :--- | :--- |
+| **Closed** | Calls go through, and it counts failures | The power is on |
+| **Open** | No calls. It fails immediately | The switch is off |
+| **Half-open** | A few test calls | You try the switch carefully |
+
+**Watch out:** "closed" is the good state. This confuses almost everybody at first. In electricity, a closed circuit lets the current flow.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Failure rate exceeds threshold (e.g. >= 50%)
-    Open --> HalfOpen: Cooldown timer expires (e.g. 30s)
-    HalfOpen --> Closed: Probe calls succeed
-    HalfOpen --> Open: Probe calls still fail
+    Closed --> Open: Too many failures
+    Open --> HalfOpen: 30 seconds have passed
+    HalfOpen --> Closed: Test calls work
+    HalfOpen --> Open: Test calls fail
 ```
 
-Let's walk through concrete numbers (`window = 20` calls, `threshold = 50%`, `cooldown = 30s`, `probes = 5`):
+### Step by step
 
-1. **Closed (normal operation):** All requests flow straight to `Recommendation Service`. The breaker counts outcomes over a sliding window of the last `20` calls (or last `10` seconds). If `18` pass and `2` fail (`10% < 50%`), it stays `Closed`. Note: many breakers also count **slow calls** (say, taking `> 1.5s`) alongside errors so hanging services trip too!
-2. **Open (fail fast!):** Suddenly `12` out of the last `20` calls fail (`60% >= 50%`). The breaker trips **Open**. For the next `30 seconds`, **zero network calls leave your app** toward `Recommendation Service`—every call immediately triggers your fallback in `< 1 ms`, freeing all Tomcat threads and giving `Recommendation Service` 30 quiet seconds to restart!
-3. **Half-Open (careful test):** After `30 seconds`, the breaker switches to **Half-Open** and lets **only 5 test calls** through while still fast-failing any concurrent burst.
-   - If those `5` probes succeed -> reset to **Closed** and resume normal traffic.
-   - If probes fail (even >50%) -> snap right back to **Open** for another `30 seconds`!
+Suppose the rule is: "Open if 50% of the last 20 calls failed."
 
-```mermaid
-sequenceDiagram
-    participant U as User Browser
-    participant Ord as Catalog Service
-    participant CB as Circuit Breaker (OPEN)
-    participant Rec as Recommendation Svc (down)
-    U->>Ord: GET /home
-    Ord->>CB: Request personalized picks
-    Note over CB: State is OPEN (skip network call!)
-    CB-->>Ord: Immediate CallNotPermittedException (0.1 ms)
-    Ord-->>U: 200 OK with cached trending items fallback!
+1. **Closed.** Everything is normal. The breaker remembers the last 20 results.
+2. The service goes down. Soon, 10 of the last 20 calls have failed. That is 50%.
+3. **Open.** For the next 30 seconds, there are no calls at all. Each request gets its answer in less than 1 ms instead of 2 seconds.
+4. **Half-open.** After 30 seconds, 5 test calls may go through.
+5. If they work, the breaker closes. If they fail, it stays open for another 30 seconds.
+
+### Slow calls count too
+
+Remember that a slow service is as dangerous as a dead one. A good breaker also counts calls that take too long, such as more than 1.5 seconds.
+
+## What do you show the user?
+
+When the breaker is open, you still have to answer something. This is called a **fallback**.
+
+### Good: something simpler
+
+The personal recommendations are not available. So show a saved list of popular products. Most users will not notice any difference.
+
+This is called **graceful degradation**: the app gets a little worse, but does not break. Think of a lift that is out of order. The building stays open, because there are stairs.
+
+### Good: an honest message
+
+For some things, there is no simpler version. If payments are down, say so: "We cannot take payments right now. Your cart is saved."
+
+### Terrible: a lie
+
+Never do this:
+
+```java
+// WRONG
+private PaymentResult fallback(PaymentRequest request, Throwable error) {
+    return PaymentResult.success();
+}
 ```
 
-Look closely at `Rec`: `Rec` receives **zero** wasted requests during the `Open` cooldown while users still see a working homepage in `< 10 ms`!
-
-## Bulkheads: isolating thread pools per dependency
-
-Wait—what happens *before* the Circuit Breaker trips Open (for example, during the first `10 seconds` while `20` slow calls pile up)? Without extra isolation, `Recommendation Service` can still steal all `200` Tomcat threads!
-
-Shipbuilders solve flooding using **watertight bulkheads**: if water leaks into Compartment A, steel walls stop water from flooding Compartments B and C so the ship never sinks.
-
-In microservices, a **Bulkhead** caps how many concurrent threads or calls one downstream dependency is allowed to consume:
+The customer sees "Thank you", but nobody was charged. You then send products for free, or have to explain a mess later.
 
 ```mermaid
 flowchart TD
-    Tomcat["200 Incoming Tomcat Threads"] --> PoolA["Bulkhead A: Max 25 concurrent -> Recommendations (FULL)"]
-    Tomcat --> PoolB["Bulkhead B: Up to 175 threads -> Checkout & Payments (HEALTHY)"]
+    A["The breaker is open"] --> B{"Is this only nice to have?"}
+    B -->|"Yes: recommendations"| C["Show something simpler"]
+    B -->|"No: payment"| D["Say honestly that it does not work"]
 ```
 
-Walk through those numbers:
-- Even if `Recommendation Service` freezes completely before the breaker opens, at most `25` requests wait on Recommendations. The 26th call rejects fast (`BulkheadFullException`) and triggers fallback!
-- Meanwhile, `175` Tomcat threads keep serving `/checkout` and `/login` at 100% normal speed!
+**Rule:** a fallback may show **less**. It must never say something **false**.
 
-## Honest fallbacks vs dangerous lies
+## Bulkheads: do not let one leak sink the ship
 
-When a Circuit Breaker trips **Open**, what should your `fallbackMethod` return? This depends 100% on whether the feature is **non-critical** or **authoritative/financial**:
+A ship is divided into sections by walls called **bulkheads**. If one section fills with water, the walls keep the others dry.
 
-1. **Graceful Degradation (non-critical reads):** If `Recommendation Service` fails, show a cached list of top-10 popular items in Redis or local memory. If `User Review Count` times out, show the product page cleanly without the review widget. The user still finishes buying!
-2. **Honest Failure (critical writes/money):** Suppose `Payment Service`'s circuit breaker trips **Open**! **NEVER return `"Payment Successful!"` as a fallback** or silently fake an approval! Either return an honest `"Payments are temporarily down, please retry in a moment"` (`503`) OR—only if product rules explicitly allow deferred processing—record an order clearly marked **`PENDING_PAYMENT`** in MySQL/Outbox so background workers charge once recovered.
+We can do the same with threads. Our app has 200 threads. We say: "At most 25 calls to recommendations at the same time."
+
+- Recommendations hang. 25 threads are stuck.
+- Request number 26 gets a fallback at once.
+- The other **175** threads still handle login and checkout.
+
+```mermaid
+flowchart TD
+    T["200 threads"] --> A["At most 25 for recommendations"]
+    T --> B["The rest for everything else"]
+    A --> X["Stuck, but only these"]
+    B --> Y["Login and checkout still work"]
+```
+
+**Why do we need both?** The breaker needs some failures before it opens. The bulkhead protects you during that time.
+
+## All four tools together
+
+| Tool | Question it answers |
+| :--- | :--- |
+| **Timeout** | How long do I wait for one call? |
+| **Retry** | Was it only a short problem? |
+| **Circuit breaker** | Is the service really down? Then stop calling |
+| **Bulkhead** | How much of my app may this service use? |
+
+And a **fallback** says what the user sees.
+
+You do not need all of them everywhere. A timeout is a must for every call. Add the others where a failure would really hurt.
 
 ## Spring Boot connection
 
-In Spring Boot 3.x, **Resilience4j** (`io.github.resilience4j:resilience4j-spring-boot3` plus `spring-boot-starter-aop`) provides `@CircuitBreaker` and `@Bulkhead` cleanly without legacy Netflix Hystrix.
-
-Configuration in `application.yml`:
+We use **Resilience4j** again, the library from the last lesson:
 
 ```yaml
 resilience4j:
   circuitbreaker:
     instances:
       recommendations:
-        slidingWindowType: COUNT_BASED
         slidingWindowSize: 20
         minimumNumberOfCalls: 10
         failureRateThreshold: 50
@@ -96,108 +140,132 @@ resilience4j:
         maxWaitDuration: 0ms
 ```
 
-Service code with honest fallback and bulkhead isolation:
+- `slidingWindowSize: 20` looks at the last 20 calls.
+- `minimumNumberOfCalls: 10` means it decides nothing before it has seen 10. Otherwise one failure at night, when there are few users, would be "100% failures".
+- `maxWaitDuration: 0ms` means that call number 26 does not wait for a free place.
+
+The code:
 
 ```java
 @Service
-public class HomeFeedService {
+public class HomePageService {
 
-    private final RecommendationClient recClient;
-    private final List<ProductDto> cachedPopularItems;
+    private final RecommendationClient recommendations;
+    private final PopularProducts popular;
 
-    public HomeFeedService(RecommendationClient recClient, List<ProductDto> cachedPopularItems) {
-        this.recClient = recClient;
-        this.cachedPopularItems = cachedPopularItems;
+    public HomePageService(RecommendationClient recommendations, PopularProducts popular) {
+        this.recommendations = recommendations;
+        this.popular = popular;
     }
 
     @Bulkhead(name = "recommendations")
-    @CircuitBreaker(name = "recommendations", fallbackMethod = "fallbackPopular")
-    public List<ProductDto> getPersonalizedPicks(long userId) {
-        return recClient.fetchForUser(userId);
+    @CircuitBreaker(name = "recommendations", fallbackMethod = "showPopular")
+    public List<ProductDto> forUser(long userId) {
+        return recommendations.find(userId);
     }
 
-    // Must match original parameters PLUS Throwable at the end!
-    public List<ProductDto> fallbackPopular(long userId, Throwable ex) {
-        return cachedPopularItems;
+    private List<ProductDto> showPopular(long userId, Throwable error) {
+        return popular.topTen();
     }
 }
 ```
 
-Line by line:
-- `slidingWindowSize: 20` + `minimumNumberOfCalls: 10`: prevents tripping on 1 single failure at startup (`1/1 = 100%`) before at least 10 calls run!
-- `failureRateThreshold: 50` + `slowCallDurationThreshold: 1500ms`: trips Open if >=50% of calls either fail *or* hang longer than 1.5 seconds.
-- `waitDurationInOpenState: 30s`: blocks calls for 30 seconds before testing `5` Half-Open probes.
-- `@Bulkhead` caps concurrent in-flight recommendation calls at `25` (`maxWaitDuration: 0ms` rejects the 26th immediately instead of blocking Tomcat threads).
-- `fallbackMethod = "fallbackPopular"` returns cached generic items instead of crashing the whole homepage—and note `Throwable ex` at the end of `fallbackPopular` is required by Resilience4j so it handles both open-circuit `CallNotPermittedException` and runtime exceptions cleanly (remember to check Resilience4j annotation aspect order if combining `@Retry` and `@CircuitBreaker`!).
+- The fallback needs the **same parameters**, plus the error at the end. The return type must match too. If something does not match, Resilience4j cannot find the method, and you get an error when you need it most.
+- `popular.topTen()` must come from memory. A fallback that calls another service can fail too.
+
+**Used together with `@Retry`:** by default, the retry is on the outside, so each attempt counts for the breaker. When the breaker is open, trying again is useless. Add `CallNotPermittedException` to `ignoreExceptions` in the retry settings.
+
+### Which errors should count?
+
+If a user asks for a product that does not exist, the answer is 404. The service works perfectly. So do not count 4xx errors as failures, or a few wrong links could open your breaker. You can list them under `ignoreExceptions` as well.
 
 ## Real-world example
 
-- **Netflix Hystrix -> Resilience4j:** Netflix popularized the circuit breaker and bulkhead patterns via **Hystrix** to prevent minor microservice failures from triggering cascading company-wide outages—such as rendering movie homepages with popular generic rows whenever personalized ranking pipelines degrade. In modern Spring Boot 3 applications, **Resilience4j** replaced maintenance-mode Hystrix with lightweight Java functional decorators.
-- **E-commerce checkout separation (illustrative):** An online store protects `Recommendations`, `Loyalty Points`, and `Tax/Payment` with separate bulkheads and circuit breakers. When `Recommendations` degrades, the homepage swaps seamlessly to cached top sellers in `< 5 ms`; if `Payment` opens, Checkout shows an honest retry message while still letting users browse products and add items to carts.
+**Netflix** made this pattern popular with a library called **Hystrix**, which it shared publicly. The idea was that a problem with one row on the home page must not stop people from watching films.
+
+Hystrix is no longer developed. New Spring projects normally use Resilience4j.
+
+An illustrative evening in an online shop:
+
+1. 20:00: The recommendation database runs out of disk space, and calls hang.
+2. A few seconds later, the breaker opens. The home page shows popular products.
+3. Every 30 seconds, a few test calls check the service.
+4. 20:09: The team fixes the disk. The next test calls work, and the breaker closes.
+5. Checkout worked the whole time. Most customers noticed nothing.
 
 ## Trade-offs
 
-| Aspect | Impact |
+| Good | Bad |
 | :--- | :--- |
-| Advantages | Fails fast in `< 1 ms` during outages; frees caller thread pools; shields sick dependencies so they can restart; enables graceful UX degradation |
-| Disadvantages | Thresholds (`windowSize`, `waitDuration`) need careful tuning per endpoint; fallbacks add extra code paths to maintain and test |
-| Alternatives | Pure timeouts + retries (sufficient only for sub-second hiccups, not multi-minute outages); Async queues (best when work does not need live synchronous UX) |
-| When to choose | Put circuit breakers + bulkheads around **every non-trivial synchronous dependency** (`HTTP`, `gRPC`, external third-party APIs), especially where graceful fallback exists |
+| Fast answers during a failure | The settings need some testing |
+| The broken service can recover | It may open too early or too late |
+| One failure does not spread | Fallbacks are extra code to write and test |
+
+**When to use it:** for calls to other services or companies, when they can be down for longer than a moment.
+
+**When not to:** inside your own app, for normal method calls. Also not for your only database. If nothing works without it, a fallback has little to offer.
+
+**Watch it:** set an alert for when a breaker opens. A good fallback hides the problem from users, and it can hide it from **you** too.
 
 ## Confusion trap
 
-### Mistake 1: Writing a "dishonest" fallback on money or write operations
-**Wrong idea:** "`@CircuitBreaker(name = "payment", fallbackMethod = "later")` catches a failed payment and returns `200 OK Order Confirmed!` to the UI."
-**Correct idea:** Never lie to the user or invent success on critical mutations! Only return a fallback response when degraded output is genuinely valid (like cached recommendations), or explicitly inform the user / persist a transparent `PENDING_PAYMENT` state for safe async completion.
+### Mistake 1: "Closed means that calls are blocked"
+**Wrong idea:** Closed sounds like a closed door.
+**Correct idea:** Think of electricity. Closed means the current flows. **Open** means that calls are blocked.
 
-### Mistake 2: Setting `minimumNumberOfCalls` too low (or leaving defaults unexamined)
-**Wrong idea:** "Let's trip Open on 50% failures with no minimum sample size."
-**Correct idea:** At 4:00 AM, if the very first request of the day hits a transient cold timeout (`1 of 1 = 100%`), a breaker without `minimumNumberOfCalls` snaps Open for 30 seconds on healthy traffic! Always require a sensible minimum sample (e.g., `10–20` calls).
+### Mistake 2: "The fallback for payments returns success"
+**Wrong idea:** The user should not see an error.
+**Correct idea:** Never invent a success. Be honest, and keep the cart.
 
-### Mistake 3: Putting `@Retry` outside `@CircuitBreaker` in the wrong order
-**Wrong idea:** "Let's enable both `@Retry` and `@CircuitBreaker` without checking execution order."
-**Correct idea:** In Resilience4j's default Spring Boot aspect order, `CircuitBreaker` sits *inside* `Retry` unless reordered—meaning if `Retry` wraps outside and ignores `CallNotPermittedException` incorrectly, retries might keep hitting an Open breaker or fail unexpectedly. Verify aspect order (`CircuitBreaker` -> `Retry` or vice versa depending on whether you want each retry counted in breaker metrics) and test fallback behavior explicitly!
+### Mistake 3: "With a circuit breaker, I do not need timeouts"
+**Wrong idea:** The breaker handles everything.
+**Correct idea:** The breaker only counts results. Without a timeout, a hanging call never gives a result. The timeout must come first.
 
 ## Interview tip
 
-If asked: **"What is a Circuit Breaker, and how does it work with Timeouts and Retries?"**
+**Question:** "What is a circuit breaker, and when would you use one?"
 
-Connect all three together cleanly and emphasize the user experience:
-> Timeouts cap each slow call, retries fix brief sub-second glitches, and a **Circuit Breaker** protects the system during sustained outages. In **Closed** state it monitors recent errors and slow calls; once failure rate crosses a threshold (say 50% over 20 calls), it trips **Open** and fast-fails requests in `< 1 ms` for a cooldown window (`30s`), giving the sick service breathing room. After cooldown, **Half-Open** tests a few probe calls before closing again. Pair it with **Bulkheads** to cap threads per dependency, and always design an **honest fallback**—cached popular items for recommendations, never faking a successful payment!
+**A strong answer:**
 
-Follow-up question to expect:
-- *"What happens to user requests during the 30-second Open window?"* Explain the concrete **fallback** per feature (stale cache / degraded UI vs honest `503` / explicit `PENDING` queue).
+> It protects my service when another one is down for longer. It counts recent failures and slow calls. If too many fail, for example 50% of the last 20, it opens, and calls fail at once without using the network. After 30 seconds, it lets a few test calls through. If they work, it closes again. While it is open, I show something simpler, such as popular products. For payments, I show an honest error. I would combine it with timeouts, and with a bulkhead that limits how many threads one service can use.
+
+**Follow-up questions:**
+
+- "How is it different from a retry?" A retry says, "Try again." A breaker says, "Stop trying for now."
+- "What is half-open?" The test phase, in which a few calls check whether the service is back.
+- "What is a bulkhead?" A limit on how many calls to one service may run at the same time.
 
 ## Key takeaways
 
-1. While timeouts and retries handle short blips, a **Circuit Breaker** stops repeated waiting and pounding when a dependency is down for minutes.
-2. Circuit Breakers cycle through three states: **Closed** (normal + counting), **Open** (fast-fail without network calls), and **Half-Open** (limited probe requests).
-3. Monitor **slow calls** as well as errors (`5xx`/timeouts), because a service hanging for `3 seconds` hurts threads just as badly as a crash.
-4. A **Bulkhead** restricts concurrent calls/threads per dependency so one slow subsystem cannot consume all 200 Tomcat threads.
-5. Design **honest fallbacks**: serve cached trending data for non-critical reads (`Recommendations`), never fake success on critical writes (`Payments`).
-6. Set sensible `minimumNumberOfCalls` (`10–20`) so a single isolated hiccup at low traffic does not trip the breaker Open unnecessarily.
-7. Spring Boot 3 uses **Resilience4j** (`@CircuitBreaker`, `@Bulkhead`) configured in `application.yml` with explicit sliding windows, cooldowns, and matching `fallbackMethod` signatures.
+1. A **circuit breaker** stops calls to a service that keeps failing.
+2. **Closed** is normal. **Open** blocks calls. **Half-open** tests.
+3. Count **slow** calls as well as failed ones.
+4. A **fallback** may show less, but must never lie.
+5. A **bulkhead** limits how much of your app one service can use.
+6. Timeouts must come first. A breaker needs results to count.
+7. Do not count errors such as 404 as failures.
+8. Set an alert for when a breaker opens.
 
 ## Quick check
 
-### What happens in the Open state of a Circuit Breaker?
-Incoming calls are blocked immediately inside the caller (`CallNotPermittedException` in `< 1 ms`) without crossing the network to the failing dependency, executing the fallback directly while the dependency recovers.
+### In which state do calls go through normally?
+Closed. Like electricity, a closed circuit lets things flow.
 
-### What is the Half-Open state?
-A brief trial state entered after the Open cooldown expires, allowing only a small fixed number of probe calls (such as `5`) through to verify whether the dependency recovered before closing the circuit.
+### Why is failing at once better than waiting for a timeout?
+The user gets an answer quickly, your threads stay free, and the broken service can recover.
 
-### Why should you combine a Bulkhead with a Circuit Breaker?
-Because before enough failures accumulate to trip a circuit breaker Open, a slow dependency can silently tie up all shared Tomcat threads; a bulkhead caps concurrency per dependency so healthy features stay isolated.
+### What happens in the half-open state?
+A few test calls go through. If they work, the breaker closes. If not, it opens again.
 
-### What makes a fallback "honest"?
-Degrading only what can truly degrade safely (showing cached popular products instead of personalized picks), while never pretending a failed payment or critical mutation succeeded.
+### Payments are down. What is a good fallback?
+An honest message, with the cart saved. Never pretend that the payment worked.
 
-### Why include `slowCallDurationThreshold` in Circuit Breaker configuration?
-Because a dependency responding slowly (e.g., `2 seconds` every call) exhausts caller thread pools even if it eventually returns `200 OK`; counting slow calls trips the breaker before cascading collapse hits.
+### There are 200 threads and a bulkhead of 25 for one service. It hangs. How many threads can still work?
+175, because at most 25 can be stuck.
 
-### Why is `minimumNumberOfCalls` important in `COUNT_BASED` sliding windows?
-Without a minimum call threshold, the very first transient timeout during quiet hours (`1/1 = 100% failure`) could trip the breaker Open prematurely.
+### Why do we need a minimum number of calls?
+Otherwise one single failure could be counted as 100% and open the breaker.
 
 ## Next
 
-Next: **Logging** — when timeouts expire, retries fire, or circuit breakers trip Open across 15 running Spring Boot containers at 2:00 AM, how do we collect and trace every request's story cleanly in one central search screen?
+**Logging.** Our system can now survive problems. But we also need to understand them. Next, you will learn how to follow one request through many services, using logs.

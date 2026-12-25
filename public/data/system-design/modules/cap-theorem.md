@@ -1,231 +1,279 @@
 ## What and why
 
-So far, we have learned how to scale systems using Load Balancers, Caching and Redis Cluster, Replication, Sharding, and Message Queues. All of these work smoothly on one machine or across healthy servers that can talk to one another.
+Our system now has many servers: database replicas, Redis servers and several apps. They all talk to each other over a network.
 
-Now a harder problem appears. Suppose your application and data live across multiple servers or data centers, each with its own memory, CPU, and network card. What happens when a broken switch, fiber cut, or stalled router stops those machines from communicating with each other?
+What if a cable breaks, and two servers cannot reach each other? Both are still running. Both still get requests. What should they do?
 
-This is where the **CAP Theorem** comes in. CAP Theorem is a core law of distributed systems. It states that **during a network partition, a distributed data store cannot simultaneously guarantee both perfect consistency and full availability.**
+> **In one minute:** When servers cannot talk to each other, a system must choose. It can refuse to answer, so that nobody sees wrong data. Or it can answer with data that may be old. The CAP theorem says it cannot do both.
 
-What breaks if we ignore CAP? Teams assume distributed nodes always agree *and* always reply cleanly during network splits—leading to corrupted balances, split-brain writes, or surprise outages. Knowing CAP forces us to make that choice intentionally up front.
+Many people find this topic hard. It becomes easy with a small story.
 
-## What a distributed system is and why partitions hurt
+## A story with two databases
 
-A **distributed system** is a set of separate computers working together over a network to provide one shared service. Instead of one computer doing everything, multiple machines share the load—just like Netflix, Amazon, Google, and Instagram.
+We have two copies of a database, A and B. Both say `Name = John`.
 
-```mermaid
-flowchart TD
-    Users["Users"] --> LB["Load Balancer"]
-    LB --> S1["App Server 1"]
-    LB --> S2["App Server 2"]
-    S1 --> DBA[("Database A (Zone 1)")]
-    S2 --> DBB[("Database B (Zone 2)")]
-    DBA <-->|"Replication Link"| DBB
-```
-
-Now trace step by step why two databases create a problem when the network link between them breaks:
-
-1. Initially, both `Database A` and `Database B` store the same record: `Name = John`.
-2. A user updates the name (`John -> Rahul`), and the write reaches `Database A`. Now `Database A` has `Name = Rahul`.
-3. Before `Database A` sends that update across the network to `Database B`, the network cable breaks.
-4. Now `Database A` holds `Rahul` while `Database B` still holds `John`, and neither node can talk to the other.
-5. Next, another user connects to `Database B` and runs `Read Profile`.
-
-```mermaid
-sequenceDiagram
-    participant U1 as User 1 (Write)
-    participant DBA as Database A
-    participant DBB as Database B
-    participant U2 as User 2 (Read)
-    Note over DBA,DBB: Initially Name = John on both nodes
-    U1->>DBA: Update Name = Rahul
-    Note over DBA,DBB: Network cable breaks (Partition!)
-    DBA--xDBB: Sync blocked
-    U2->>DBB: Read Name?
-    Note over DBB: Answer stale "John" (AP) OR refuse with error (CP)?
-```
-
-What should `Database B` do? If it answers `John`, the user sees stale data. If it refuses the request with an error so no stale data leaks, the user cannot view their profile. That exact fork is what CAP Theorem explains.
-
-## C, A, and P explained one by one
-
-CAP stands for three exact properties:
-
-- **C — Consistency:** Every read returns the **most recent write** (or an error). Every user reading from any non-failing node sees the exact same latest value (`Rahul`), as if only one copy existed.
-- **A — Availability:** Every request received by a **non-failing (working) node** gets a **non-error response**, without guaranteeing that it holds the newest write. Read this carefully: returning `500` or `503 Service Unavailable` does **not** count as "available" in CAP! Refusing a request with an error sacrifices Availability (`A`) to protect Consistency (`C`).
-- **P — Partition Tolerance:** The system keeps operating even when network messages between nodes are dropped or delayed. Whenever `Database A` and `Database B` cannot reach each other, that split is a **network partition**.
-
-In real distributed systems, switches fail, cables get cut, and packets drop. Therefore, **Partition Tolerance (`P`) is not optional—it is mandatory.**
-
-## Why you cannot pick any two: CP vs AP
-
-People often draw a triangle (`C`, `A`, `P`) and repeat the shortcut: *"Pick any two."*
-
-That phrase is misleading because you cannot opt out of network failures (`P`). Whenever there is **no partition** (healthy network), a system can offer both consistency and availability—though even in healthy times it balances **latency vs consistency** (**PACELC**: *if Partition, trade Availability vs Consistency; Else, trade Latency vs Consistency*).
-
-The real CAP trade-off strikes **when a network partition occurs**:
+1. The user changes the name to Rahul. The change goes to A.
+2. Before A can tell B, the cable between them breaks.
+3. Now A says **Rahul**, and B still says **John**.
+4. Another user asks B: "What is the name?"
 
 ```mermaid
 flowchart TD
-    Req["Incoming Request"] --> P{"Network partition active?"}
-    P -->|"No (healthy network)"| E["PACELC: Balance Latency vs Consistency"]
-    P -->|"Yes (link broken)"| Choice{"What matters more?"}
-    Choice -->|"Correct data (CP)"| CP["CP: Refuse requests on isolated side (error)"]
-    Choice -->|"Always respond (AP)"| AP["AP: Reply with possibly stale data"]
+    U1["User 1 changes the name"] --> A[("A: Rahul")]
+    A -.->|"Broken cable"| B[("B: John")]
+    U2["User 2 asks for the name"] --> B
+    B --> Q{"What should B say?"}
 ```
 
-Let's walk through both choices using our split `Database A` / `Database B` scenario:
+B is not broken. But it knows that it cannot reach A, so its data **may** be old. It has only two honest choices:
 
-### Option 1 — Choose Consistency (CP)
+- **Choice 1:** "Sorry, I cannot answer right now."
+- **Choice 2:** "The name is John", which may be old.
 
-A user sends `Read Profile` to `Database B`. Because `Database B` cannot reach `Database A` (or a majority quorum) to verify if its data is fresh, it **returns an error** (`503 Service Unavailable`) instead of stale `John`.
+There is no third choice. B cannot give the new name, because nobody has told it. **This is the whole CAP theorem.** Everything below just gives names to these ideas.
 
-- **Advantage:** Always guarantees accurate data and prevents conflicting updates.
-- **Disadvantage:** Isolated working nodes reject requests—**availability is sacrificed**.
+## The three letters
 
-### Option 2 — Choose Availability (AP)
+### C: Consistency
 
-In the same split, `Database B` answers `Read Profile` right away with its local copy: `Name = John`.
+Every read gets the newest data, or an error. All users see the same thing, no matter which server they ask.
 
-- **Advantage:** Every working node keeps serving real non-error responses.
-- **Disadvantage:** Users may see outdated values (`John` instead of `Rahul`) until the network heals—**consistency is sacrificed**.
+### A: Availability
 
-## How CAP connects back to replication lag
+Every working server gives a real answer to every request. The answer may be old, but it is not an error.
 
-Remember **Database Replication** from Stage 1?
+**Be careful:** an error message does not count as an answer here. If B says "503, try later", then B is **not available** in the CAP meaning, even though it replied.
 
-Writes hit the **Primary** (`Rahul`) and reach the **Replica** (`John`) slightly later. That delay is **Replication Lag**. During those milliseconds—or during a link drop—reading profiles from the Replica already demonstrates **AP** (eventual consistency): faster reads and uptime, with brief staleness. Routing critical reads strictly to the Primary (and requiring quorum acks) moves you toward **CP**. CAP explains why replication creates this exact trade-off.
+### P: Partition tolerance
+
+A **partition** means the network between servers is broken, so they cannot talk to each other. Partition tolerance means the system keeps working by some rule when this happens.
+
+## Why "pick any two" is misleading
+
+You will often hear, "CAP means pick two out of three." It sounds as if you could pick C and A, and skip P.
+
+But you cannot skip P. Cables break, and switches fail. You do not choose whether this happens. If your data is on more than one server, it will happen one day.
+
+So the real question is:
+
+> **When the network breaks, do you give up C or A?**
+
+```mermaid
+flowchart TD
+    N{"Is the network working?"}
+    N -->|"Yes"| OK["You can have both C and A"]
+    N -->|"No, it is broken"| Q{"What matters more?"}
+    Q -->|"Correct data"| CP["CP: refuse to answer"]
+    Q -->|"Always answering"| AP["AP: answer with old data"]
+```
+
+Most of the time, the network is fine, and you do not have to give up either one.
+
+### CP: correct, or no answer
+
+- **Good:** nobody ever sees wrong data.
+- **Bad:** some users get errors until the network is repaired.
+- **Fits:** money, stock, bookings.
+
+### AP: always an answer
+
+- **Good:** the app keeps working for everyone.
+- **Bad:** some users see old data, and two servers may accept different changes. These must be merged later.
+- **Fits:** likes, feeds, product descriptions.
+
+### What about CA?
+
+A single MySQL server has no partition between copies, because there is only one copy. So CAP does not really apply to it. That does not make it better. If that one server fails, everything stops.
+
+## It is not only about broken cables
+
+Broken networks are rare. But there is a similar choice every day, even when everything works.
+
+Remember replication lag. When the primary saves a change, it can:
+
+- **Wait** for the replicas. The data is the same everywhere, but writes are slower.
+- **Not wait.** Writes are fast, but replicas may be behind.
+
+So even on a normal day, you choose between **speed** and **consistency**. This longer version of CAP is called **PACELC**:
+
+- If there is a **P**artition, choose **A** or **C**.
+- **E**lse, choose **L**atency or **C**onsistency.
+
+You do not need to remember the strange name. Remember the idea: copies that always agree cost time.
+
+## Choose for each feature, not for the whole company
+
+People say, "A bank is CP, and Instagram is AP." This is a handy shortcut, but real systems mix both:
+
+| Feature | Choice | Why |
+| :--- | :--- | :--- |
+| Bank: transfer money | CP | Spending the same ₹500 twice is not acceptable |
+| Bank: show nearby branches | AP | An old list is still useful |
+| Social app: count likes | AP | 1,041 instead of 1,043 hurts nobody |
+| Social app: change the password | CP | The old password must stop working |
+| Shop: show a product | AP | A slightly old description is fine |
+| Shop: sell the last item | CP | Two people must not buy the same one |
+
+Ask yourself one question: **"What is worse here, an error or an old answer?"**
+
+- For a payment, an old answer is worse. Choose CP.
+- For a feed, an error is worse. Choose AP.
 
 ## Spring Boot connection
 
-CAP barely affects a single standalone MySQL server because one node holds all the state. CAP takes center stage as soon as your Spring Boot app uses read replicas, Redis Cluster, multiple microservices, or multi-zone databases.
-
-When a partition breaks communication between your Spring Boot tier and a database or cache node, your code decides per endpoint whether to behave **CP** (return an error) or **AP** (return cached/fallback data):
+You cannot find a CAP setting in Spring Boot. You make the choice in your code, by deciding what to do when something cannot be reached.
 
 ```java
 @Service
-public class CapAwareService {
+public class ShopService {
 
-    private final AccountRepository primaryAccountRepo;
-    private final ProductCache localFallbackCache;
-    private final StringRedisTemplate redisCluster;
+    private final AccountRepository accounts;     // reads the primary database
+    private final ProductClient productClient;    // calls another service
+    private final ProductCache productCache;      // older copies, kept nearby
 
-    public CapAwareService(
-            AccountRepository primaryAccountRepo,
-            ProductCache localFallbackCache,
-            StringRedisTemplate redisCluster) {
-        this.primaryAccountRepo = primaryAccountRepo;
-        this.localFallbackCache = localFallbackCache;
-        this.redisCluster = redisCluster;
+    public ShopService(AccountRepository accounts, ProductClient productClient,
+                       ProductCache productCache) {
+        this.accounts = accounts;
+        this.productClient = productClient;
+        this.productCache = productCache;
     }
 
-    // CP behavior: money transfer balance check must never return stale data.
-    public BigDecimal getAccountBalance(long accountId) {
-        // If partitioned from Primary DB, exception maps to 503 Service Unavailable.
-        return primaryAccountRepo.findBalanceFromPrimary(accountId);
+    // CP style: the newest balance, or an error
+    public BigDecimal balance(long accountId) {
+        return accounts.findBalanceById(accountId)
+                .orElseThrow(AccountNotFoundException::new);
     }
 
-    // AP behavior: product catalog stays readable even if a Redis shard splits.
-    public ProductDto getProductCatalogItem(long productId) {
+    // AP style: the newest product, or an older copy
+    public ProductDto product(long id) {
         try {
-            String json = redisCluster.opsForValue().get("product:" + productId);
-            if (json != null) {
-                return ProductDto.fromJson(json);
-            }
-        } catch (RedisConnectionFailureException ex) {
-            // Partition to Redis? Serve slightly older local copy instead of failing.
-            return localFallbackCache.getLastKnownCopy(productId);
+            ProductDto fresh = productClient.get(id);
+            productCache.save(id, fresh);
+            return fresh;
+        } catch (RestClientException ex) {
+            return productCache.find(id).orElseThrow(() -> ex);
         }
-        return localFallbackCache.loadOrFallback(productId);
     }
 }
 ```
 
-Line by line:
-- `getAccountBalance(...)` insists on talking to the primary source of truth. If partitioned, failing throws an error (`CP`).
-- `getProductCatalogItem(...)` catches `RedisConnectionFailureException` during a split and returns `localFallbackCache.getLastKnownCopy(...)`, returning non-error stale data (`AP`).
+- In `balance`, we do nothing special if the database cannot be reached. The error goes to the user. We **never** replace it with an old number.
+- In `product`, we catch the error and show an older copy. If there is no copy, we still have to return an error.
+
+For the first method, turn the error into a clear reply:
+
+```java
+@ExceptionHandler(DataAccessResourceFailureException.class)
+public ResponseEntity<String> databaseDown() {
+    return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .body("We cannot show your balance right now. Please try again soon.");
+}
+```
+
+The exact exception depends on how the failure happens, so test it by stopping your database.
+
+This code shows the **style** of thinking. True CP or AP behaviour depends on how the database itself treats its copies.
 
 ## Real-world example
 
-People often summarize CAP as *"Bank is CP, Instagram is AP."* Remember: **that is a handy simplification that actually applies per feature, not to the whole product.**
+Imagine two cash machines and one bank account with ₹1,000. The connection between the two machines and the bank is lost.
 
-### Banking app (CP for transfers, AP for secondary screens)
+**If the machines are CP:** both say, "Out of service". Customers are annoyed, but no money is lost.
 
-Assume your account holds **₹1,000** and you transfer **₹500** away. Should another user checking during a network split still see **₹1,000** and spend **₹800**? No. For **money transfers and ledger balances**, banks pick **CP**: better to reject a transfer during a split than allow double spending. Inside the very same banking app, however, **branch hours, card reward offers, or cached older statements** can safely use **AP** fallbacks so the app stays responsive.
+**If the machines are AP:** both still allow withdrawals. Asha takes ₹1,000 from the first machine, and her brother takes ₹1,000 from the second. The account is now at minus ₹1,000.
 
-### Social media like Instagram (AP for likes/feeds, CP for accounts)
+```mermaid
+sequenceDiagram
+    participant A as Machine 1
+    participant B as Machine 2
+    Note over A,B: Both believe the balance is 1,000
+    Note over A,B: The connection breaks
+    A->>A: Pay out 1,000
+    B->>B: Pay out 1,000
+    Note over A,B: The connection is repaired
+    A->>B: I paid out 1,000
+    B->>A: So did I
+    Note over A,B: Balance: minus 1,000
+```
 
-You tap Like on a post. A friend checking a second later may briefly see **99 Likes** instead of **100 Likes**, and a few seconds later **100 Likes** shows up. For **likes and feeds**, **AP** keeps billions of users browsing smoothly even across partial network glitches. Yet inside the same app, **unique `@username` signups, password resets, and creator payouts** still lean **CP** so two people cannot claim the exact same handle during a partition.
+Some real banks choose a middle way: a machine without a connection may pay out only a small amount. They accept a small risk, so that customers can still get some cash. CAP choices are often **business** choices, not only technical ones.
 
 ## Trade-offs
 
-| Option | Advantages | Disadvantages | Best fit (per feature) |
-| :--- | :--- | :--- | :--- |
-| **CP** | Always returns fresh, consistent data; prevents conflicting updates | Isolated working nodes must fail requests with errors during splits | Money transfers, seat reservations, inventory locks, auth (`ZooKeeper`, `etcd`) |
-| **AP** | Working nodes always answer with non-error data; higher uptime | Stale reads during splits; concurrent writes require later conflict resolution | Social timelines, like/view counters, shopping carts, caches (`Cassandra`, Dynamo-style stores) |
+| | CP | AP |
+| :--- | :--- | :--- |
+| During a partition | Some requests fail | All requests get an answer |
+| Data | Always correct | May be old |
+| Work afterwards | Little | Copies must be merged |
+| Often used by | etcd, ZooKeeper | Cassandra, in its usual setup |
 
-When the network is **healthy** (**PACELC**), you still choose between lower **Latency** (async replication) and stronger **Consistency** (waiting for synchronous cross-zone commits).
+Labels for products are only a rough guide. Many databases let you choose for each request. You will see how in the next lesson.
 
 ## Confusion trap
 
-### Mistake 1: "CAP means pick any two of C, A, and P"
-**Wrong idea:** "We can build a distributed CA system and skip Partition Tolerance."
-**Correct idea:** Network splits are unavoidable across servers. `P` is always required; the choice during a partition is **CP vs AP**.
+### Mistake 1: "I can choose C and A, and skip P"
+**Wrong idea:** Pick any two of the three.
+**Correct idea:** Networks break whether you like it or not. You choose between C and A **when** that happens.
 
-### Mistake 2: "Returning a 503 error counts as Available"
-**Wrong idea:** "As long as a node replies quickly with `503 Service Unavailable`, it meets CAP Availability."
-**Correct idea:** CAP Availability demands a **non-error response** from every non-failing node. Returning `503` to prevent stale reads is **CP** (sacrificing Availability).
+### Mistake 2: "It returned an error, so it is available"
+**Wrong idea:** A server that replies 503 is available.
+**Correct idea:** In CAP, availability means a real answer. An error does not count.
 
-### Mistake 3: "CAP Consistency equals ACID Consistency"
-**Wrong idea:** "ACID transactions on MySQL mean the same thing as CAP's C."
-**Correct idea:** **ACID C** protects database constraints (foreign keys, non-negative balance). **CAP C** (linearizability) means every distributed node immediately reflects the newest write.
+### Mistake 3: "The C in CAP is the C in ACID"
+**Wrong idea:** Both letters mean the same.
+**Correct idea:** In CAP, it means all copies show the newest data. In ACID, it means the database's own rules are never broken.
 
-### Mistake 4: "An entire company is strictly CP or AP"
-**Wrong idea:** "Every endpoint at a bank is CP, and every endpoint at Instagram is AP."
-**Correct idea:** Engineers choose CP or AP **per feature**: banks use CP for transfers and AP for marketing/static content; social apps use AP for likes/feeds and CP for unique handles and passwords.
+### Mistake 4: "Our whole system is AP"
+**Wrong idea:** One label fits everything.
+**Correct idea:** Choose for each feature. Payments and likes need different choices.
 
 ## Interview tip
 
-If asked: **"What is CAP Theorem?"**
+**Question:** "Explain the CAP theorem."
 
-Deliver a crisp, structured answer:
-> CAP Theorem says that in a distributed system, **during a network partition**, we must choose between **Consistency** (every read sees the latest write) and **Availability** (every request to a working node returns a non-error response, even if stale). Because network splits are unavoidable, distributed features choose **CP** or **AP** per use case—not per entire company. For example, a bank favors CP for ledger transfers so balances stay exact, while a social app favors AP for like counts (showing 99 briefly before 100) yet uses strong consistency for unique usernames and logins.
+**A strong answer:**
 
-Follow-ups to prepare for:
-- *"What trade-off exists when there is no partition?"* Introduce **PACELC**: even with a healthy network, synchronous cross-region writes trade latency for consistency.
-- *"How do AP systems merge conflicting writes once a split heals?"* Mention timestamps (Last-Write-Wins) or CRDTs, leading into our next module.
+> When data is copied to several servers, the network between them can break. At that moment, a server that cannot reach the others has two choices. It can refuse to answer, which keeps the data consistent. Or it can answer with data that may be old, which keeps it available. It cannot do both. Since network problems cannot be avoided, the real choice is between consistency and availability during a partition. I would choose for each feature: consistency for payments, availability for a news feed.
+
+Then give an example from the system you are designing. That shows real understanding.
+
+**Follow-up questions:**
+
+- "What about when the network is fine?" You can have both, but you still choose between speed and consistency.
+- "Is MySQL CP or AP?" With one server, CAP hardly applies. With replicas, it depends on how you copy data and where you read.
+- "How does an AP system repair itself?" When the network returns, the copies exchange changes and settle conflicts by a rule, such as "the newest wins".
 
 ## Key takeaways
 
-1. CAP Theorem applies to **distributed systems** where multiple nodes coordinate over a network that can break.
-2. **C (Consistency)** in CAP means every read returns the newest write (different from ACID constraint rules).
-3. **A (Availability)** in CAP means every request to a non-failing node gets a **non-error** response; returning `503` sacrifices Availability.
-4. **P (Partition Tolerance)** means surviving dropped or split network links—mandatory in distributed systems.
-5. During a partition, systems trade between **CP** (refuse stale reads with errors) and **AP** (serve potentially stale non-error responses).
-6. When the network is healthy, **PACELC** adds the trade-off between **Latency** and **Consistency**.
-7. Replication lag is a built-in example of choosing speed and availability over instant global consistency.
-8. Real systems pick **CP or AP per feature** (money transfers -> CP; likes/feeds -> AP), not for an entire company.
-9. In Spring Boot, primary-only reads yield CP behavior on failure, while local/stale cache fallbacks yield AP behavior.
+1. CAP is about data that is **copied to several servers**.
+2. A **partition** means that servers cannot reach each other.
+3. **Consistency** means the newest data or an error.
+4. **Availability** means every working server gives a real answer, maybe an old one.
+5. You cannot avoid partitions, so you choose **C or A** when one happens.
+6. **CP** fits money and bookings. **AP** fits feeds and likes.
+7. When the network is fine, you still choose between speed and consistency.
+8. Decide for each **feature**, not for the whole system.
 
 ## Quick check
 
-### What must you choose between during a network partition?
-Consistency (every read sees the latest write, returning an error when unsure) or Availability (every working node returns a non-error response, even if stale).
+### What is a network partition?
+The servers are running, but they cannot talk to each other.
 
-### Why is "pick any two of C, A, P" inaccurate?
-Because network failures cannot be avoided across distributed servers, so `P` is always necessary; the real decision during a partition is **CP** vs **AP**.
+### During a partition, a server returns 503. Is it available in the CAP meaning?
+No. Availability means a real answer, not an error. This server chose consistency.
 
-### If a partitioned node returns `503 Service Unavailable`, is it CAP-available?
-No. CAP Availability requires every working node to return a **non-error** response. Returning `503` rather than serving stale data is a **CP** decision.
+### Why can you not just choose C and A?
+Because partitions happen anyway. When one does, you must give up one of the two.
 
-### Is CAP's C the same as ACID's C?
-No. ACID's C ensures transactions keep database rules valid (foreign keys, non-negative balances), whereas CAP's C means linearizable reads where every replica returns the latest write.
+### Two people try to buy the last concert seat. CP or AP?
+CP. Showing an error is better than selling the same seat twice.
 
-### Why is "Bank is CP, Instagram is AP" only a simplification?
-Because CAP decisions apply **per feature**: banks pick CP for fund transfers and AP for promotions or cached previews, while social apps pick AP for likes/feeds and CP for unique usernames and security.
+### A like counter shows 1,041 instead of 1,043. Is that a serious problem?
+No. An old number is fine here, so AP is a good choice.
 
-### What does PACELC explain beyond CAP?
-CAP describes behavior *during* a network partition (`P -> A vs C`). PACELC adds the normal non-partitioned state (`E -> L vs C`), showing we still trade latency against consistency when the network is healthy.
+### What is the difference between the C in CAP and the C in ACID?
+In CAP, all copies show the newest data. In ACID, a transaction never breaks the database's rules.
 
 ## Next
 
-Next: **Consistency Models** — we just saw AP systems trade instant agreement for uptime and speed, and replication lag creates brief staleness. Beyond "strong" and "eventual," what guarantees exist—Read-Your-Writes, Monotonic Reads, and Causal Consistency—and how do real systems balance correctness with performance?
+**Consistency Models.** So far, we said that data is either new or old. In real life there are useful steps in between. Next, you will learn them, and choose the right one for each feature.

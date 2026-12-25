@@ -1,229 +1,256 @@
 ## What and why
 
-In the previous lesson, **How a Web Request Travels**, we traced the full path of `GET /users/1` on our current single-server architecture: Browser -> DNS -> TCP/TLS -> Embedded Tomcat -> `DispatcherServlet` -> Spring Boot layers -> HikariCP -> MySQL -> Jackson JSON -> Browser.
+In the last lesson, we followed one request from the browser to MySQL and back. Everything worked. Now a user complains: **"Why did it take 2 seconds?"**
 
-The system works, and data comes back. Now the real user problem begins: **"Why did my request take 2 seconds?"**
+Users do not see your clean code. They see a loading spinner. To make it go away, you must find which step is slow.
 
-Users do not care how clean your Spring Boot service layer is. They only notice how long the loading spinner runs. Every single second of delay drops user engagement, causes mobile clients to retry, and wastes server threads holding open connections.
+Many beginners guess. They add another server, and nothing changes, because the server was never the problem. In this lesson you will learn to measure first and fix second.
 
-To make a backend fast and scalable, you cannot blindly throw Redis or extra servers at the problem. You first have to measure **latency**, understand **throughput**, and locate the exact **bottleneck** holding the entire chain back.
+> **In one minute:** Latency is how long one request takes. A bottleneck is the slowest or narrowest part of the system. Find it by measuring, fix it, and measure again. Fixing anything else does not help.
 
-## Latency, throughput, and why averages lie
+**Our system so far:** one Spring Boot server and one MySQL database.
 
-Two words get mixed up constantly in interviews and daily engineering:
+## Latency and throughput
 
-- **Latency:** How long **one single request** takes from the moment the user clicks until the response arrives (measured in milliseconds, e.g., `300 ms`).
-- **Throughput:** How many requests the system can finish **per second** (measured in `req/s` or QPS—Queries Per Second).
+These two words are often mixed up.
 
-Imagine a toll booth on a highway. Latency is how many seconds **one car** spends paying and passing through. Throughput is how many cars pass through the toll plaza **every minute**. Adding a second toll lane increases throughput (more cars per minute), even though each single car still takes 10 seconds to pay. Conversely, switching from cash to an automatic RFID tag cuts latency for each car AND boosts throughput.
+| Word | Question it answers | Example |
+| :--- | :--- | :--- |
+| **Latency** | How long does one request take? | 300 ms |
+| **Throughput** | How many requests finish per second? | 500 requests per second |
 
-### Why average latency hides broken experiences
+Think of a toll booth on a highway. Latency is how long one car spends at the booth. Throughput is how many cars pass every minute.
 
-Suppose 10 users call `GET /orders` (an illustrative example):
+- **Open a second booth:** more cars pass per minute, but each car still waits the same time at the booth. Throughput improves, latency does not.
+- **Use automatic payment:** each car passes faster, so more cars pass too. Both improve.
 
-- 9 users wait **50 ms** (very fast).
-- 1 user hits an unindexed query or GC pause and waits **2,550 ms** (2.5 seconds).
+## Why the average can fool you
 
-The arithmetic average is `(9 * 50 + 2550) / 10 = 300 ms`. Looking only at the average makes you think everything is healthy, even though **1 out of 10 users** sat staring at a frozen screen for over 2.5 seconds!
+Ten users open their orders page:
 
-That is why production dashboards track **percentiles**:
+- 9 users wait 50 ms.
+- 1 user waits 2,550 ms.
 
-- **p50 (median):** 50% of requests finish faster than this time (e.g., `50 ms`).
-- **p95:** 95% of requests finish faster than this; the slowest 5% are slower.
-- **p99:** 99% finish faster than this. A **p99 of 800 ms** means 1 in every 100 requests takes longer than 800 ms—on a site handling 10,000 requests per minute, that is 100 unhappy users every minute!
+The average is `(9 × 50 + 2,550) / 10 = 300 ms`. That sounds fine. But nobody waited 300 ms. Nine people were happy, and one person stared at a frozen screen.
 
-## Request timeline and where time actually goes
+So engineers use **percentiles** instead. Line up all requests from fastest to slowest, then ask:
 
-Consider an illustrative slow API call to `GET /users/1` taking **300 ms** end to end:
+| Name | Meaning |
+| :--- | :--- |
+| **p50** | Half of the requests are faster than this |
+| **p95** | 95 out of 100 are faster. The slowest 5 are not |
+| **p99** | 99 out of 100 are faster. The slowest 1 is not |
 
-| Step | Assumed Time | What happens |
-| --- | --- | --- |
-| Network travel (both ways) | 60 ms | Packets travel between user device and server |
-| Application logic | 40 ms | Auth filter, Controller, Service mapping |
-| Database query | 190 ms | HikariCP wait + MySQL query execution |
-| JSON conversion | 10 ms | Jackson builds JSON text |
-| **Total Latency** | **300 ms** | Sum of all sequential hops |
+If p99 is 800 ms, then 1 in every 100 requests takes longer than 800 ms. With 1 million requests a day, that is 10,000 slow requests.
 
-```mermaid
-sequenceDiagram
-    participant B as "Browser"
-    participant A as "Spring Boot (40ms + 10ms)"
-    participant D as "MySQL (190ms)"
-    B->>A: "Request arrives (+30ms network)"
-    A->>D: "SQL Query via HikariCP"
-    D-->>A: "Rows returned (+190ms DB)"
-    A-->>B: "200 OK JSON (+30ms return)"
-```
+**Remember:** look at p95 and p99, not only the average.
 
-Look closely at the sequence diagram: **190 ms out of 300 ms (over 63% of total time)** is inside MySQL. Even if you rewrote your Java `@Service` loop to be twice as fast (saving 20 ms), total latency only drops from `300 ms` to `280 ms`—the user cannot even feel the difference. To make a real impact, you must attack the slowest step.
+## What is a bottleneck?
 
-## What is a bottleneck and how capacity breaks
+Turn a bottle of water upside down. It does not matter how wide the bottle is. The water comes out only as fast as the narrow neck allows.
 
-A **bottleneck** is the slowest or tightest component in your request chain—the part that sets the speed limit for everything else.
+Systems work the same way. Suppose:
 
-Think of a highway with 4 wide lanes that suddenly narrows into a 1-lane bridge, and then opens back up to 4 lanes. Even though 90% of the highway is 4 lanes wide, total cars per hour is strictly limited by that 1-lane bridge. Traffic backs up behind it.
-
-Let's walk through small numbers on your Spring Boot + MySQL app (assumed capacities):
+- Your Spring Boot server can handle 10,000 requests per second.
+- Your MySQL database can handle 1,000 queries per second.
+- 2,000 requests arrive every second, and each needs one query.
 
 ```mermaid
 flowchart TD
-    U["2,000 req/s Incoming Traffic"] --> APP["Spring Boot (Capacity: 10,000 req/s)"]
-    APP --> POOL["HikariCP Pool (Default: 10 connections)"]
-    POOL --> DB[("MySQL (Capacity: 1,000 req/s)")]
-    DB --> LIMIT["Whole System Stuck at 1,000 req/s"]
+    U["2,000 requests per second"] --> S["Spring Boot: can do 10,000"]
+    S --> D[("MySQL: can do only 1,000")]
+    D --> W["The other 1,000 must wait"]
 ```
 
-Suppose:
-- Your stateless Spring Boot server can handle **10,000 requests/sec**.
-- Your single MySQL instance can execute **1,000 queries/sec** cleanly.
-- Suddenly **2,000 requests/sec** arrive because of a promotion.
+The database is the bottleneck. The whole system can finish only 1,000 requests per second.
 
-What happens? Your system throughput is **1,000 req/s**—NOT 10,000! Every second, **1,000 excess requests cannot finish**. They sit waiting for HikariCP connections, Tomcat's 200 worker threads fill up in milliseconds, memory usage climbs, and users receive `504 Gateway Timeout` or connection-timeout errors.
+**What if you add more Spring Boot servers?** They send even more queries to a database that is already full. It gets worse, not better.
 
-Even worse: if someone thinks *"Spring Boot is slow, let's launch 5 more Spring Boot servers!"*, those 5 servers can now push traffic even harder at the exact same `1,000 req/s` MySQL instance—making database locks, CPU, and connection exhaustion **worse**, not better!
+**What if you fix the database?** Then something else becomes the narrowest part. There is always a next bottleneck. You stop when the system is fast enough for your users.
 
-## The four common bottlenecks
+## The four usual suspects
 
-### 1. Database bottleneck (most frequent in CRUD apps)
-Because almost every feature reads or writes persistent state, the database usually hits its limit first. Common causes include:
-- **Missing indexes:** Without an index on `orders.user_id`, MySQL scans every single row on disk/buffer pool (`O(N)` instead of `O(log N)`).
-- **N+1 queries in Hibernate:** Fetching 100 orders in 1 SQL query, then lazily loading each order's `User` in 100 extra SQL queries (`101` round trips per API call!).
-- **Row lock waits:** A slow `@Transactional` method holds a lock on a row while calling an external API, blocking other users waiting to update that same row.
-- **Too few DB connections:** Spring Boot's default HikariCP pool has **10 connections**. If each query takes `200 ms`, one connection handles `5 req/s`, so 10 connections cap the app at `50 req/s` even if CPU is idle!
+### 1. The database
 
-### 2. Network bottleneck (distance and payload size)
-A network hop is **not** always slower than reading a local SSD—**distance determines the cost**:
-- Inside the **same data center** (Spring Boot calling MySQL or Redis in the same AWS Availability Zone), a network round trip is typically **0.5 to 3 ms**—actually faster than random uncached SSD seeks!
-- Across **continents** (a user in Mumbai calling a server in Virginia), the speed of light through fiber cables forces **150 to 250 ms per round trip** before your server does any work.
-- **Large payloads:** Returning a 5 MB unpaginated JSON list over mobile 4G takes seconds to download regardless of how fast MySQL ran.
+This is the most common one in normal web apps. "The database is slow" can mean several things:
 
-### 3. Application bottleneck (CPU loops, blocking calls, sequential work)
-- Doing heavy loops or unindexed sorting in Java (`for (1_000_000 records)` inside a web request) starves CPU and triggers garbage-collection pauses.
-- Calling 5 downstream services **one after another** (`100 ms + 100 ms + 100 ms + 100 ms + 100 ms = 500 ms`) instead of running independent calls in parallel (`~100 ms`).
+- **Missing index.** MySQL reads every row to find one, like reading a whole book to find one word.
+- **N+1 queries.** You load 100 orders with 1 query. Then Hibernate runs 100 more queries to load each order's user. That is 101 queries instead of 1 or 2.
+- **Locks.** One request is changing a row, and the others wait for it.
+- **Too few connections.** Suppose there are 10 connections and each query takes 200 ms. One connection can run 5 queries per second, so all 10 can run only **50 per second**.
 
-### 4. Disk vs memory bottleneck
-Reading from RAM (like Redis or InnoDB Buffer Pool) takes **nanoseconds to microseconds**. Reading random pages from an SSD takes **tens of microseconds to milliseconds**, and spinning HDDs take **10+ ms per seek**. Once your dataset grows larger than RAM, uncached disk reads cause latency spikes—which is why **Caching and Redis** exist later in the course.
+### 2. The network
 
-Here is the diagnostic order engineers follow before changing architecture:
+Network speed depends mostly on distance. These are rough numbers:
+
+| Distance | Round trip |
+| :--- | :--- |
+| Inside one data centre | About 1 ms |
+| Mumbai to Virginia, USA | About 200 ms |
+
+Size matters too. A 5 MB reply takes seconds on a slow phone connection, even if MySQL answered in 2 ms.
+
+### 3. Your own code
+
+The usual mistake is doing things one after another when they could run together. Suppose a page needs 5 separate pieces of data, and each takes 80 ms:
+
+- One after another: `5 × 80 = 400 ms`
+- All at once: about **80 ms**, the time of the slowest one
+
+This works only when the pieces do not depend on each other.
+
+### 4. The disk
+
+Reading from memory is far faster than reading from a disk. That is why databases keep popular data in memory, and why caches exist. You will meet caching soon.
+
+## How to find the slow part
+
+Never guess. Follow these steps:
+
+1. **Measure the whole request.** Say it takes 1,200 ms.
+2. **Split it into steps** and time each one.
+3. **Look at the biggest number.**
+4. **Fix that one thing.**
+5. **Measure again** to prove it helped.
 
 ```mermaid
 flowchart TD
-    S["High p99 Latency"] --> M{"Where is time spent?"}
-    M -->|"App / CPU high"| A["Check Thread Pool, N+1, Sequential Calls"]
-    M -->|"DB wait high"| D["Check Slow Query Log, Indexes, HikariCP Pool"]
-    M -->|"Network high"| N["Check Payload Size, Region Distance, Retries"]
+    A["Request takes 1,200 ms"] --> B["Network: 100 ms"]
+    A --> C["Java code: 50 ms"]
+    A --> D["Database: 1,050 ms"]
+    D --> E["Fix this one first"]
+```
+
+Imagine you made the Java code twice as fast. You would save 25 ms out of 1,200, and nobody would notice. If an index makes the query take 50 ms instead, you save 1,000 ms.
+
+Then you go round the loop again:
+
+```mermaid
+flowchart TD
+    M["Measure"] --> F["Find the biggest part"]
+    F --> X["Fix only that"]
+    X --> Q{"Fast enough?"}
+    Q -->|"No"| M
+    Q -->|"Yes"| S["Stop"]
 ```
 
 ## Spring Boot connection
 
-Never guess where time goes—measure it using **Spring Boot Actuator** and **Micrometer** (built into Spring Boot 3), and inspect SQL + HikariCP behavior.
-
-Add `spring-boot-starter-actuator` in your Maven/Gradle dependencies, then turn on timing metrics and SQL observation in `application.properties`:
+Add `spring-boot-starter-actuator`. It records how long each request takes.
 
 ```properties
-# Expose health and Micrometer HTTP timing metrics (restrict in production)
+# Let us read the metrics (protect this in production)
 management.endpoints.web.exposure.include=health,metrics
 management.metrics.distribution.percentiles-histogram.http.server.requests=true
 
-# Spot N+1 queries in local development
+# While developing: print the SQL, so N+1 queries are easy to see
 spring.jpa.show-sql=true
-spring.jpa.properties.hibernate.generate_statistics=true
 
-# Tune HikariCP connection pool and detect leaked/slow connections
+# The connection pool
 spring.datasource.hikari.maximum-pool-size=20
 spring.datasource.hikari.connection-timeout=3000
 ```
 
-Line-by-line explanation:
-- `management.endpoints.web.exposure.include=health,metrics`: Enables `/actuator/metrics/http.server.requests`, showing real request counts and timing percentiles.
-- `percentiles-histogram.http.server.requests=true`: Records latency buckets so monitoring tools (like Prometheus/Grafana) can compute **p95** and **p99**, not just averages.
-- `spring.jpa.show-sql=true` + `hibernate.generate_statistics=true`: Prints SQL queries and how many statements ran per request in dev logs—if 1 HTTP call prints 51 `SELECT` statements, you immediately caught an N+1 query!
-- `maximum-pool-size=20`: Raises the HikariCP MySQL connection pool from default `10` to `20` (still bounded so you don't overwhelm MySQL).
-- `connection-timeout=3000`: Fails fast after `3 seconds` instead of hanging Tomcat threads indefinitely when the pool is full.
+- `percentiles-histogram` records enough detail for a monitoring tool to work out p95 and p99.
+- `show-sql` prints every query. If one page prints 101 lines, you have found an N+1 problem.
+- `connection-timeout=3000` means a request waits at most 3 seconds for a connection, then fails with an error.
 
-To fix **sequential application calls**, run independent I/O calls concurrently:
+To run independent calls at the same time:
 
 ```java
-CompletableFuture<Profile> profileFuture = CompletableFuture.supplyAsync(() -> profileClient.get(id));
-CompletableFuture<List<Review>> reviewsFuture = CompletableFuture.supplyAsync(() -> reviewClient.getForUser(id));
-CompletableFuture.allOf(profileFuture, reviewsFuture).join();
+CompletableFuture<Profile> profile =
+        CompletableFuture.supplyAsync(() -> profileClient.get(id), executor);
+CompletableFuture<List<Review>> reviews =
+        CompletableFuture.supplyAsync(() -> reviewClient.getForUser(id), executor);
+
+CompletableFuture.allOf(profile, reviews).join();
 ```
 
-`CompletableFuture.allOf(...).join()` runs both calls at the same time, cutting total latency from `sum` (`T1 + T2`) down to `max(T1, T2)`.
+- Each `supplyAsync` starts one job on another thread.
+- `executor` is your own group of threads, so slow calls do not use up threads that other code needs.
+- `join` waits until both are finished.
 
 ## Real-world example
 
-Imagine opening an e-commerce product page on a marketplace app (illustrative flow). Rendering the page requires 5 backend pieces: product title/price, seller rating, delivery estimate, active coupons, and customer reviews.
+This is an illustrative story. An online shop's product page takes 900 ms. The team wants to buy more servers, but first they measure:
 
-If the backend fetches those 5 pieces **sequentially** at `80 ms` each, total wait is `5 * 80 = 400 ms` before even assembling the response. Running independent lookups **in parallel** drops the wait closer to the slowest single call (`~80–100 ms`). Meanwhile, caching popular product prices in memory avoids hitting MySQL on every refresh.
+| Step | Time |
+| :--- | :--- |
+| Product details | 80 ms |
+| Reviews | 700 ms |
+| Everything else | 120 ms |
+
+The reviews table has no index on `product_id`, so MySQL reads the whole table every time. They add one index, and reviews drop to 20 ms. The page now takes 220 ms, and they bought nothing.
 
 ## Trade-offs
 
-- **Advantages of measuring first & optimizing targeted bottlenecks:** Maximum speedup per hour of engineering work; avoids premature distributed complexity and extra hosting bills.
-- **Disadvantages of optimizing everything early:** Adds caching, async threads, extra infrastructure, and harder debugging for endpoints that only receive 5 requests/hour.
-- **Alternative:** Over-provision larger hardware vertically (`Vertical Scaling`) temporarily for an urgent spike while you profile queries and fix indexes properly.
-- **When to choose what:** Always start with **measurement + indexes + N+1 fixes** (zero extra servers needed). Only introduce caches, replicas, or queues once metrics prove a genuine capacity limit.
+| Fix | Good | Bad |
+| :--- | :--- | :--- |
+| Add an index | Cheap and very effective | Writes become a little slower |
+| Run calls in parallel | Lower latency | More threads, harder to debug |
+| Add a cache | Very fast reads | Data can be out of date |
+| Add servers | Handles more users | Does not help a slow database |
+
+**When should you stop?** When the page is fast enough for users. Making a 100 ms page 10 ms faster is rarely worth weeks of work.
 
 ## Confusion trap
 
-### Mistake 1: "The API is slow, so let's add more Spring Boot servers."
-- **Wrong idea:** Slow response time automatically means Tomcat/CPU is full.
-- **Correct idea:** If MySQL or a slow third-party payment API is the bottleneck, adding more Spring Boot servers sends even more concurrent load into that same bottleneck, causing connection-pool exhaustion and cascading timeouts.
+### Mistake 1: "It is slow, so add more servers"
+**Wrong idea:** More servers always make an app faster.
+**Correct idea:** If the database is the bottleneck, more servers send it even more work. Find the bottleneck first.
 
-### Mistake 2: "Average latency is 120 ms, so performance is great."
-- **Wrong idea:** Mean latency represents every user's experience.
-- **Correct idea:** Averages mask long tails caused by lock waits, cold caches, or deep queries. Always check **p95** and **p99** latency.
+### Mistake 2: "The average is 120 ms, so users are happy"
+**Wrong idea:** A good average means everyone is having a good time.
+**Correct idea:** The average hides slow requests. Check p95 and p99.
 
-### Mistake 3: "Network calls are always slower than SSD reads."
-- **Wrong idea:** Disk is local so it always beats the network.
-- **Correct idea:** A network hop to a Redis node in the same data center rack (`< 1 ms`) is often faster than uncached random disk seeks or multi-table disk joins—whereas cross-continent network trips take `100+ ms`.
+### Mistake 3: "The network is always slower than the disk"
+**Wrong idea:** Any network call is slow.
+**Correct idea:** It depends on distance. A nearby server may answer in under 1 ms, while one across the world may take 200 ms.
 
 ## Interview tip
 
-**Interviewer question:** *"Our checkout API normally responds in 150 ms, but today users are waiting 3 seconds. How would you handle it?"*
+**Question:** "An API is slow. How would you fix it?"
 
-**Strong answer:**
-Do **not** jump straight to *"Add Redis and 5 microservices."* Follow a structured diagnosis:
-1. Check **p95/p99 latency** vs **throughput**—did traffic spike, or did a slow step appear even at normal traffic?
-2. Break the request timeline into **Network / App / DB / External API** using Actuator metrics or traces.
-3. Inspect the **database** (slow query log, missing indexes, row lock contention, HikariCP active vs pending connections) and **downstream service timeouts**.
-4. Only after naming the bottleneck, propose the matching fix (index/query tuning, connection pool fix, caching, or read replicas).
+**A strong answer:**
 
-**Common follow-ups:**
-- *"How would you reduce latency if 5 independent calls were adding up?"* (Parallelize with `CompletableFuture` or batch endpoints.)
-- *"What happens if a database query starts timing out under load?"* (Leads to Timeouts, Retries, and Circuit Breakers later in the curriculum.)
+> First, I would measure instead of guessing. I would look at p95 and p99, and check whether it is slow for everyone or only for some requests. Then I would break the request into network, application and database time, and look at the largest part. In a normal web app it is often the database, so I would check for missing indexes, N+1 queries and waiting for connections. I would fix that one thing and measure again.
+
+**Follow-up questions:**
+
+- "Why not just add servers?" It helps only if the servers are the bottleneck.
+- "What is p99?" 99 out of 100 requests are faster than this number.
+- "The database is fine, but it is still slow. What next?" Check calls to other services, the size of the reply and the distance to the user.
 
 ## Key takeaways
 
-1. **Latency** is time for one request (`ms`); **throughput** is requests completed per second (`req/s`).
-2. **Averages hide slow tails**—always monitor **p95** and **p99** latency.
-3. A **bottleneck** is the tightest component, and total system throughput cannot exceed the bottleneck's capacity.
-4. Adding more app servers cannot fix a **database bottleneck**—it often makes it worse.
-5. Database slowdowns commonly stem from **missing indexes, N+1 Hibernate queries, lock waits, or HikariCP pool exhaustion** (default `10` connections).
-6. Network speed depends on **distance** (`< 3 ms` inside one data center vs `100+ ms` across continents) and **payload size**.
-7. Measure with **Spring Boot Actuator & Micrometer** before adding complex infrastructure.
-8. Parallelizing independent calls lowers total latency from the **sum** to the **slowest single call**.
+1. **Latency** is the time for one request. **Throughput** is how many finish per second.
+2. The average hides slow requests. Use **p95** and **p99**.
+3. A **bottleneck** is the narrowest part, and it limits the whole system.
+4. Fixing anything other than the bottleneck changes almost nothing.
+5. The database is the usual suspect: missing indexes, N+1 queries, locks or too few connections.
+6. Run independent calls at the same time to cut waiting.
+7. Always measure, fix one thing, and measure again.
 
 ## Quick check
 
 ### What is the difference between latency and throughput?
-Latency is the time it takes to process one single request (e.g., `250 ms`), while throughput is how many total requests the system completes per second (e.g., `1,500 req/s`).
+Latency is how long one request takes. Throughput is how many requests finish in a second.
 
-### Why should engineers track p95 and p99 instead of only the average latency?
-An average can look low when 95% of requests are fast and 5% hang for several seconds due to lock waits or missing indexes. Percentiles expose how slow the worst user experiences actually are.
+### Nine requests take 50 ms and one takes 2,550 ms. Why is the average misleading?
+The average is 300 ms, but no user waited 300 ms. It hides the one user who waited over 2 seconds.
 
-### If Spring Boot can handle 10,000 req/s and MySQL handles 1,000 req/s, what happens when you add 2 more Spring Boot servers?
-System capacity stays capped at `1,000 req/s` because MySQL is the bottleneck, and the extra servers push even more concurrent queries at MySQL—increasing lock waits and HikariCP timeouts.
+### A server can handle 10,000 requests per second, and its database 1,000. What is the system's limit?
+About 1,000 per second, if each request needs one query. The database is the bottleneck.
 
-### Why does HikariCP's default 10-connection pool matter under slow queries?
-If queries take 500 ms each, 10 connections can only run 20 queries per second total. Any extra incoming Tomcat threads block waiting for a free connection and eventually fail with `connection-timeout`.
+### There are 10 database connections and each query takes 200 ms. How many queries can run per second?
+Each connection runs 5 per second, so 10 connections run 50 per second.
 
-### Is a network call always slower than reading from an SSD?
-No—it depends on distance. A network round trip to Redis or a DB inside the same data center rack takes around `0.5–3 ms`, which can beat complex unindexed disk reads; cross-region internet calls take `100+ ms`.
+### What is an N+1 problem?
+You run 1 query to get a list, then 1 more query for every item in it. A list of 100 items causes 101 queries.
 
-### How do you cut latency when a controller needs data from 4 independent services?
-Instead of calling them sequentially (paying the sum of all 4 latencies), execute the independent I/O calls in parallel using `CompletableFuture.allOf(...)` so you mostly wait for the slowest one.
+### Five independent calls take 80 ms each. How long do they take one by one, and together?
+One by one takes 400 ms. Together, they take about 80 ms.
 
 ## Next
 
-**Module 3: API Design** — Before we scale to multiple servers with Load Balancers and Caches, let's design clean HTTP contracts so huge list payloads do not overload the database and network retries never charge a user twice.
+**API Design.** You can now find what makes a request slow. Next, you will learn to design the requests themselves, so that they are clear, safe to repeat and never return a million rows by accident.

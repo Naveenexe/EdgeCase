@@ -1,230 +1,274 @@
 ## What and why
 
-Look at where our architecture stands after Module 4:
+In the last lesson, we put several servers behind a load balancer. They all share one MySQL database, and now that database is the bottleneck.
 
-Browser -> Active/Standby Load Balancer -> 3 Stateless Spring Boot Servers -> 1 Shared MySQL Database.
+Look at what it is doing. A popular product page is opened 10,000 times. MySQL finds the same product 10,000 times, and gives the same answer every time. That is wasted work.
 
-We solved single-server crashes and scaled our Spring Boot application tier from `1,000 req/s` to **`10,000 req/s`**. Yet remember our bottleneck warning from Modules 2 and 4: **our single MySQL instance still caps out at `1,000 queries/sec`**.
+> **In one minute:** A cache keeps copies of popular data in fast memory. The app looks there first and asks the database only if the data is missing. The hard part is making sure the copy does not become old and wrong.
 
-Imagine 10,000 users open the homepage or call `GET /products/42` in the same second. Even though Product #42 rarely changes, all 3 Spring Boot servers forward 10,000 `SELECT * FROM products WHERE id = 42` queries directly to MySQL. MySQL reads pages, burns CPU, exhausts HikariCP connection pools, and crashes or stalls.
+Think of a chef. Salt stays on the counter, within reach. Rare spices stay in the storeroom. Walking to the storeroom for salt every time would be silly. The cache is the counter, and MySQL is the storeroom.
 
-Why force the database to recompute or fetch the exact same answer 10,000 times when it already answered 1 second ago?
+**Redis** is a very popular cache. It is a separate server that keeps data in memory, so it can answer in about 1 ms.
 
-Think of a chef in a busy restaurant. If 500 guests ask for the soup ingredients list today, the chef does not walk down to the basement filing cabinet every single time—they tape one copy on the kitchen counter right in front of them.
+## How it works: cache-aside
 
-A **cache** is that kitchen counter: a high-speed storage layer (almost always **RAM**, such as **Redis**) sitting in front of your database. Memory reads take **under 1 millisecond**—often 10 to 100 times faster than running SQL queries and disk reads on MySQL—lifting massive read load off your database.
+The most common method is called **cache-aside**. The app looks in the cache first:
 
-## How Cache-Aside works step by step
+1. The app needs product 42. It asks Redis for the key `product:42`.
+2. **Found?** This is a **cache hit**. Return it. MySQL is not used.
+3. **Not found?** This is a **cache miss**. Read it from MySQL.
+4. Save a copy in Redis with a time limit, such as 10 minutes.
+5. Return it.
 
-There are several caching patterns, and **Cache-Aside (Lazy Loading)** is the default in 90% of Spring Boot apps. Your Spring Boot application coordinates both Redis and MySQL:
+```mermaid
+flowchart TD
+    A["Need product 42"] --> B{"Is it in Redis?"}
+    B -->|"Yes: hit"| C["Return it"]
+    B -->|"No: miss"| D["Read it from MySQL"]
+    D --> E["Save a copy in Redis for 10 minutes"]
+    E --> C
+```
+
+The time limit is called the **TTL** (Time To Live). You met it in the DNS section of the first lesson. When it ends, Redis deletes the copy, and the next request loads a fresh one.
+
+### How much does it help?
+
+Suppose 10,000 requests arrive per second, and 90% are found in the cache. This 90% is called the **hit rate**.
+
+| | Requests per second |
+| :--- | :--- |
+| Answered by Redis | 9,000 |
+| Sent to MySQL | 1,000 |
+
+MySQL now does one tenth of the work. If the hit rate rises to 95%, MySQL gets only 500. A small improvement in the hit rate can halve the database's work.
+
+## What happens when data changes?
+
+A cache is a copy, and copies can become wrong. Suppose the price changes from ₹500 to ₹400. Redis still says ₹500. Old data like this is called **stale** data.
+
+There are three common ways to handle a change:
+
+### 1. Update the database, then delete the copy
+
+This is the usual choice with cache-aside.
+
+1. Save the new price in MySQL.
+2. Delete `product:42` from Redis.
+3. The next reader misses, and loads the new price from MySQL.
 
 ```mermaid
 sequenceDiagram
-    participant C as "Client"
-    participant A as "Spring Boot"
-    participant R as "Redis (RAM)"
-    participant D as "MySQL (Disk)"
-    C->>A: "GET /products/42"
-    A->>R: "GET product:42"
-    alt Cache Hit (90% of reads)
-        R-->>A: "JSON value (< 1 ms)"
-        A-->>C: "200 OK (MySQL untouched!)"
-    else Cache Miss (First read / Expired)
-        R-->>A: "nil (Miss)"
-        A->>D: "SELECT * FROM products WHERE id=42"
-        D-->>A: "Product row"
-        A->>R: "SET product:42 = JSON EX 600 (10m TTL)"
-        A-->>C: "200 OK"
-    end
+    participant A as App
+    participant M as MySQL
+    participant R as Redis
+    A->>M: Set price to 400
+    A->>R: Delete product:42
+    Note over A,R: Later, someone opens the product
+    A->>R: Get product:42
+    R-->>A: Not found
+    A->>M: Read product 42
+    M-->>A: Price is 400
+    A->>R: Save product:42
 ```
 
-Let's walk through small numbers to feel why this transforms scale:
-- Suppose **10,000 req/s** ask for popular products.
-- Assume a **90% cache hit ratio** (9,000 requests find the key in Redis).
-- Redis serves **9,000 req/s** in `< 1 ms` each.
-- Only **1,000 req/s** (the 10% misses) reach MySQL! MySQL stays healthy inside its `1,000 req/s` limit while the system serves **10x the traffic**.
+**Why delete it instead of updating it?** Two updates can happen at nearly the same moment. If they reach Redis in the wrong order, the older price stays there. Deleting avoids most of these problems.
 
-Every cached entry is stored with a **TTL (Time To Live)**—for example, `600 seconds` (10 minutes). Once the TTL expires, Redis deletes the key automatically so stale data cannot live forever even if an invalidation message is ever missed.
+### 2. Write-through
 
-## Write strategies: Cache-Aside vs Write-Through vs Write-Behind
+Write to the cache and the database together, every time.
 
-Reading from cache is half the story. How do updates (`PUT /products/42`) keep Redis and MySQL in sync?
+- **Good:** the cache is always filled with fresh data.
+- **Bad:** every write is slower, and you store things nobody may read.
+
+### 3. Write-behind
+
+Write to the cache only. Save to the database a little later.
+
+- **Good:** writes are very fast.
+- **Bad:** if the cache crashes before saving, that data is **lost**. Use it for things like view counts, never for payments.
+
+## Why not keep it in each server's own memory?
+
+You could put a `HashMap` inside your Spring Boot app. It would be even faster than Redis. But we have three servers:
+
+1. The price changes, and server 1 clears its own copy.
+2. Servers 2 and 3 still show the old price.
+3. The user refreshes the page and sees the price jump back and forth.
+
+With Redis, all servers share **one** copy, so they always agree.
+
+| | Memory inside each server | Redis |
+| :--- | :--- | :--- |
+| Speed | Fastest | About 1 ms |
+| Do all servers agree? | No | Yes |
+| After a restart | Empty | Still there |
+
+## Four things that go wrong
+
+### Too many misses at once
+
+A very popular key expires. In the next second, 2,000 requests miss together, and all of them go to MySQL. This is called a **cache stampede**.
 
 ```mermaid
 flowchart TD
-    APP["Spring Boot Write"] --> T{"Write Strategy"}
-    T -->|"Cache-Aside Invalidate"| CA["Write MySQL, then DEL key in Redis"]
-    T -->|"Write-Through"| WT["Write Redis + MySQL synchronously"]
-    T -->|"Write-Behind"| WB["Write Redis now, flush MySQL async later"]
+    A["A popular key expires"] --> B["2,000 requests miss together"]
+    B -->|"Without a fix"| C["2,000 queries hit MySQL"]
+    B -->|"With a fix"| D["1 request loads it, the others wait"]
+    D --> E["1 query hits MySQL"]
 ```
 
-### 1. Cache-Aside with Invalidation (Delete on Write)
-When `updateProduct(42)` runs, update MySQL first and **delete** `product:42` from Redis (`@CacheEvict`). The next reader sees a miss, loads fresh data from MySQL, and refills Redis.
-- **Why delete instead of updating Redis directly?** If two concurrent updates finish in slightly different orders across Redis and MySQL, updating both leaves stale data stuck in Redis until TTL expires. Deleting the key is simpler and safer.
-- **Advantage:** Only data people actually read consumes Redis RAM; resilient to write ordering races.
-- **Disadvantage:** First read after every update pays one cache miss.
+**Fix:** let one request load the data while the others wait for it. Also add a small random time to each TTL, so that many keys do not expire together.
 
-### 2. Write-Through
-Every write updates Redis **and** MySQL in the same request before returning `200 OK`.
-- **Advantage:** Cache is always up to date right after a write; zero cold miss after updates.
-- **Disadvantage:** Every write is slower (pays two network writes), and rarely-read data wastes expensive Redis memory unless paired with TTLs.
+### Asking for things that do not exist
 
-### 3. Write-Behind (Write-Back)
-The app writes **only** to Redis and replies `200 OK` immediately. A background worker flushes batches of changes into MySQL asynchronously seconds later.
-- **Advantage:** Extremely fast writes and absorbs sudden write bursts (good for view counters or analytics).
-- **Disadvantage:** **Risk of data loss!** If the Redis node crashes before flushing to MySQL, recent writes disappear forever. Never use write-behind for bank balances or orders.
+Someone keeps asking for product `-999`. It is not in Redis and not in MySQL, so every request reaches the database. This is called **cache penetration**.
 
-## Local in-memory cache vs distributed Redis
+**Fix:** save "not found" in the cache for a short time, and reject IDs that are clearly wrong.
 
-Beginners often ask: *"Why run a separate Redis server when I can just put a `ConcurrentHashMap` or `Caffeine` cache inside Spring Boot RAM?"*
+### Memory gets full
 
-Remember Module 4! We have `S1`, `S2`, and `S3` behind a Load Balancer:
-1. User updates Product 42 on `S1`. `S1` updates/clears its own JVM cache, **but `S2` and `S3` still hold the old price in their RAM!**
-2. Each instance wastes RAM duplicating the exact same 100,000 keys, and deploying new code wipes every instance's cache cold.
+Memory is smaller and more expensive than disk. When Redis is full, it must delete something, or it will refuse new data. This is called **eviction**.
 
-A **shared Redis server** gives `S1`, `S2`, and `S3` one common source of cached state—which also solves Module 4's **shared login session** problem! *(Local Caffeine caches are still useful as a tiny L1 layer only for static immutable data that never changes.)*
+**Fix:** set a memory limit and a rule. **LRU** (Least Recently Used) removes keys that nobody has used for a long time.
 
-```mermaid
-flowchart TD
-    LB["Load Balancer"] --> S1["Spring Boot S1"]
-    LB --> S2["Spring Boot S2"]
-    LB --> S3["Spring Boot S3"]
-    S1 --> R[("Shared Redis Cluster")]
-    S2 --> R
-    S3 --> R
-    R -. "10% Misses" .-> DB[("MySQL Database")]
-```
+### Redis goes down
 
-Notice how all three stateless Spring Boot servers see the exact same cached price and user sessions inside Redis, while MySQL only handles the 10% cache misses.
-
-## Failure modes you must plan for
-
-Caching fixes database read overload—and introduces four new operational risks:
-
-1. **Stale data:** If you update MySQL directly (say via an admin script) without deleting `product:42` in Redis, users keep seeing old data until TTL expires. **Mitigation:** Always evict keys on updates and pick short TTLs suited to business tolerance (e.g., 30s for stock counts vs 1 hour for movie bios).
-2. **Cache stampede (Thundering Herd):** Suppose the homepage key expires at `12:00:00`, and 2,000 requests arrive at `12:00:01`. All 2,000 miss Redis at the same instant and slam MySQL with the exact same heavy query simultaneously! **Mitigation:** Use **TTL jitter** (add random seconds like `600 + random(0..60)` so keys do not expire together), use **single-flight / distributed lock** (`sync = true` in `@Cacheable` per instance or Redis lock across instances) so only 1 caller rebuilds while others wait briefly, or pre-warm hot keys before expiry.
-3. **Cache penetration (missing IDs):** An attacker sends `GET /products/-999` 5,000 times/sec. Key `-999` is neither in Redis nor in MySQL, so every request bypasses Redis and hits MySQL! **Mitigation:** Cache `"NOT_FOUND"` nulls with a tiny 30s TTL or use a Bloom Filter to reject non-existent IDs fast.
-4. **Memory full & Eviction:** RAM is far smaller and pricier than MySQL disk. If Redis runs out of memory (say 4 GB limit), writes fail unless an **eviction policy** frees space—most commonly **`allkeys-lru`** (Least Recently Used: kick out the keys nobody asked for recently) or **`allkeys-lfu`** (kick out least frequently used keys).
+**Fix:** the app should read from MySQL instead of failing. But be careful: MySQL may not survive all the traffic at once. For important systems, run a standby Redis too.
 
 ## Spring Boot connection
 
-Spring Boot provides clean caching abstractions backed by Redis via `spring-boot-starter-data-redis` and `spring-boot-starter-cache`.
-
-Add dependencies and configure `application.properties`:
+Add `spring-boot-starter-data-redis` and `spring-boot-starter-cache`, then:
 
 ```properties
 spring.cache.type=redis
 spring.data.redis.host=localhost
 spring.data.redis.port=6379
 spring.cache.redis.time-to-live=10m
-spring.cache.redis.cache-null-values=true
 ```
 
-Line-by-line explanation:
-- `spring.cache.type=redis`: Tells Spring Boot's cache manager to use Redis instead of an in-process JVM map.
-- `spring.data.redis.host` / `port`: Points all Spring Boot instances (`S1`, `S2`, `S3`) to the shared Redis node.
-- `spring.cache.redis.time-to-live=10m`: Sets a 10-minute default TTL so no stale entry lives indefinitely.
-- `spring.cache.redis.cache-null-values=true`: Briefly caches empty/null results to block cache-penetration attacks on missing IDs (adjust TTL carefully if newly created items could appear right away).
-
-Then enable caching on your `@SpringBootApplication` and annotate service methods (remember DTOs should be serializable/JSON-ready):
+Turn caching on with `@EnableCaching` in a configuration class. Then:
 
 ```java
-@SpringBootApplication
-@EnableCaching
-public class ShopApplication { }
-
 @Service
 public class ProductService {
 
+    private final ProductRepository productRepository;
+
+    public ProductService(ProductRepository productRepository) {
+        this.productRepository = productRepository;
+    }
+
     @Cacheable(value = "products", key = "#id", sync = true)
     public ProductDto getProduct(Long id) {
-        // Runs ONLY on a cache miss
+        // This runs only on a cache miss
         return productRepository.findById(id)
                 .map(ProductDto::from)
-                .orElseThrow(NotFoundException::new);
+                .orElseThrow(ProductNotFoundException::new);
     }
 
     @CacheEvict(value = "products", key = "#id")
     @Transactional
-    public ProductDto updatePrice(Long id, BigDecimal newPrice) {
-        Product p = productRepository.findById(id).orElseThrow(NotFoundException::new);
-        p.setPrice(newPrice);
-        return ProductDto.from(productRepository.save(p));
+    public void changePrice(Long id, BigDecimal price) {
+        Product product = productRepository.findById(id)
+                .orElseThrow(ProductNotFoundException::new);
+        product.setPrice(price);
     }
 }
 ```
 
-Note on `@Cacheable(..., sync = true)`: Within a single Spring Boot instance, `sync = true` makes concurrent threads asking for the exact same missing `id` wait on the first thread instead of sending duplicate SQL queries—a built-in guard against local stampedes! *(Note: in Spring Data Redis, configure `GenericJackson2JsonRedisSerializer` in a `RedisCacheConfiguration` bean so keys store clean JSON rather than brittle Java binary serialization.)*
+- `@Cacheable` checks the cache first. If the product is there, the method does not run at all.
+- `sync = true` lets one thread load a missing key while other threads on the **same server** wait. It does not coordinate different servers.
+- `@CacheEvict` deletes the copy after the price changes.
+
+**A common surprise:** these annotations work only when the method is called from **another** class. If a method in `ProductService` calls `getProduct` on itself, the cache is skipped.
+
+Also make sure `ProductDto` can be stored in Redis. It must be `Serializable`, or you must set up JSON storage.
 
 ## Real-world example
 
-E-commerce product detail pages, user profiles, trending leaderboards, and API rate-limit counters are classic Redis workloads: they are read **hundreds of times** for every **one update**. Redis is also commonly used by Spring Boot services to store shared session attributes or short-lived OTP codes across multiple load-balanced app instances.
+An illustrative online shop could use Redis for several things:
+
+| Data | Why it suits a cache |
+| :--- | :--- |
+| Product details | Read very often, changed rarely |
+| Login sessions | Every server needs them, on every request |
+| One-time passwords | Should disappear after 5 minutes, and TTL does that |
+| Top sellers list | Slow to calculate, fine if it is a minute old |
+
+It would **not** trust the cache for the final stock check during payment. That must come from the database.
 
 ## Trade-offs
 
-- **Advantages:** Cuts read latency from `50–200 ms` SQL queries down to `< 1–3 ms` RAM lookups; slashes read pressure on MySQL by 80–99%; lets stateless app instances share sessions and counters.
-- **Disadvantages:** Eventual staleness between DB write and cache eviction; extra Redis infrastructure to operate, monitor, and patch; RAM costs much more per GB than SSD; stampede and eviction edge cases.
-- **Alternative:** **MySQL Read Replicas** (covered soon) when you need strongly structured SQL filtering/aggregations across fresh datasets that do not fit easily in key-value cache keys.
-- **When to choose Redis:** Best when reads vastly outnumber writes (`10:1` or `100:1`) and data is looked up cleanly by key (`product:42`, `user:9`, `feed:top20`).
+| Good | Bad |
+| :--- | :--- |
+| Very fast reads | Data can be out of date |
+| Much less work for the database | One more system to run |
+| Handles sudden traffic | Memory costs more than disk |
+
+**When to use it:** data that is read often, changes rarely, and can be a little old.
+
+**When not to:** data that must be exactly right, such as a bank balance, or data that is read only once.
+
+**Before adding a cache:** check for a missing index. It may solve the problem with one line of SQL.
 
 ## Confusion trap
 
-### Mistake 1: "Redis can replace MySQL as our main database."
-- **Wrong idea:** Put everything in Redis because it is 100x faster.
-- **Correct idea:** Redis is **not** your source of truth—RAM is expensive and volatile unless carefully persisted, and Redis does not support rich relational joins or complex ACID multi-table constraints. If Redis is wiped completely, your app must still work (more slowly) by falling back to MySQL.
+### Mistake 1: "Redis is so fast that it can replace MySQL"
+**Wrong idea:** Put everything in Redis and delete MySQL.
+**Correct idea:** A cache holds copies. It may drop keys when it is full, and it can lose recent data in a crash. Keep the real data in the database.
 
-### Mistake 2: "If I cache data with `@Cacheable`, I never need to worry about stale data."
-- **Wrong idea:** Spring updates Redis automatically when MySQL rows change.
-- **Correct idea:** Spring has zero idea if another endpoint, batch job, or SQL client changed a row unless you explicitly attach `@CacheEvict` or `@CachePut` everywhere that table is updated.
+### Mistake 2: "`@Cacheable` takes care of everything"
+**Wrong idea:** Add one annotation, and old data is not a problem.
+**Correct idea:** You must also remove the copy when the data changes, and set a TTL as a safety net.
 
-### Mistake 3: "I can cache a static object in a `HashMap` inside my Spring Boot service."
-- **Wrong idea:** Local maps are faster than calling Redis over the network.
-- **Correct idea:** Across 3 load-balanced servers (`S1`, `S2`, `S3`), updating a `HashMap` on `S1` leaves `S2` and `S3` returning outdated data indefinitely.
+### Mistake 3: "Cache everything"
+**Wrong idea:** More caching is always better.
+**Correct idea:** Rarely used data only wastes memory. Start with the few things that are read the most.
 
 ## Interview tip
 
-**Interviewer question:** *"Read traffic on product pages just spiked 10x and MySQL CPU is at 100%. What do you add?"*
+**Question:** "The database is overloaded with reads. How would you use a cache?"
 
-**Strong answer:**
-*"Add a **Redis cache** using the **Cache-Aside** pattern in front of MySQL."*
+**A strong answer:**
 
-Immediately state the four specifics interviewers look for—never stop at just saying "use Redis":
-1. **What you cache:** Hot read-heavy entities keyed cleanly (`product:{id}` DTO JSON).
-2. **TTL:** Concrete expiry time (e.g., `10 minutes` plus slight random jitter).
-3. **Invalidation:** Delete (`@CacheEvict`) on every product update, or acceptable staleness window.
-4. **Failure safety:** What happens on a **cache miss / cold Redis restart** (MySQL protection via stampede locking + read replicas, since Redis holds only a cache and not source of truth).
+> I would use cache-aside with Redis. The app checks Redis first. On a miss, it reads MySQL, stores the result with a TTL and returns it. When the data changes, I update MySQL and then delete the key, so the next read gets the fresh value. I would add a little random time to the TTL and let only one request reload a popular key, to avoid a stampede. If Redis is down, the app falls back to MySQL.
+
+**Follow-up questions:**
+
+- "Why delete the key instead of updating it?" Two updates may arrive in the wrong order and leave an old value.
+- "Can users still see old data?" Yes, for a short time. The TTL limits how long.
+- "What do you do when memory is full?" Use an eviction rule such as LRU.
 
 ## Key takeaways
 
-1. A **cache** stores frequently read data in ultra-fast **RAM** (`< 1 ms`) so repeated reads skip expensive MySQL disk/SQL work.
-2. **Cache-Aside** reads Redis first; on a miss, reads MySQL, writes to Redis with a **TTL**, and returns the response.
-3. On updates in Cache-Aside, **delete (`@CacheEvict`)** the cached key instead of leaving stale data or racing concurrent updates.
-4. **Write-Through** updates cache + DB synchronously (slower writes, warm cache); **Write-Behind** writes DB asynchronously later (fast writes, risks data loss on crash).
-5. Across multiple Spring Boot servers, use a shared **Redis** cluster rather than local JVM `HashMap` caches so `S1`, `S2`, and `S3` never disagree.
-6. Prevent **cache stampedes** when hot keys expire by adding **TTL jitter** and single-flight locks (`sync = true`).
-7. Configure **LRU/LFU eviction** so Redis cleanly drops cold keys when memory fills up.
-8. A cache is **never the source of truth**—the app must gracefully fall back to MySQL if Redis restarts empty.
+1. A **cache** keeps copies of popular data in fast memory.
+2. **Cache-aside:** check the cache, then the database, then save a copy with a TTL.
+3. When data changes, update the database and **delete** the cached copy.
+4. With several servers, use one shared Redis so they all agree.
+5. A **stampede** is many misses at once. **Penetration** is asking for things that do not exist.
+6. When memory is full, a rule such as **LRU** removes old keys.
+7. The database holds the real data. The cache is only a copy.
 
 ## Quick check
 
-### What happens step by step on a cache miss in the Cache-Aside pattern?
-Spring Boot checks Redis first and gets `nil`. It then queries MySQL, stores the returned DTO in Redis with a TTL (expiry time), and returns the response to the client so later requests hit Redis.
+### What is the difference between a cache hit and a miss?
+A hit means the data was in the cache. A miss means it was not, so the app reads the database.
 
-### Why is deleting a key (`@CacheEvict`) usually preferred over updating the key on a database write?
-Updating both MySQL and Redis separately can race if two concurrent requests arrive slightly out of order, leaving old data stuck in Redis. Deleting the key lets the next reader fetch the clean committed state from MySQL.
+### 10,000 requests arrive per second with a 90% hit rate. How many reach MySQL?
+1,000 per second, which is the 10% that miss.
 
-### What is a cache stampede, and give two ways to prevent it?
-A stampede occurs when a very popular key expires and hundreds of concurrent requests miss Redis at once, slamming MySQL with identical queries. Prevent it with **TTL jitter** (randomizing expiry times) and **locking/single-flight** (`sync = true` or a distributed lock) so only one request rebuilds the key.
+### Why do we set a TTL?
+Old copies then disappear by themselves. If you ever forget to delete one, the mistake does not last forever.
 
-### Why is Write-Behind caching risky for order or payment data?
-Write-Behind acknowledges the write to the user as soon as it lands in Redis RAM and flushes to MySQL asynchronously later. If Redis crashes or loses power before flushing, committed orders or payments vanish permanently.
+### A price changes. What should the app do?
+Save the new price in the database, then delete the cached copy. The next read loads the new price.
 
-### Why does an in-memory `HashMap` cache break behind a Load Balancer?
-Each Spring Boot server (`S1`, `S2`, `S3`) has separate JVM memory. Updating or clearing data on `S1` leaves stale copies in `S2` and `S3`, returning inconsistent answers to the user depending on which server the Load Balancer picks.
+### Why not use a `HashMap` in each server?
+Each server would have its own copy. After a change, some would show the new price and others the old one.
 
-### What happens if Redis crashes and restarts completely empty?
-Your app should **not** crash or lose permanent data: all requests fall back to MySQL (`cache miss`) and rebuild warm keys over time—though you must guard MySQL against the sudden wave of misses (cold-start stampede protection).
+### What is a cache stampede?
+A popular key expires, and many requests miss at the same moment. They all hit the database together.
 
 ## Next
 
-**Module 6: Content Delivery Networks (CDNs)** — Redis now protects MySQL from repeated JSON database queries, but why are user avatars, product images, and 2 MB JavaScript bundles still crossing oceans and clogging Tomcat? Let's move static assets right to the user's doorstep.
+**Content Delivery Networks.** Redis makes our data fast, but photos and videos still travel across the world from our server. Next, you will learn how to keep them close to every user.

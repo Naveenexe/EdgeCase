@@ -1,204 +1,283 @@
 ## What and why
 
-In our previous lesson on CAP Theorem, we saw that distributed data stores must balance **Consistency** against **Availability** during a network split, and balance **Latency** against **Consistency** when the network is healthy (PACELC). Reading from an asynchronous database replica already exposes replication lag.
+In the last lesson, we learned that copies of data can disagree. A system must sometimes choose between correct data and always answering.
 
-In interviews and design reviews, beginners often say *"Make the database consistent"* or *"Make it eventually consistent."* Both phrases leave out the details engineers need. **What exact promise does the reader get after a write finishes?**
+But "correct" or "old" is too simple. Think about these two cases:
 
-A **consistency model** is that promise. It defines the contract between your storage system and your application about which value a read returns after writes happen across machines.
+- **You** post a photo, open your profile, and it is not there. That feels broken.
+- **Your friend** sees the photo two seconds later than you. Nobody even notices.
 
-What breaks if we skip picking the right consistency model per feature? Either you force slow global locks on harmless screens like a social feed (hurting latency and uptime), or you serve stale replica data on critical flows like seat booking or a user's own profile edits (causing lost updates, double bookings, and confused users).
+The delay is the same, but one is a problem and the other is not. We need better words to describe what users should see.
 
-## The consistency spectrum from Strong to Eventual
+> **In one minute:** A consistency model is a promise about what people see after data changes. A strong promise is safe but slow. A weak promise is fast but can surprise users. In between, there are promises that fix the most annoying surprises at a low cost.
 
-Imagine a stadium scoreboard updated by one scorekeeper while fans look at three separate TV screens connected by wires of different lengths. Depending on how tightly those screens synchronize, readers experience different guarantees.
+**Our system so far:** a primary database with replicas that may be slightly behind.
 
-```mermaid
-flowchart TD
-    S["Strong (Linearizable): Everyone sees latest write at once"] --> C["Causal: Effects never appear before their causes"]
-    C --> Sess["Session guarantees: Read-Your-Writes + Monotonic Reads"]
-    Sess --> E["Eventual: Copies converge once writes pause"]
-```
+## The five promises
 
-Let's define each model cleanly and trace what breaks without it:
+From the strictest to the loosest:
 
-1. **Strong consistency (linearizability):** Once a write succeeds, *every* subsequent read from *any* user on *any* node returns that new value (or a newer one). Nobody ever sees stale data. Example: checking out the last concert ticket in seat `A12`. What new problem does it create? Nodes must coordinate before answering reads or writes, adding network latency and reducing availability during partitions.
-2. **Eventual consistency:** If writes stop, all replicas eventually converge to the exact same value. Until they catch up, two readers might see different answers (`99 Likes` on Replica 1 vs `100 Likes` on Replica 2). Remember: "eventual" makes **no promise about how fast** replicas converge—usually milliseconds, sometimes seconds during a traffic spike.
-3. **Read-your-writes consistency:** Even if other users wait 1 second to see your update, **you** immediately see every change *you* just saved. Without this, imagine Rahul edits his bio, hits Save, gets `"Saved!"`, reloads the page, lands on a lagging replica, and sees his old bio! Rahul assumes your app lost his work and clicks Save three more times.
-4. **Monotonic reads:** For a single user, data never appears to **move backward in time**. Suppose Replica 1 has the newest comment (`v5`) while Replica 2 lags at `v4`. If Rahul reads `v5` from Replica 1 and refreshes five seconds later hitting Replica 2, the comment disappears! Monotonic reads guarantee that once you read `v5`, future reads return `v5` or newer.
-5. **Causal consistency:** Events that depend on each other (**cause -> effect**) appear in order for everyone, while unrelated events can arrive in any order. Example: Alice posts `"Who wants coffee?"`, and Bob replies `"Count me in!"`. Without causal ordering across replicas, Charlie could see Bob's reply before Alice's question exists—making zero sense.
+| Promise | In plain words |
+| :--- | :--- |
+| **Strong** | After a change, everybody sees it at once |
+| **Causal** | A reply is never seen before the question |
+| **Read your own writes** | You always see your own changes |
+| **Monotonic reads** | You never go back in time |
+| **Eventual** | Everybody will see it at some point |
 
-Look at how a simple profile update behaves without read-your-writes or monotonic reads:
+The three in the middle are different promises, not steps on a ladder. A system can offer one of them or several together.
+
+### 1. Strong consistency
+
+The system behaves as if there were only **one** copy. As soon as a change is saved, every reader sees it.
+
+- **Example:** the last seat on a flight. Once it is sold, nobody else may see it as free.
+- **Good:** easy to understand, no surprises.
+- **Bad:** slower, because servers must check with each other. During a network problem, some requests fail.
+
+### 2. Eventual consistency
+
+If people stop changing the data, all copies become the same **after some time**. Until then, different people may see different things.
+
+- **Example:** the number of views on a video.
+- **Good:** fast, and it keeps working when servers cannot talk.
+- **Bad:** there is no promise about **how long** it takes. It is usually short, but it is not guaranteed.
+
+### 3. Read your own writes
+
+You always see your own changes, even if other people have to wait.
+
+- **Example:** you change your profile name. You must see the new one immediately.
+- **Without it:** you think that saving failed, and you click again.
+
+### 4. Monotonic reads
+
+"Monotonic" means it only moves in one direction. Once you have seen something, you never see an older version.
+
+Suppose replica 1 is up to date, and replica 2 is behind:
 
 ```mermaid
 sequenceDiagram
     participant U as User
-    participant P as Primary DB
-    participant R1 as Replica 1 (caught up)
-    participant R2 as Replica 2 (lagging 300ms)
-    U->>P: Update Name = Rahul
-    P-->>U: Saved (200 OK)
-    U->>R2: Refresh profile
-    R2-->>U: Old name: John (violates read-your-writes)
-    P->>R1: Replicate Rahul
-    U->>R1: Open settings
-    R1-->>U: New name: Rahul
-    P->>R2: Replicate later...
-    U->>R2: Reload page
-    R2-->>U: Old name: John (time goes backward!)
+    participant R1 as Replica 1 (up to date)
+    participant R2 as Replica 2 (behind)
+    U->>R1: Show the comments
+    R1-->>U: 5 comments
+    U->>R2: Refresh
+    R2-->>U: 4 comments
+    Note over U: Where did the comment go?
 ```
 
-Notice both failures in this sequence: first the user immediately lost their own edit on `R2` (violating read-your-writes), then saw `Rahul` on `R1` followed by `John` again on `R2` (violating monotonic reads).
+Seeing 4 and then 5 comments is normal. Seeing 5 and then 4 looks like a bug.
 
-## How quorums work: the N, W, R rule
+**The fix:** send each user to the same replica every time.
 
-Leaderless and distributed stores such as Amazon Dynamo-style databases and Apache Cassandra let you tune consistency per operation using **quorums**. Think of a quorum as a minimum group of agreeing nodes.
+### 5. Causal consistency
 
-Three small numbers define every quorum setup:
+If one thing caused another, everybody sees them in the right order.
 
-- **`N`:** Total number of replica nodes storing copies of a key (for example, `N = 3`).
-- **`W`:** Number of nodes that must acknowledge a **write** before the client hears `"Success"`.
-- **`R`:** Number of nodes queried on a **read** before picking the newest answer.
+- **Example:** Asha asks, "Did you pass the exam?" Ravi replies, "Yes!" Nobody should see "Yes!" without the question above it.
+- Things that have nothing to do with each other may appear in any order.
 
-The golden quorum overlap formula is:
+## Quorums: how to choose the strength
 
-`W + R > N`
+Some databases, such as Cassandra, let you decide how strict each request is. They use three numbers:
 
-When `W + R` is strictly greater than `N`, the set of nodes written (`W`) and the set of nodes read (`R`) **must overlap on at least one machine**—just like two teams of 2 players picked from a 3-person squad always share at least 1 player in common.
+| Letter | Meaning |
+| :--- | :--- |
+| **N** | How many copies exist |
+| **W** | How many copies must confirm a **write** |
+| **R** | How many copies are asked on a **read** |
+
+The rule is short:
+
+> If **W + R > N**, every read touches at least one copy that has the newest write.
+
+### Why does it work?
+
+Suppose there are 3 copies, and `W = 2` and `R = 2`.
+
+1. A write is confirmed by copies 1 and 2. Copy 3 is still old.
+2. A read asks two copies. Whichever two you pick, at least one of them is copy 1 or 2.
+3. The reader compares the versions and takes the newest.
 
 ```mermaid
 flowchart TD
-    Write["Write (W=2): Ack from N1 and N2"] --> N1["Node 1 (has v2)"]
-    Write --> N2["Node 2 (has v2 - OVERLAP!)"]
-    Read["Read (R=2): Query N2 and N3"] --> N2
-    Read --> N3["Node 3 (still has v1)"]
+    W["Write: saved on 1 and 2"] --> C1["Copy 1: new"]
+    W --> C2["Copy 2: new"]
+    C3["Copy 3: old"]
+    R["Read: asks 2 and 3"] --> C2
+    R --> C3
+    C2 --> X["Take the newest version"]
+    C3 --> X
 ```
 
-Walk through small numbers with `N = 3` replicas (`Node 1`, `Node 2`, `Node 3`):
+Copy 2 is in both groups. This overlap is the whole trick.
 
-1. **Balanced strong quorum (`W = 2, R = 2`):** `2 + 2 = 4 > 3`. Write updates `Node 1` and `Node 2` to `v2`. Read queries `Node 2` (`v2`) and `Node 3` (`v1`). Because `Node 2` sits in the overlap and holds a newer version number (`v2 > v1`), the coordinator returns `v2` and repairs `Node 3` in the background (**read repair**). One dead node does not stop either reads or writes!
-2. **Fast writes, slower reads (`W = 1, R = 3`):** Writes return as soon as `1` replica saves (`W = 1`), very fast, while reads check all `3` replicas (`R = 3`). Still `1 + 3 = 4 > 3`, though if 1 node is down, `R = 3` fails!
-3. **Fast reads, slower writes (`W = 3, R = 1`):** Writes wait for all `3` nodes, while reads ask any `1` node (`3 + 1 = 4 > 3`).
-4. **Weak / eventual quorum (`W = 1, R = 1`):** `1 + 1 = 2 <= 3`. No overlap guaranteed—fastest latency, yet reads can miss the latest write until async sync catches up.
+Think of a school with 3 teachers. If you tell 2 of them that you are absent, then anyone who asks any 2 teachers will hear about it.
 
-What new problem does quorum math NOT solve by itself? **Clock skew and concurrent writes.** If two clients write simultaneously using physical wall clocks whose clocks differ by `20 ms`, picking "highest timestamp" can pick the wrong winner, or sloppy quorums during partitions can skip overlap—which is why quorum systems use version vectors or consensus logs when strict linearizability is required.
+### Common choices with N = 3
+
+| W | R | W + R | Result |
+| :--- | :--- | :--- | :--- |
+| 2 | 2 | 4 | Overlap. A good balance |
+| 3 | 1 | 4 | Overlap. Fast reads, slow writes |
+| 1 | 3 | 4 | Overlap. Fast writes, slow reads |
+| 1 | 1 | 2 | **No overlap.** Fastest, but reads may be old |
+
+There is a price. With `W = 3`, one broken server stops all writes. With `W = 2`, one can fail and writes still work.
+
+## Which one should you choose?
+
+Start from the user, not from the database. Ask what would annoy or harm them:
+
+```mermaid
+flowchart TD
+    A{"Can old data cost money or cause harm?"}
+    A -->|"Yes"| S["Strong"]
+    A -->|"No"| B{"Did this user just change it?"}
+    B -->|"Yes"| R["Read your own writes"]
+    B -->|"No"| C{"Is it a conversation?"}
+    C -->|"Yes"| K["Causal"]
+    C -->|"No"| E["Eventual is fine"]
+```
+
+One product can use several of them:
+
+| Feature | Promise |
+| :--- | :--- |
+| Buy the last seat | Strong |
+| Edit my profile | Read your own writes |
+| Chat messages | Causal |
+| Scroll through comments | Monotonic reads |
+| Count views | Eventual |
 
 ## Spring Boot connection
 
-In Spring Boot with MySQL primary-replica routing (recall **Database Replication** from Stage 1), you get **read-your-writes** and **monotonic reads** cleanly without slowing down all global traffic.
-
-1. **Read-your-writes pattern:** Whenever a user submits a profile write (`POST`/`PUT`), record a short marker `"recent-write"` in Redis (say, for `5 seconds`—longer than normal replication lag) or pass a replica lag token. For the next `5 seconds`, route *only that user's* reads to the **Primary** database, while everyone else continues reading from Replicas.
-2. **Monotonic reads pattern:** Route each user consistently to the *same* replica (for example, hash `userId % replicaCount` inside a custom routing key or sticky session) so they never bounce from an up-to-date replica back to a lagging one.
+The most useful one to build yourself is **read your own writes**. When a user saves something, we remember it for 5 seconds. During that time, their reads go to the primary:
 
 ```java
 @Service
 public class ProfileService {
 
-    private final UserProfileRepository repo;
+    private final ProfileWriter writer;           // @Transactional, uses the primary
+    private final ProfileReader reader;
     private final StringRedisTemplate redis;
 
-    public ProfileService(UserProfileRepository repo, StringRedisTemplate redis) {
-        this.repo = repo;
+    public ProfileService(ProfileWriter writer, ProfileReader reader,
+                          StringRedisTemplate redis) {
+        this.writer = writer;
+        this.reader = reader;
         this.redis = redis;
     }
 
-    @Transactional
-    public void updateBio(long userId, String newBio) {
-        repo.updateBioOnPrimary(userId, newBio);
-        // Pin this user's reads to Primary for 5s so they see their own edit.
-        redis.opsForValue().set("rw:user:" + userId, "1", Duration.ofSeconds(5));
+    public void changeBio(long userId, String bio) {
+        writer.saveBio(userId, bio);
+        // Remember for 5 seconds that this user has just changed something
+        redis.opsForValue().set("recent-write:" + userId, "1", Duration.ofSeconds(5));
     }
 
-    public UserProfileDto getProfile(long viewerId, long targetUserId) {
-        boolean viewerJustEdited = Boolean.TRUE.equals(
-            redis.hasKey("rw:user:" + viewerId)
-        );
-        if (viewerJustEdited && viewerId == targetUserId) {
-            // Reads Primary via AbstractRoutingDataSource context.
-            return DbRouteContext.onPrimary(() -> repo.findProfile(targetUserId));
-        }
-        // Sticky replica choice avoids bouncing between caught-up and lagging nodes.
-        return DbRouteContext.onReplica(viewerId, () -> repo.findProfile(targetUserId));
+    public ProfileDto getProfile(long viewerId, long profileId) {
+        boolean ownProfile = viewerId == profileId;
+        boolean changedRecently =
+                Boolean.TRUE.equals(redis.hasKey("recent-write:" + viewerId));
+
+        return ownProfile && changedRecently
+                ? reader.fromPrimary(profileId)
+                : reader.fromReplica(profileId);
     }
 }
 ```
 
-Line by line:
-- `updateBio` writes to the Primary inside `@Transactional` and sets a 5-second flag `rw:user:{userId}` in Redis.
-- `getProfile` checks if the viewer edited their own profile within the last 5 seconds; if yes, `DbRouteContext.onPrimary` routes the read to Primary so read-your-writes always holds.
-- Otherwise, `DbRouteContext.onReplica(viewerId, ...)` picks a consistent replica keyed by `viewerId`, preserving monotonic reads for free.
+- `ProfileWriter` and `ProfileReader` are our own classes. `fromPrimary` uses a normal transaction, and `fromReplica` uses a read-only one. The routing from the Replication lesson then picks the right database.
+- The key disappears by itself after 5 seconds.
+- 5 seconds is a guess. It must be longer than your usual replication lag. If the lag can be longer, watch it and set an alert.
+
+**An even easier way:** after saving, return the new profile in the reply, and let the page show it. Then no second read is needed.
 
 ## Real-world example
 
-Think about how real applications apply **different consistency models to different features** inside one product:
+Think about a cinema booking app. This is an illustrative design.
 
-- **Flight or concert seat booking (Strong consistency):** Two travelers click the last aisle seat `14C` within `50 ms`. Eventual consistency would sell seat `14C` twice! This feature requires strong consistency (single primary lock or consensus quorum) even if booking takes `120 ms` instead of `5 ms`.
-- **Social post like counts (Eventual consistency):** When a celebrity post hits `100,000` likes, Alice seeing `98,410` while Bob sees `98,415` two seconds later harms nobody. Eventual consistency lets view counters scale cheaply across global read caches.
-- **Updating your own Instagram/LinkedIn bio (Read-your-writes):** Millions of strangers can wait `500 ms` to see your updated job title, yet *you* must see it immediately upon refresh.
-- **Slack or WhatsApp message threads (Causal consistency):** In an **illustrative chat design**, message IDs or parent timestamps ensure a reply never displays above the question it answers.
+1. **Film descriptions:** eventual. An old description hurts nobody.
+2. **The seat map while browsing:** eventual. It may be a few seconds old, because the real check comes later.
+3. **The moment you click "Book":** strong. The database must make sure only one person gets the seat.
+4. **"My tickets" after paying:** read your own writes. You would panic if your ticket were missing.
+
+Look at steps 2 and 3. The app shows seats with a weak promise and sells them with a strong one. This is a very common pattern: **be relaxed when showing, and strict when deciding.**
+
+In MySQL, the strict step can be a unique rule on `(show_id, seat_number)`. The second person gets an error, and you can say, "Sorry, this seat has just been taken."
 
 ## Trade-offs
 
-| Consistency Model | Advantages | Disadvantages | Best Fit |
+| Promise | Speed | Works during a network problem? | Surprises for users |
 | :--- | :--- | :--- | :--- |
-| Strong (Linearizable) | Simplest mental model; zero stale reads | Higher write/read latency; fails or stalls during partitions | Bank balances, inventory/seat booking, uniqueness checks |
-| Causal / Session (Read-Your-Writes, Monotonic) | Fast replica reads; avoids confusing user glitches | Needs routing state, session tokens, or causal metadata | User profiles, comments, shopping carts, chat threads |
-| Eventual | Lowest latency; highest uptime during network splits | Readers see temporarily stale or conflicting values; zero convergence SLA | Like counters, view metrics, analytics, product catalog caches |
+| Strong | Slowest | Not always | None |
+| Causal | Medium | Often | Few |
+| Read your own writes | Fast for most | Often | Other people see changes later |
+| Eventual | Fastest | Yes | The most |
+
+**A good habit:** choose the weakest promise that your users will not notice. You get more speed and fewer failures.
 
 ## Confusion trap
 
-### Mistake 1: "Eventual consistency promises data syncs within 1 second"
-**Wrong idea:** "Eventual consistency guarantees all replicas match within a few hundred milliseconds."
-**Correct idea:** Eventual consistency only promises that *if writes stop*, replicas **eventually** converge. Under heavy load or a network split, convergence might take minutes or hours unless explicitly monitored and bounded.
+### Mistake 1: "Eventual means within one second"
+**Wrong idea:** There is a time limit.
+**Correct idea:** There is no limit. It is often fast, but under heavy load it can take seconds or longer.
 
-### Mistake 2: "R + W > N guarantees strict linearizability by itself"
-**Wrong idea:** "As long as I configure `N=3, W=2, R=2` in Cassandra, linearizability is guaranteed automatically."
-**Correct idea:** Quorum overlap guarantees you reach at least one node that received the write, *provided* no sloppy quorum or clock-skew bug occurs and you resolve conflicts across versions (or read-repair before returning). Without consensus coordination, `R + W > N` can still hit edge-case stale reads during concurrent failures.
+### Mistake 2: "W + R > N makes everything perfectly strong"
+**Wrong idea:** The formula solves all problems.
+**Correct idea:** It makes sure that reads and writes overlap. Two people writing at the same moment, or a write that only half succeeds, can still cause confusion. The database needs extra rules for that.
 
-### Mistake 3: "Using strong consistency for every endpoint is safer"
-**Wrong idea:** "Let's force strong consistency everywhere so we never worry about bugs."
-**Correct idea:** Routing all reads globally to one primary or synchronous quorum crushes read throughput, increases tail latency (`100+ ms` cross-region), and lets minor network hiccups fail harmless features like viewing a product description.
+### Mistake 3: "Use strong everywhere, to be safe"
+**Wrong idea:** Stronger is always better.
+**Correct idea:** It makes everything slower and causes more errors during network problems. A view counter does not need it.
 
 ## Interview tip
 
-If asked: **"How consistent should your system be?"**
+**Question:** "What kind of consistency does your design need?"
 
-Never answer *"It should be consistent"* or *"Make it eventually consistent."* Give a crisp, feature-by-feature breakdown:
-> Different features need different consistency models. For **seat reservations or wallet transfers**, I require **strong consistency** so two users never claim the same resource. For **editing a user profile or placing an order**, **read-your-writes** plus **monotonic reads** ensure the author sees their change immediately by pinning their reads to the primary briefly while everyone else reads replicas. For **like counts or search views**, **eventual consistency** keeps latency low and uptime high.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"If you set `N=3`, how do you get overlap between reads and writes while tolerating 1 node failure?"* Answer `W=2, R=2` because `2 + 2 > 3` and either operation succeeds even when 1 of 3 nodes is down.
+> It depends on the feature. For booking a seat, I need strong consistency, because selling it twice is not acceptable. For the user's own profile, I need read-your-own-writes, so I would read from the primary for a few seconds after a change. For view counts, eventual consistency is fine. I prefer the weakest promise that users will not notice, because it is faster and keeps working during failures.
+
+**Follow-up questions:**
+
+- "Explain quorums." With 3 copies, write to 2 and read from 2. Any two groups of 2 share at least one copy, so the newest version is seen.
+- "How would you avoid going back in time?" Send each user to the same replica.
+- "What is wrong with W = 3?" If one server is down, no write can succeed.
 
 ## Key takeaways
 
-1. A **consistency model** defines the exact visibility promise a storage system makes between writers and readers.
-2. **Strong consistency** guarantees every read sees the latest write, trading away speed and partition uptime.
-3. **Eventual consistency** guarantees replicas converge if writes stop, with zero guaranteed convergence timer.
-4. **Read-your-writes** guarantees users immediately see their own changes (commonly solved in Spring Boot by temporarily routing that user's reads to Primary).
-5. **Monotonic reads** ensure a reader's view never rolls backward in time when switching between replicas.
-6. **Causal consistency** preserves cause-and-effect order so replies never appear before the posts they answer.
-7. In quorum replication (`N` total copies, `W` write acks, `R` read responses), setting **`W + R > N`** forces read and write node sets to overlap.
-8. Choosing the right consistency model **per feature** gives both correctness where money/inventory are at stake and speed everywhere else.
+1. A **consistency model** is a promise about what users see after a change.
+2. **Strong:** everybody sees the change at once. It is safe but slower.
+3. **Eventual:** everybody sees it at some point, with no time limit.
+4. **Read your own writes:** you always see your own changes.
+5. **Monotonic reads:** you never see an older version than before.
+6. **Causal:** a reply never appears before its question.
+7. With quorums, **W + R > N** means that reads and writes overlap.
+8. Be relaxed when showing data, and strict when deciding.
 
 ## Quick check
 
-### What is read-your-writes consistency?
-A guarantee that after a user updates data, that same user always sees their own latest write on subsequent reads—even before other users' replicas catch up.
+### You save your new name and still see the old one. Which promise is missing?
+Read your own writes. You should always see your own changes.
 
-### What is monotonic reads consistency?
-A guarantee that once a user observes a newer version of data, subsequent reads by that user never return an older version (data never appears to go backward in time).
+### You see 5 comments, refresh, and see 4. Which promise is missing?
+Monotonic reads. You were sent to a replica that is behind.
 
-### With `N=3, W=2, R=2`, do reads and writes overlap?
-Yes. Because `W + R = 4` and `4 > 3`, any 2 nodes queried on read must share at least 1 node with the 2 nodes updated on write.
+### There are 3 copies, with W = 2 and R = 2. Why does a read see the newest write?
+Any two copies you ask include at least one of the two that saved the write.
 
-### Does eventual consistency guarantee data syncs within 5 seconds?
-No. Eventual consistency only promises convergence if writes pause; it has no built-in time SLA under heavy traffic or network faults.
+### There are 5 copies and W = 3. What is the smallest R that gives an overlap?
+3, because `3 + 3 = 6`, which is greater than 5. With R = 2, the sum is only 5.
 
-### How can Spring Boot guarantee read-your-writes while still using read replicas?
-Store a short-lived flag (such as 5 seconds in Redis) when a user writes, and route only that user's own reads to the Primary database until the flag expires.
+### How long does eventual consistency take?
+There is no promise. It is usually short, but it can be longer when the system is busy.
 
-### What problem does causal consistency prevent in chat apps?
-It prevents a reader from seeing a reply message before seeing the original parent message that caused the reply.
+### Why not use strong consistency for a view counter?
+It would make every view slower, and nobody is harmed by a slightly old number.
 
 ## Next
 
-Next: **Delivery Guarantees and Idempotent Consumers** — we know how data replicas behave when storing state, yet messages travel between services over networks that drop packets and crash workers mid-step. What happens when an event arrives zero times or twice, and how do we make consumers safe to retry?
+**Delivery Guarantees and Idempotent Consumers.** We have looked at data that arrives late. Now, what about messages that arrive twice? Next, you will learn how to make sure that a customer never gets charged two times.

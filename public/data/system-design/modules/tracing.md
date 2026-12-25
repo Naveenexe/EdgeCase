@@ -1,120 +1,147 @@
 ## What and why
 
-In our previous lesson on Monitoring and Alerting, Prometheus and Grafana caught a real problem fast: `POST /checkout` **p99 latency** just spiked from `180 ms` to **`1,800 ms`**!
+In the last lesson, an alert told us that checkout is slow: p99 is 850 ms, and it used to be 200 ms. But checkout uses the gateway, orders, stock, payments, a fraud check and three databases. **Who is slow?**
 
-Now you know *something* is slow, yet one question stops you cold: **where inside the 6 services did those `1,800 ms` vanish?** Did `API Gateway` stall? Did `Order Service` serialize slow JSON? Did `Inventory Service` wait on Redis? Did `Payment Service` hit an N+1 SQL loop?
+You could search the logs and calculate the times by hand. With seven services, that takes a long time, and it is easy to make mistakes.
 
-Scanning 6 separate service dashboards or raw logs gives timestamps that are slightly skewed across machines. **Distributed Tracing** solves this by following **one single request end-to-end across every service, queue, cache, and database**, recording how long every hop took in one clean **waterfall timeline**. What new problem does tracing create? Collecting and storing spans for every single request at `10,000 req/sec` costs huge network and storage overhead, so you must use smart **sampling**.
+> **In one minute:** Tracing records the journey of one request. For every step, it saves the start time and the end time. You see all steps in one picture, and the slow one is easy to spot.
 
-## Traces, Spans, and Context Propagation
+Think of a parcel again. Logs are the notes that each station writes. A trace is the full timeline: 2 hours in Mumbai, 30 minutes in the van, and **three days** in one warehouse. Now you know where to ask.
 
-Think of tracking a courier package from pickup to your doorstep:
-- **Trace (`traceId`):** The full end-to-end journey of one user request (`traceId = 7f9a`), tying every step together.
-- **Span (`spanId`):** One timed piece of work inside that trace (for example, `"HTTP POST /payments/charge"`, `"SELECT * FROM accounts"`, or `"Redis GET product:42"`). Every span records `startTime`, `durationMs`, `spanId`, `parentSpanId`, and key tags (`http.status_code=200`, `db.system=mysql`).
+## Traces and spans
 
-Look at how a trace turns into a parent-child tree across microservices:
+Only two words are new:
+
+| Word | Meaning |
+| :--- | :--- |
+| **Trace** | The whole journey of one request |
+| **Span** | One step in that journey, with a start and an end |
+
+Spans can be inside other spans. The span "call payments" contains the span "fraud check", which contains the span "database query".
+
+Here is our slow checkout:
+
+| Step | Starts at | Takes |
+| :--- | :--- | :--- |
+| Gateway | 0 ms | 850 ms |
+| → Order service | 10 ms | 830 ms |
+| → → Reserve stock | 20 ms | 40 ms |
+| → → Payment service | 70 ms | 760 ms |
+| → → → Fraud check | 80 ms | 740 ms |
+| → → → → Database query | 90 ms | **720 ms** |
+
+Tools draw this as bars under each other. It is called a **waterfall**, because the bars go down like steps.
+
+Read it from the top and follow the longest bar. The gateway is long because orders are long. Orders are long because payments are long. At the bottom, we find the reason: **one database query takes 720 ms.** Everything else is only waiting for it.
+
+A look at that query shows a missing index. You know how to fix that from Stage 1.
+
+## How do services know they belong together?
+
+The services run on different machines. How does the payment service know that its work belongs to **this** checkout?
+
+It is the same trick as the request ID in the Logging lesson. Each call carries a header with two numbers: the **trace ID** and the ID of the span that made the call.
 
 ```mermaid
 sequenceDiagram
-    participant GW as API Gateway (Span 1)
-    participant Ord as Order Service (Span 2)
-    participant Inv as Inventory Service (Span 3)
-    participant Pay as Payment Service (Span 4)
-    GW->>Ord: Header traceparent: 7f9a-span1 (0ms)
-    Ord->>Inv: Call /reserve (40 ms total)
-    Inv-->>Ord: Span 3 finished (40 ms)
-    Ord->>Pay: Call /charge (760 ms!)
-    Pay-->>Ord: Span 4 finished (760 ms)
-    Ord-->>GW: Span 2 finished (830 ms)
+    participant G as Gateway
+    participant O as Orders
+    participant P as Payments
+    participant T as Trace store
+    Note over G: New trace 7f9a, span 1
+    G->>O: Trace 7f9a, parent is span 1
+    Note over O: Span 2
+    O->>P: Trace 7f9a, parent is span 2
+    Note over P: Span 3
+    G->>T: Span 1
+    O->>T: Span 2
+    P->>T: Span 3
 ```
 
-How do `Order`, `Inventory`, and `Payment` know they share `traceId = 7f9a`? Through **Context Propagation**:
-- When `API Gateway` enters, OpenTelemetry / Micrometer creates `traceId = 7f9a`, `spanId = span1`.
-- Before calling `Order Service` over HTTP (`RestClient`/`OpenFeign`), the tracing client injects a standard **W3C `traceparent`** HTTP header (`00-<traceId>-<spanId>-01`).
-- `Order Service` reads `traceparent`, sets `parentSpanId = span1`, creates child `span2`, and keeps propagating downstream—including inside **Kafka message headers** for asynchronous consumer spans!
+1. The first service creates the trace ID.
+2. Each service creates its own span and remembers its parent.
+3. Each service sends its spans to a central store, in the background.
+4. The store puts them together, like pieces of a puzzle.
 
-## Reading a Trace Waterfall to diagnose bottlenecks
+Passing on these numbers is called **context propagation**. The standard header is named `traceparent`. Because it is a standard, services in Java, Python and Go can all take part.
 
-In Jaeger, Zipkin, or Grafana Tempo, clicking `traceId = 7f9a` opens a **waterfall chart** showing every span lined up chronologically:
+**What breaks if one service forgets the header?** The trace ends there. The next service begins a new one, and the puzzle has a hole.
 
-1. `API Gateway`: `850 ms` total (`[0..850 ms]`)
-   - `Order Service`: `830 ms` (`[10..840 ms]`)
-     - `MySQL INSERT order`: `12 ms` (`[15..27 ms]`)
-     - `Inventory Service (/reserve)`: `40 ms` (`[30..70 ms]`)
-     - `Payment Service (/charge)`: **`760 ms`** (`[72..832 ms]`)
-       - `Fraud Check HTTP`: `20 ms`
-       - **`MySQL SELECT ... FOR UPDATE`**: **`710 ms`!!**
-     - `Kafka send orders`: `8 ms` (`[832..840 ms]`)
+## Three tools, three questions
 
-Look how fast you spotted the root cause: `90%` of the entire checkout delay (`710 ms` out of `850 ms`) sits inside one specific MySQL row lock inside `Payment Service`—NOT `Order Service` or `Inventory`! Even better, a waterfall immediately shows whether three calls ran **sequentially** (`40 + 40 + 40 = 120 ms` staircase) when they could run **in parallel** (`max(40, 40, 40) = 40 ms`).
+Now you know all three ways to look into a system:
 
-## The Three Pillars of Observability together
-
-Beginners sometimes ask *"If I have Centralized Logging (or Prometheus Metrics), why do I also need Distributed Tracing?"* Each pillar answers a completely different question:
+| Tool | Question | Example |
+| :--- | :--- | :--- |
+| **Metrics** | Is something wrong? | Checkout is slow for 1% of users |
+| **Traces** | Where? | In the query of the fraud check |
+| **Logs** | Why? | "Full table scan on fraud_rules" |
 
 ```mermaid
 flowchart TD
-    M["1. Metrics (Prometheus): 'p99 checkout latency just hit 1,800ms!'"] --> T["2. Traces (Tempo/Jaeger): 'Span 4 (Payment DB lock) took 1,500ms!'"]
-    T -->|"Click traceId"| L["3. Logs (Loki/ELK): 'ERROR Deadlock waiting for account row #881!'"]
+    A["Metric: p99 is too high"] --> B["Trace: look at a slow request"]
+    B --> C["The fraud query takes 720 ms"]
+    C --> D["Logs with the same trace ID"]
+    D --> E["The reason: a missing index"]
 ```
 
-- **Metrics:** Tell you **whether** something is broken or slow across the whole system cheaply in real time.
-- **Traces:** Show **where** in a distributed call graph the time went or which service threw an error.
-- **Logs:** Tell you **why** inside that specific span (exact exception message, stack trace, or domain state like `accountId=881`).
+They work best together. If each log line contains the trace ID, you can jump from a trace to its logs with one click.
 
-Using all three linked by **`traceId`** reduces Mean Time to Resolution (MTTR) from hours to minutes!
+Together, they are called **observability**: being able to understand what happens inside a system by looking from the outside.
 
-## Sampling strategies: Head-based vs Tail-based
+## Do we save every request?
 
-At `10,000 requests/sec` across `8` microservices (`~8` spans per request = `80,000 spans/sec`), recording and storing 100% of every healthy `20 ms` trace creates giant storage bills (`TB/day`) and collector CPU load. That is why production tracing relies on **Sampling**:
+Suppose 5,000 requests arrive per second, and each creates 20 spans. That is **100,000 spans per second**. Storing all of them is expensive, and most look the same: everything was fine.
 
-1. **Head-based sampling (simple, upfront):** At the very first entry point (`API Gateway`), decide randomly (`e.g., 5% or 10%` of requests) whether `sampled=1` in the `traceparent` header. Every downstream service honors that single coin flip—if sampled, all spans for that trace are kept; if unsampled, zero spans are exported.
-   - *Catch:* With `5%` random sampling, a rare bug or `3,000 ms` timeout happening once an hour has a **95% chance of being dropped**!
-2. **Tail-based sampling (smarter, buffered):** Services export spans to an **OpenTelemetry Collector** tier that buffers active trace spans in RAM briefly (`e.g., 10–30 seconds`) until the trace finishes, then decides at the **end**:
-   - **Keep 100%** of traces that had an error (`5xx` / exception) OR exceeded slow SLA (`> 1,000 ms`).
-   - **Keep only `1%`** of boring fast `200 OK` traces!
+So we keep only some. This is called **sampling**.
+
+### Decide at the start
+
+At the gateway, a dice decides: "Keep 10%, forget the rest."
+
+- **Good:** easy and cheap.
+- **Bad:** the one request that failed is probably not among the 10%.
+
+This is called **head-based sampling**, because you decide at the head of the journey.
+
+### Decide at the end
+
+Keep all spans for a few seconds. When the request is finished, decide: "Was it slow, or did it fail? Then keep it."
+
+- **Good:** you have all the interesting ones.
+- **Bad:** you need an extra program with a lot of memory, which collects all spans first.
+
+This is called **tail-based sampling**.
 
 ```mermaid
 flowchart TD
-    Pods["Spring Boot Pods export spans"] --> Col["OpenTelemetry Collector (Tail Sampler)"]
-    Col --> Check{"Trace has Error or > 1,000 ms?"}
-    Check -->|"Yes"| KeepAll["Keep 100% -> Jaeger / Tempo"]
-    Check -->|"No (fast 200 OK)"| KeepOne["Keep 1% baseline sample"]
+    A["A request is finished"] --> B{"Was there an error?"}
+    B -->|"Yes"| K["Keep it"]
+    B -->|"No"| C{"Was it slow?"}
+    C -->|"Yes"| K
+    C -->|"No"| D["Keep only 1 of 100"]
 ```
 
-Notice how **Tail-based sampling** gives both low storage cost AND near-100% visibility into the exact slow/failing traces you actually investigate! (Catch: tail sampling needs collector load balancing by `traceId` so all spans of one trace meet on the same collector instance.)
+Start with the first way. Change to the second when you often miss the traces that you need.
 
 ## Spring Boot connection
 
-In Spring Boot 3.x, **Micrometer Tracing** paired with **OpenTelemetry (`opentelemetry`)** replaces older Spring Cloud Sleuth automatically!
+Two names appear everywhere:
 
-Add Actuator, Micrometer Tracing bridge, and OTLP exporter to `pom.xml`:
+- **OpenTelemetry** is a common standard for creating and sending traces.
+- **Micrometer Tracing** is Spring's way of using it.
 
-```xml
-<dependency>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-actuator</artifactId>
-</dependency>
-<dependency>
-    <groupId>io.micrometer</groupId>
-    <artifactId>micrometer-tracing-bridge-otel</artifactId>
-</dependency>
-<dependency>
-    <groupId>io.opentelemetry</groupId>
-    <artifactId>opentelemetry-exporter-otlp</artifactId>
-</dependency>
-```
-
-Configure sampling, OTLP export, and Kafka propagation in `application.yml`:
+Add these libraries: `spring-boot-starter-actuator`, `micrometer-tracing-bridge-otel` and `opentelemetry-exporter-otlp`. Then:
 
 ```yaml
 management:
   tracing:
     sampling:
-      probability: 0.1 # Head-sample 10% (set 1.0 when offloading to a Tail-Sampling Collector)
+      probability: 0.1
   otlp:
     tracing:
-      endpoint: http://otel-collector:4318/v1/traces
+      endpoint: http://localhost:4318/v1/traces
+
 spring:
   kafka:
     template:
@@ -123,94 +150,140 @@ spring:
       observation-enabled: true
 ```
 
-Line by line:
-- `micrometer-tracing-bridge-otel` instruments Spring MVC controllers, `RestClient` / `WebClient` (using Spring Boot's injected builders—never instantiate `new RestClient()` bypassing Spring's `RestClient.Builder`, or trace headers won't propagate!), and automatically inserts `traceId` and `spanId` into **SLF4J MDC** log lines!
-- `management.tracing.sampling.probability: 0.1` samples 10% at the app edge (or set `1.0` if sending locally to an OpenTelemetry Collector doing tail sampling).
-- `spring.kafka.*.observation-enabled: true` continues the exact same `traceId` right across asynchronous Kafka topics into downstream consumer spans!
+- `probability: 0.1` keeps 10%, which is also the default. On your laptop, set it to `1.0`. Otherwise you will wonder why most requests are missing.
+- `endpoint` is where the spans go. This example is for Spring Boot 3. In other versions, the name of this setting may differ.
+- The two Kafka settings make sure that traces continue through messages. They are off by default.
 
-Adding a custom business span around heavy logic with `@Observed`:
+Spring now creates spans for incoming and outgoing HTTP calls. It also adds the trace ID to your log lines.
+
+### The most common mistake
+
+```java
+// WRONG: this client knows nothing about tracing
+RestClient client = RestClient.create("http://payment-service:8080");
+```
+
+```java
+// RIGHT: use the builder that Spring gives you
+@Bean
+RestClient paymentClient(RestClient.Builder builder) {
+    return builder.baseUrl("http://payment-service:8080").build();
+}
+```
+
+The builder from Spring already adds the header to every call. If you create a client yourself, the trace stops there.
+
+### Your own spans
+
+To see how long one part of your own code takes:
 
 ```java
 @Service
-public class FraudScoringService {
+public class FraudService {
 
-    @Observed(name = "fraud.score.calculate", contextualName = "calculate-fraud-score")
-    public int scoreOrder(long orderId) {
-        // Spring AOP creates a child span timed inside the parent checkout trace!
-        return runRiskRules(orderId);
+    private final ObservationRegistry registry;
+
+    public FraudService(ObservationRegistry registry) {
+        this.registry = registry;
+    }
+
+    public int score(Order order) {
+        return Observation.createNotStarted("fraud.score", registry)
+                .observe(() -> calculateScore(order));
+    }
+
+    private int calculateScore(Order order) {
+        return 0;   // your rules go here
     }
 }
 ```
 
-(Check `spring-boot-starter-aop` is present on classpath when using `@Observed`, and verify exact Micrometer / OTLP property names against your exact Spring Boot 3.x minor release.)
+`observe` starts a span, runs your code and ends the span. Use it for important steps only, not for every small method.
+
+### Looking at traces
+
+**Jaeger**, **Zipkin** and **Grafana Tempo** are free programs that store and show traces. For learning, Jaeger is a good choice, because it runs in a single Docker container.
 
 ## Real-world example
 
-Open-source **OpenTelemetry** feeds backends like **Jaeger**, **Zipkin**, and **Grafana Tempo** at companies scaling hundreds of microservices. In an **illustrative e-commerce latency incident**, Prometheus alerts fire when checkout `p99` exceeds `1.5s`. Clicking into **Grafana Tempo** for recent slow traces reveals that 95% of `order-service` spans finish in `35 ms`, while a single `payment-service -> fraud-partner-api` span spikes to `1,420 ms`. Clicking that `traceId` link jumps straight to **Loki** logs showing `DNS lookup stalled for fraud-partner.example`—diagnosing an external outage across 6 services in under two minutes.
+Google published a paper about its own tracing system, called **Dapper**, in 2010. Many later tools were inspired by it, including Zipkin, which came from Twitter.
+
+A trace often shows surprises that nobody was looking for. Here are three illustrative ones:
+
+- **The staircase:** three calls run one after another, although none of them needs the others. Run them at the same time.
+- **The comb:** 50 tiny database queries in a row. That is the N+1 problem from Stage 1.
+- **The gap:** nothing happens for 300 ms between two spans. Maybe the app was waiting for a free database connection.
+
+After some practice, you recognise these shapes at once.
 
 ## Trade-offs
 
-| Aspect | Impact |
+| Good | Bad |
 | :--- | :--- |
-| Advantages | Pinpoints exact latency bottleneck across async/sync hops; exposes N+1 SQL or sequential call waterfalls; ties Metrics straight to Logs via `traceId` |
-| Disadvantages | Exported spans add slight CPU/memory/network overhead; storing 100% of spans is expensive; tail-sampling collectors need stateful `traceId` routing |
-| Alternatives | Passing only `X-Request-Id` in JSON logs (cheaper and zero collector infra, yet cannot automatically draw nested parent-child millisecond waterfalls or measure DB/Redis client timing out of the box) |
-| When to choose | Turn on OpenTelemetry / Micrometer Tracing whenever workflows cross **3+ services/queues** or whenever debugging unexplained `p95`/`p99` latency spikes |
+| Shows where the time goes | More data to store |
+| Works across many services | Every service must pass on the header |
+| Finds problems nobody expected | Little use with only one small service |
+
+**When do you need it?** As soon as a request goes through three or more services.
+
+**When not?** With one app and one database, good logs and metrics are enough.
 
 ## Confusion trap
 
-### Mistake 1: Creating `RestClient` or `WebClient` with `new` instead of injecting Spring's builder
-**Wrong idea:** "`RestClient.create()` inside my service is cleaner than injecting `RestClient.Builder`."
-**Correct idea:** Calling static `RestClient.create()` bypasses Spring Boot's Micrometer auto-instrumentation! Without the auto-configured `RestClient.Builder` (or `WebClient.Builder`), outgoing HTTP calls **drop the `traceparent` header**, breaking traces into disconnected fragments across services.
+### Mistake 1: "We have logs, so we do not need traces"
+**Wrong idea:** All three do the same thing.
+**Correct idea:** Logs say what happened. Traces show how long each step took and which step called which.
 
-### Mistake 2: Treating Traces, Metrics, and Logs as duplicates where you pick just one
-**Wrong idea:** "We installed OpenTelemetry Tracing, so we can skip Prometheus metrics and structured logging."
-**Correct idea:** Tracing is sampled (`1%–10%`) so it cannot give accurate total error rates (`Metrics`), and spans do not capture rich domain debug context or full stack variables (`Logs`). You want **all three** working together!
+### Mistake 2: "I added the library, so everything is traced"
+**Wrong idea:** It works automatically everywhere.
+**Correct idea:** It stops where the header is not passed on. Check clients that you created yourself, Kafka and other threads.
 
-### Mistake 3: Forgetting async context propagation (`Kafka`, `@Async`, thread pools)
-**Wrong idea:** "HTTP tracing works automatically, so `@Async` worker methods and Kafka listeners stay connected automatically too."
-**Correct idea:** Tracing stores active spans in `ThreadLocal`. Unless you wrap executors with `ContextPropagatingTaskDecorator` / Micrometer `ContextSnapshot` and enable Kafka `observation-enabled: true`, background threads start orphaned disconnected traces!
+### Mistake 3: "The longest span is the guilty one"
+**Wrong idea:** The gateway takes 850 ms, so the gateway is slow.
+**Correct idea:** It is mostly waiting for others. Go down to the deepest long span, where the time is really used.
 
 ## Interview tip
 
-If asked: **"A request enters the API Gateway and takes 1.8 seconds across 6 microservices. How do you find out which step is slow?"**
+**Question:** "A request passes through eight services and is slow. How do you find the reason?"
 
-Lead directly with **Distributed Tracing** + **Sampling** + **Three Pillars**:
-> I enable **Distributed Tracing** using **OpenTelemetry / Micrometer Tracing**, which passes a `traceparent` header (`traceId` + parent `spanId`) across every HTTP, gRPC, Kafka, Redis, and MySQL call. Viewing the trace **waterfall** in Jaeger or Grafana Tempo shows exact parent-child timing—instantly highlighting whether one downstream DB query took `1,400 ms` or 5 calls ran sequentially instead of in parallel. To control cost at scale, I pair **head sampling** (e.g., 5% baseline) or **tail sampling** (100% of errors and slow `> 1s` traces), and link `traceId` right into centralized JSON logs and Prometheus SLO metrics.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"Why wouldn't you record 100% of all traces at `20,000 req/sec`?"* Explain collector network bandwidth, storage costs, and how **tail sampling** retains 100% of failing/slow traces cheaply.
+> I would use distributed tracing. Each request gets a trace ID at the gateway. It travels in the traceparent header, and each service records spans with start and end times. In the waterfall, I follow the longest bar down to the step that really uses the time, for example a slow query. Then I open the logs with the same trace ID to see why. To limit costs, I would sample, but keep all slow and failed requests with tail-based sampling.
+
+**Follow-up questions:**
+
+- "What is the difference between a trace and a span?" A trace is the whole journey. A span is one step.
+- "How do traces work with Kafka?" The trace ID goes into the message headers.
+- "Why not keep everything?" It costs a lot, and most traces show nothing new.
 
 ## Key takeaways
 
-1. A **Trace** (`traceId`) tracks one complete request across services; **Spans** (`spanId`) time each individual operation inside that journey.
-2. Context propagates across service boundaries via standard W3C **`traceparent`** HTTP headers and message broker headers (`Kafka`).
-3. Trace **waterfalls** expose hidden bottlenecks (slow downstream DB locks, N+1 queries, unnecessary sequential calls) in seconds.
-4. **Metrics** tell you *what* broke, **Traces** tell you *where* across services time went, and **Logs** tell you *why* inside code—use all three linked by `traceId`.
-5. **Sampling** keeps overhead low: **head sampling** flips a coin at entry (`5–10%`), while **tail sampling** buffers briefly in an OpenTelemetry Collector to keep 100% of errors and slow traces.
-6. Spring Boot 3 uses **Micrometer Tracing** (`micrometer-tracing-bridge-otel`) + **OTLP**, injecting `traceId`/`spanId` automatically into SLF4J MDC logs.
-7. Always inject Spring's `RestClient.Builder` / `WebClient.Builder` and enable Kafka observation so `traceparent` never breaks between hops.
+1. A **trace** is the journey of one request. A **span** is one step.
+2. The **waterfall** shows where the time goes.
+3. The `traceparent` header connects the services. If one forgets it, the trace breaks.
+4. **Metrics** say that something is wrong, **traces** say where, and **logs** say why.
+5. **Head-based** sampling decides at the start and is cheap.
+6. **Tail-based** sampling decides at the end and keeps errors and slow requests.
+7. In Spring Boot, use the `RestClient.Builder` that Spring gives you.
+8. Look for the deepest long span, not the longest one.
 
 ## Quick check
 
-### What is a span in distributed tracing?
-A single named, timed unit of work inside a trace (such as one HTTP call, Kafka consume, or SQL query), carrying its own `spanId`, `parentSpanId`, start timestamp, and duration.
+### What is a span?
+One step of a request, with a start time and an end time.
 
-### Why do distributed tracing systems sample traffic instead of keeping 100% of traces?
-Generating, transmitting, and storing spans for every single healthy fast request at thousands of RPS adds high network/CPU overhead and huge storage costs.
+### The gateway takes 850 ms and the query inside it takes 720 ms. What should you fix?
+The query. The gateway is mostly waiting for it.
 
-### What is the advantage of tail-based sampling over head-based sampling?
-Head sampling flips a random coin at entry and might drop 90–95% of rare `500` errors or slow timeouts; tail sampling waits until a trace finishes in the collector so it keeps **100%** of errors and slow requests while keeping only ~1% of healthy fast traces.
+### How does a service know which trace it belongs to?
+The caller sends the trace ID in a header, usually `traceparent`.
 
-### How do Logs, Metrics, and Traces complement each other?
-**Metrics** alert cheaply when global error rates or p99 latencies spike, **Traces** pinpoint which service/DB span caused the slowdown, and **Logs** reveal the detailed error message and context inside that span.
+### You keep a random 10% of all traces. What is the disadvantage?
+The one failed request that you need is probably not among them.
 
-### How does Spring Boot carry a trace across HTTP calls without manual header code?
-When using Spring-managed `RestClient.Builder` or `WebClient.Builder` with `micrometer-tracing-bridge-otel`, Micrometer automatically injects the W3C `traceparent` header into outgoing requests and links `traceId`/`spanId` into SLF4J MDC.
-
-### What goes wrong if you run `@Async` threads without context propagation?
-Because active trace spans live in `ThreadLocal`, background threads lose the parent `traceId` and create disconnected traces unless propagated via context wrappers.
+### Your trace stops at the order service, although it calls payments. What may be wrong?
+The HTTP client may have been created by hand, without Spring's builder. Then the header is not sent.
 
 ## Next
 
-Next: **Security at Scale** — completing Stage 4 (Reliability and Security)! Our system survives slow dependencies and exposes full observability across metrics, logs, and traces. Now how do we defend logins, JWTs, API endpoints, and databases against credential stuffing, token leaks, and cross-user data theft (**IDOR**)?
+**Security at Scale.** You can now see everything that happens in your system. Next, you will learn how to make sure that only the right people can do things in it.

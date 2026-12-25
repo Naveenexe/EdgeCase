@@ -1,195 +1,280 @@
 ## What and why
 
-In our previous lesson on Logging, we collected structured JSON logs and correlation IDs so engineers can inspect *why* a single request failed after the fact. Now look at the blind spot: nobody sits reading live log streams at 3:00 AM!
+In the last lesson, we used logs to find out why one order failed. But we only looked because a customer had written to us. How long was it broken before that? Ten minutes? Two days?
 
-Suppose at 3:12 AM, a bad database index causes `POST /orders` tail latency to climb from `150 ms` to `4,500 ms` and checkout errors hit `6%`. Without automated numeric tracking, your team wakes up at 8:00 AM only after angry customers flood support!
+We want to know first. And we do not want to read millions of log lines to find out.
 
-**Monitoring and Alerting** fix this by collecting lightweight numeric **metrics** every second across every server, displaying trends on dashboards, and waking the on-call engineer only when real user reliability crosses danger thresholds. What new problem does monitoring create? Collecting millions of high-cardinality labels blows up monitoring storage bills, and poorly tuned alerts cause **alert fatigue** where engineers ignore noisy alarms!
+> **In one minute:** Monitoring means measuring your system all the time, using a few important numbers. Alerting means waking a person up when these numbers show that users have a problem. Good alerts are rare, and each one needs action.
 
-## The Four Golden Signals and why averages lie
+Think of a car. The dashboard shows the speed, the fuel and the temperature. You do not open the engine every five minutes. When a red light comes on, you stop.
 
-Think of driving a highway car: you do not read engine spark logs while steering—you glance at gauges (speed, temperature, fuel) and pull over when a red warning light flashes.
+## Metrics: numbers over time
 
-Google SRE defines **Four Golden Signals** you should measure for every microservice:
+A **metric** is a number that you measure again and again. For example, "errors per second", every 15 seconds.
 
-1. **Latency:** How long requests take to complete—crucially separating **successful** requests (`200 OK`) from **failed** requests (`500` failing in `2 ms` looks deceptively fast if blended together!).
-2. **Traffic:** Demand hitting your service right now (`requests/sec` on HTTP endpoints, `messages/sec` on Kafka consumers).
-3. **Errors:** Rate of failed requests (`HTTP 5xx`, timed-out downstream calls, or wrong business outcomes).
-4. **Saturation:** How "full" constrained resources are before breaking—DB connection pool utilization (`18 / 20` active), JVM heap memory, Tomcat thread pool usage, disk queue depth, or CPU.
+Metrics are tiny. A log line describes **one** request in many words. A metric describes **all** requests with one number. That is why you can keep them for months.
 
-Now watch why **average (mean) latency hides disasters** using small numbers for `100` checkout requests:
-- `99` requests succeed cleanly in **`20 ms`** each (`99 × 20 = 1,980 ms`).
-- `1` unlucky VIP shopper stalls on a database lock for **`10,000 ms`** (`10 seconds`).
-- What is the **average**? `(1,980 + 10,000) / 100 = 119.8 ms`—looks totally fine on a naive chart!
-- What is **p99** (99th percentile—meaning 99% of requests are at or below this value)? **`10,000 ms`!** Measuring **p50**, **p95**, and **p99** percentiles exposes slow tail pain immediately while averages lie smoothly.
+| | Logs | Metrics |
+| :--- | :--- | :--- |
+| Tell you about | One event | All events together |
+| Answer | "Why did order 42 fail?" | "How many orders fail now?" |
+| Size | Large | Small |
+| Good for alerts | Not really | Yes |
+
+## The four golden signals
+
+There are thousands of things you could measure. Google's engineers wrote publicly about the four that matter most for a service that has users:
+
+| Signal | Question | In a restaurant |
+| :--- | :--- | :--- |
+| **Latency** | How long do requests take? | How long guests wait for food |
+| **Traffic** | How many requests arrive? | How many guests come |
+| **Errors** | How many fail? | How many plates are sent back |
+| **Saturation** | How full is the system? | How many tables are taken |
+
+**Saturation** often warns you early. If 19 of your 20 database connections are in use, nothing is broken yet. But it soon will be.
+
+If you can build only one dashboard, show these four.
+
+### Use percentiles again
+
+You learned in the Latency lesson that averages lie. Here is another example:
+
+- 98 requests take 20 ms.
+- 2 requests take 10 seconds.
+
+The average is `(98 × 20 + 2 × 10,000) / 100 = 219.6 ms`. That looks fine. But the **p99** is 10 seconds, and it shows you that some users have a terrible time.
+
+## How good is good enough?
+
+Nobody can promise 100%. Even your user's phone fails sometimes. So choose a goal. Three terms are used for this:
+
+| Term | Meaning | Example |
+| :--- | :--- | :--- |
+| **SLI** | What you **measure** | 99.95% of requests worked this month |
+| **SLO** | Your own **goal** | 99.9% should work |
+| **SLA** | A **contract** with customers | Below 99.5%, they get money back |
+
+The I stands for indicator, the O for objective and the A for agreement. Your own goal is stricter than your contract. So you notice a problem before it costs money.
+
+### The error budget
+
+If the goal is 99.9%, then 0.1% **may** fail. In a month of 30 days:
+
+`30 × 24 × 60 = 43,200 minutes`, and 0.1% of that is **43 minutes**.
+
+This is your **error budget**. Think of it like pocket money for the month:
+
+- **Plenty left?** You can release new features quickly.
+- **Almost used up?** Be careful. Work on stability first.
 
 ```mermaid
 flowchart TD
-    Samples["100 Requests: 99 take 20ms, 1 takes 10,000ms"] --> Avg["Mean Average = 120 ms (Looks healthy!)"]
-    Samples --> P99["p99 Percentile = 10,000 ms (Exposes tail outage!)"]
+    A["43 minutes for this month"] --> B{"How much is left?"}
+    B -->|"A lot"| C["Release new features"]
+    B -->|"Almost nothing"| D["Slow down and fix problems"]
 ```
 
-## SLIs, SLOs, SLAs, and Error Budgets
+It ends the old argument between "release faster" and "do not break anything". Both sides look at the same number.
 
-Once metrics flow, teams agree on exact reliability targets instead of vague goals like *"Keep it fast"*:
+Each extra nine is much harder:
 
-- **SLI (Service Level Indicator):** A concrete measurement (`successful requests / total valid requests` or `fraction of requests faster than 300 ms`).
-- **SLO (Service Level Objective):** Your internal engineering target for that SLI—for example, **`99.9%` availability over 30 days** (`p99 < 400 ms`).
-- **Error Budget (`100% - SLO`):** With a `99.9%` monthly SLO (`43,200` minutes in 30 days), your permitted unreliability is `0.1%`, which equals **`43.2 minutes`** per month! If you spent `0` minutes on outages, teams ship bold features freely; if one big outage burns all `43` minutes by Day 12, teams pause risky feature deploys and focus strictly on reliability until the budget recovers.
-- **SLA (Service Level Agreement):** The formal legal contract promised to paying customers (such as `99.5%` uptime with billing credits if broken). Always set your internal **SLO tighter than your external SLA** (`99.9%` vs `99.5%`) so internal alarms trigger well before contract penalties hit!
+| Goal | Allowed downtime per month |
+| :--- | :--- |
+| 99% | About 7 hours |
+| 99.9% | About 43 minutes |
+| 99.99% | About 4 minutes |
 
-## Metrics collection pipeline and smart alerting
+With 4 minutes, a person cannot even wake up and open a laptop. Everything must repair itself.
 
-Most Java/Spring Cloud stacks use a **pull-based metrics pipeline** led by **Prometheus** and **Grafana**:
+## From the app to your phone
 
 ```mermaid
 flowchart TD
-    Pod1["Order Pod 1 (/actuator/prometheus)"] -->|"Scraped every 15s"| Prom[("Prometheus TSDB")]
-    Pod2["Order Pod 2 (/actuator/prometheus)"] -->|"Scraped every 15s"| Prom
-    Prom --> Dash["Grafana Dashboards (p95, errors, DB pool)"]
-    Prom --> Alert["Alertmanager (Burn-rate rules)"]
-    Alert -->|"User impact active!"| Page["PagerDuty / Slack On-Call"]
+    A["Spring Boot counts requests"] --> B["Prometheus collects every 15 seconds"]
+    B --> C["Grafana draws charts"]
+    B --> D{"Is an alert rule true?"}
+    D -->|"Yes, for 5 minutes"| E["Send a message to the engineer"]
 ```
 
-1. **Expose metrics:** Each Spring Boot pod aggregates counters, gauges, and latency histogram buckets in RAM via **Micrometer** and exposes `/actuator/prometheus`. Notice how cheap that is: incrementing an atomic counter in RAM takes nanoseconds and never waits on network I/O!
-2. **Scrape & store:** **Prometheus** pulls `/actuator/prometheus` from every healthy pod every `15 seconds` into a compressed Time-Series Database (TSDB).
-3. **Visualize & alert:** **Grafana** renders dashboards across services, while **Alertmanager** evaluates rules continuously and fires Slack warnings or PagerDuty pages.
+- **Prometheus** visits each app every few seconds, reads its numbers and stores them.
+- **Grafana** draws the charts.
+- **Alertmanager** sends the alerts. It belongs to Prometheus.
 
-Watch out for **Alert Fatigue**! If your system sends 40 alerts per night for minor things like *"Order Pod 2 CPU hit 82% for 2 minutes"* when p99 latency and error rate are normal, engineers stop trusting alerts—and miss the real outage! Follow the SRE rule: **page on user-facing symptoms** (checkout `5xx` rate > `1%` for 5 min, p99 latency > `1,500 ms`), and treat resource metrics (high CPU, 75% disk) as dashboards or non-urgent daytime tickets unless approaching exhaustion.
+Prometheus comes to **your app**, not the other way round. This has a nice side effect: if an app does not answer, Prometheus knows that something is wrong.
+
+## Good alerts and bad alerts
+
+Imagine your phone rings at 3 AM: "CPU at 85%". You look. All users are happy, and the pages are fast. You go back to bed, angry. The next night, it happens again.
+
+After two weeks, you ignore the phone. Then a real problem comes, and nobody reacts. This is called **alert fatigue**.
+
+**Alert on what users feel, not on what machines do:**
+
+| Bad alert | Good alert |
+| :--- | :--- |
+| CPU is above 80% | More than 2% of requests fail for 5 minutes |
+| One server restarted | p99 is above 2 seconds for 10 minutes |
+| Memory is at 70% | No orders for 10 minutes on a normal evening |
+
+A high CPU is not a problem by itself. You pay for the computer, so it may work.
+
+Before you create an alert that wakes people, ask three questions:
 
 ```mermaid
 flowchart TD
-    Event["Metric Spike Detected"] --> Check{"Are users failing or slow (Errors / p99)?"}
-    Check -->|"Yes (5xx > 1% or p99 > 1.5s)"| Page["Page On-Call Immediately"]
-    Check -->|"No (e.g. CPU 82%, users unaffected)"| Ticket["Log warning / Daytime ticket only"]
+    A{"Do users notice it, or will they soon?"} -->|"No"| X["Put it on a dashboard"]
+    A -->|"Yes"| B{"Must someone act now?"}
+    B -->|"No"| Y["Create a ticket for tomorrow"]
+    B -->|"Yes"| C{"Does the person know what to do?"}
+    C -->|"No"| Z["Write instructions first"]
+    C -->|"Yes"| D["Wake someone up"]
 ```
+
+The instructions for an alert are called a **runbook**. At 3 AM, nobody thinks clearly, so a short list of steps helps a lot.
+
+**Business numbers are great alerts.** "No orders for 10 minutes" finds problems that technical numbers miss. For example, the "Buy" button may be invisible after a design change. The servers would look perfectly healthy.
 
 ## Spring Boot connection
 
-Spring Boot exposes rich metrics automatically via **Spring Boot Actuator** and **Micrometer**. Add both dependencies (`spring-boot-starter-actuator` and `micrometer-registry-prometheus`):
+Add `spring-boot-starter-actuator` and `micrometer-registry-prometheus`:
 
-```xml
-<dependency>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-actuator</artifactId>
-</dependency>
-<dependency>
-    <groupId>io.micrometer</groupId>
-    <artifactId>micrometer-registry-prometheus</artifactId>
-</dependency>
+```properties
+management.endpoints.web.exposure.include=health,prometheus
+management.server.port=9091
+management.metrics.distribution.percentiles-histogram.http.server.requests=true
 ```
 
-Enable Prometheus histograms (needed for Prometheus `histogram_quantile` p95/p99 calculation!) in `application.yml`:
+- `/actuator/prometheus` now shows all the numbers. Prometheus reads them there.
+- `management.server.port=9091` puts it on a separate port. Block this port from the internet, because the numbers tell attackers a lot about your system.
+- `percentiles-histogram` stores the times in groups, such as "up to 50 ms" and "up to 100 ms". Prometheus needs them to calculate p99.
 
-```yaml
-management:
-  server:
-    port: 9091
-  endpoints:
-    web:
-      exposure:
-        include: health,prometheus
-  metrics:
-    distribution:
-      percentiles-histogram:
-        http.server.requests: true
-```
-
-Line by line:
-- `management.server.port: 9091` binds Actuator onto an **internal-only port** separate from `8080`, so public traffic through the API Gateway never scrapes internal Prometheus metrics!
-- `include: health,prometheus` exposes only `/actuator/health` and `/actuator/prometheus` rather than exposing sensitive heap dumps or env endpoints.
-- `percentiles-histogram.http.server.requests: true` emits cumulative Prometheus bucket counters (`http_server_requests_seconds_bucket`) so Grafana accurately computes `p95` and `p99` across *all* pods combined (never average per-pod percentiles!).
-
-Adding a custom business metric (`orders_placed_total`) cleanly in Java:
+**Micrometer** is the library that counts. It already measures web requests, memory and database connections. You can add your own business numbers:
 
 ```java
 @Service
-public class OrderMetricsService {
+public class OrderMetrics {
 
-    private final Counter placedOrdersCounter;
+    private final Counter created;
 
-    public OrderMetricsService(MeterRegistry registry) {
-        this.placedOrdersCounter = Counter.builder("orders.placed")
-            .description("Total completed orders")
-            .register(registry);
+    public OrderMetrics(MeterRegistry registry) {
+        this.created = Counter.builder("orders.created")
+                .description("Orders that were created")
+                .register(registry);
     }
 
-    public void recordOrderSuccess() {
-        placedOrdersCounter.increment();
+    public void orderCreated() {
+        created.increment();
     }
 }
 ```
 
-Watch **metric cardinality** carefully! Tagging metrics with `status="200"` or `region="ap-south"` (`3–5` values) is great; **NEVER add `.tag("userId", ...)` or `.tag("orderId", ...)`**—millions of unique tag combinations create millions of time series and crash Prometheus out of memory!
+A rule in Prometheus could look like this:
+
+```yaml
+groups:
+  - name: shop
+    rules:
+      - alert: TooManyErrors
+        expr: |
+          sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+          / sum(rate(http_server_requests_seconds_count[5m])) > 0.02
+        for: 5m
+        annotations:
+          summary: "More than 2% of requests fail"
+```
+
+It divides the failed requests by all requests. If the result is above 0.02 for 5 minutes, someone gets a message.
+
+### Be careful with labels
+
+A **label** splits a metric into groups, such as `status="500"`. That is useful. But never use the user ID as a label.
+
+Each different value creates a separate series of numbers. With 1 million users, you would have 1 million series, and Prometheus would run out of memory. This problem is called **high cardinality**. User IDs belong in logs.
 
 ## Real-world example
 
-- **Google SRE Golden Signals & SLO Error Budgets:** Google's Site Reliability Engineering teams popularized alerting on **error budget burn rate** (measuring how quickly a service consumes its monthly `0.1%` budget) rather than paging engineers for harmless CPU spikes when users notice nothing wrong.
-- **Illustrative checkout monitoring setup:** An e-commerce team tracks three signals side-by-side on one Grafana board: Checkout RPS (Traffic), `5xx` Checkout Error Rate (Errors), `POST /orders` p95/p99 duration (Latency), and HikariCP DB Connection Pool Pending Threads (Saturation). When DB connections saturate from `18/20` to `20/20` with queued threads while error rate exceeds `1%` for 3 minutes, Alertmanager pages the on-call engineer before checkout completely stalls.
+**Google's** engineers have published free books about this work, which is called **Site Reliability Engineering**. The golden signals and error budgets became popular through them.
+
+An illustrative evening:
+
+1. 19:02: A new version of the checkout is released.
+2. 19:05: Errors rise from 0.1% to 4%.
+3. 19:10: An alert goes off: "More than 2% of requests fail."
+4. 19:12: The engineer opens the dashboard and sees that it began right after the release.
+5. 19:14: The old version is back, and errors fall to 0.1%.
+
+The problem lasted 12 minutes. That is over a quarter of the monthly budget of 43 minutes, although only 4% of the requests failed during that time. If you count failed **requests** instead of minutes, it used much less.
 
 ## Trade-offs
 
-| Aspect | Impact |
+| Good | Bad |
 | :--- | :--- |
-| Advantages | Detects user-impacting failures in seconds; tracks long-term capacity trends (`HikariCP`, JVM heap, Kafka lag); guides release velocity with error budgets |
-| Disadvantages | High-cardinality tags (`userId`) crash TSDBs; too many noisy non-symptom alerts cause alert fatigue; managing Prometheus retention/federation adds ops work |
-| Alternatives | Relying only on log search counts (far slower and pricier at high volume); External synthetic uptime pings alone (catches full outages, misses subtle internal DB pool saturation) |
-| When to choose | Run Micrometer metrics + Four Golden Signals dashboards on **every** production service from Day 1 |
+| You notice problems before users complain | Tools to run and learn |
+| Metrics are small and cheap | They do not explain **why** |
+| Clear goals help teams to decide | Bad alerts make people tired |
+
+**How much do you need?** For a small project, begin with one free service that checks whether your site is up. Then add the golden signals.
 
 ## Confusion trap
 
-### Mistake 1: Paging engineers on "CPU > 80%" when users are fine
-**Wrong idea:** "Let's set a PagerDuty alert whenever any microservice pod hits 80% CPU."
-**Correct idea:** High CPU during a peak sale can mean your auto-scaled instances are working efficiently with fast `30 ms` latency! Paging at 3:00 AM when zero user SLIs degrade trains engineers to mute alerts. Alert on **user-facing symptoms** (high error rate, SLO burn rate, p99 spike) and keep CPU/memory on secondary diagnostic panels.
+### Mistake 1: "Alert when the CPU is above 80%"
+**Wrong idea:** A busy server is a sick server.
+**Correct idea:** If users are happy, it is no emergency. Alert on errors and slow pages.
 
-### Mistake 2: Putting `userId` or `orderId` into metric tags
-**Wrong idea:** "Let's tag Micrometer `http.requests` with `orderId` so Grafana shows per-order metrics!"
-**Correct idea:** Metrics are low-cardinality aggregates (`service`, `endpoint`, `status`), NOT per-request logs! A million unique `orderId` tag values generate a million time series in Prometheus, causing severe **cardinality explosion** and OOM crashes. Put high-cardinality IDs in **Logs** and **Traces** instead!
+### Mistake 2: "Add the user ID as a label"
+**Wrong idea:** More details are always better.
+**Correct idea:** Millions of values create millions of series and can crash Prometheus. Use logs for that.
 
-### Mistake 3: Using average latency instead of p95/p99 percentiles (or averaging percentiles across pods)
-**Wrong idea:** "Average latency is `90 ms`, so all customers experience `90 ms`."
-**Correct idea:** Averages hide ugly tail pain (`1%` waiting `10 seconds`). Always chart `p95` and `p99` computed via Prometheus histograms (`histogram_quantile`)—and never average `p99` numbers across 5 pods manually, because you must combine histogram buckets first!
+### Mistake 3: "Average the p99 of all servers"
+**Wrong idea:** Server A has 100 ms and server B has 900 ms, so together it is 500 ms.
+**Correct idea:** Percentiles cannot be averaged. Combine the raw groups from all servers first, then calculate p99 from them.
 
 ## Interview tip
 
-If asked: **"How would you monitor your design in production and decide when to alert on-call?"**
+**Question:** "How would you monitor this service?"
 
-Walk cleanly through metrics per tier, golden signals, and SLO alerting:
-> For every component—API Gateway, microservices, databases, Redis, and Kafka—I track the **Four Golden Signals**: **Latency (p50/p95/p99 histograms, never just averages)**, **Traffic**, **Errors (`5xx`/failures)**, and **Saturation** (HikariCP DB pool usage, Tomcat threads, Kafka consumer lag, Redis memory). I expose Micrometer `/actuator/prometheus` on an internal management port (keeping high-cardinality IDs like `userId` out of metric tags) scraped by Prometheus and charted in Grafana. Most importantly, I define clear **SLOs** (like 99.9% checkout success) and **page on-call only on user-impacting symptom burn rates**, avoiding noisy CPU-only alerts.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"Now an alert just fired that checkout `p99` jumped to `1,800 ms` across 5 services. How do you find which microservice caused it?"* That leads cleanly right into our next topic: **Distributed Tracing**!
+> I would start with the four golden signals: latency, traffic, errors and saturation, with p95 and p99 for latency. Spring Boot Actuator and Micrometer provide the numbers, Prometheus collects them, and Grafana shows them. I would set a goal, such as 99.9% of requests succeeding, and alert when we fail faster than our error budget allows. Alerts should be about what users feel, not about CPU. I would also watch a business number, such as orders per minute.
+
+**Follow-up questions:**
+
+- "What is the difference between an SLO and an SLA?" The SLO is our own goal. The SLA is a contract, and breaking it costs money.
+- "How much downtime does 99.9% allow?" About 43 minutes in 30 days.
+- "Metrics or logs?" Metrics show that something is wrong. Logs show why.
 
 ## Key takeaways
 
-1. Monitoring turns raw system health into fast numeric time-series **metrics** scraped continuously (for instance, via Micrometer + Prometheus + Grafana).
-2. Always track the **Four Golden Signals**: **Latency**, **Traffic**, **Errors**, and **Saturation**.
-3. Measure **p95 and p99 percentiles** using histograms rather than mean averages, because averages hide severe slowdowns hitting 1%–5% of users.
-4. Separate **SLI** (measured metric), **SLO** (internal reliability goal + monthly **error budget**), and **SLA** (looser external customer contract).
-5. Page on-call engineers on **user-impacting symptoms** (errors, p99 latency, SLO burn rate)—never on isolated metrics like 80% CPU alone, to prevent alert fatigue.
-6. Never put unbounded high-cardinality fields (`userId`, `orderId`, `requestId`) into metric tags; keep those strictly in logs and traces.
-7. Expose Spring Boot `/actuator/prometheus` on an internal port (`management.server.port`) blocked from public internet traffic.
+1. **Metrics** are numbers over time. They are small and good for alerts.
+2. Watch four signals: **latency, traffic, errors and saturation**.
+3. Use p95 and p99, not only the average.
+4. **SLI** is what you measure, **SLO** is your goal, and **SLA** is a contract.
+5. An **error budget** is how much may fail. For 99.9%, it is 43 minutes per month.
+6. Alert on what **users feel**. Too many alerts are soon ignored.
+7. Never use user IDs as metric labels.
+8. Also watch business numbers, such as orders per minute.
 
 ## Quick check
 
-### Name the Four Golden Signals of monitoring.
-**Latency** (time to serve, separating errors from successes), **Traffic** (demand per second), **Errors** (rate of failed requests), and **Saturation** (how close bounded pools/CPU/memory/queues are to 100% full).
+### What are the four golden signals?
+Latency, traffic, errors and saturation.
 
-### What is an SLO (and how does it relate to an Error Budget)?
-An SLO is your internal reliability target for an SLI (for example, `99.9%` successful requests over 30 days). `100% - SLO` (`0.1%`, or ~43 minutes/month) is your **error budget** guiding release risk vs reliability work.
+### The CPU is at 85%, and all pages are fast. Should somebody be woken up?
+No. Users have no problem. Look at it during the day.
 
-### Why is average latency misleading compared to p99?
-If 99 requests finish in `20 ms` and 1 request stalls for `10,000 ms`, the mean looks calm at `120 ms` while **p99** immediately exposes the `10,000 ms` tail outage.
+### How much downtime does 99.9% allow in 30 days?
+About 43 minutes, which is 0.1% of 43,200 minutes.
 
-### Why should you never put `userId` or `orderId` as a Micrometer metric tag?
-Every unique tag combination creates a separate time series in Prometheus; millions of user/order IDs trigger **cardinality explosion**, exhausting RAM and crashing the monitoring database.
+### What is the difference between an SLO and an SLA?
+An SLO is your own goal. An SLA is a promise in a contract, with a penalty.
 
-### Why is alerting solely on "CPU > 80%" often a bad practice?
-High CPU without rising latency or errors means servers are working efficiently; waking engineers when users see zero impact causes alert fatigue.
+### Why should the user ID not be a label?
+Each user would create a new series of numbers. With millions of users, the system would run out of memory.
 
-### Why should `/actuator/prometheus` run on an internal management port rather than public traffic routes?
-Prometheus metrics reveal internal endpoints, JVM stats, and custom business counts; exposing them publicly leaks internal system data and invites scrape DoS attacks.
+### Why is "no orders for 10 minutes" a good alert?
+It finds problems that technical numbers may miss, such as a broken "Buy" button.
 
 ## Next
 
-Next: **Distributed Tracing** — your Prometheus alert just fired because `POST /checkout` `p99` latency spiked to `1,800 ms` across 6 microservices. How does **Distributed Tracing** build an end-to-end waterfall timeline for one slow request and reveal which exact downstream call or SQL query burned the time?
+**Distributed Tracing.** Metrics say that checkout is slow. Logs show what each service wrote. But which of the seven services used up the time? Next, you will learn how to see that in one picture.

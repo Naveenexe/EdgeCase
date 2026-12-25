@@ -1,96 +1,124 @@
 ## What and why
 
-When a user types `https://myapp.com/users/1` in a browser and presses Enter, user data appears on their screen a fraction of a second later.
+You type `https://myapp.com/users/1` and press Enter. A moment later, the user's details appear.
 
-Most beginners picture a short straight line:
+Most beginners picture three steps: browser, Spring Boot, MySQL. In reality, several other things happen before your controller even runs.
 
-Browser -> Spring Boot -> MySQL.
+Why should you care? Because many real problems happen outside your Java code. If a website's address lookup fails, your code never runs at all. To fix a problem, you first need to know which step it is in.
 
-In reality, many systems work together before your `@RestController` method even begins running. If you only understand the controller-to-database part, production problems outside Java code feel unpredictable. When HTTPS fails, DNS stalls, or a database slows down under traffic, you would not know where to look.
+> **In one minute:** The browser finds the server's address, opens a secure connection, and sends a request. Your Spring Boot app handles it, asks MySQL for data, and sends back JSON.
 
-This first lesson traces one web request from keystroke to screen. Every other topic in System Design—Load Balancers, Caching, CDNs, Replication, Sharding, Message Queues, and Microservices—sits at a specific stop along this path.
+This is the first lesson, so our system is as small as it gets: **one Spring Boot server and one MySQL database**. Every later lesson improves one part of this path.
 
-## The complete journey from URL to screen
+## The whole journey
 
-When a user asks for `/users/1`, the request travels across two main halves:
+Think of ordering food by phone. You find the restaurant's number, call it, wait for someone to answer, and place your order. The kitchen cooks it, and the food comes back to you.
 
-1. **Across the internet** (URL parsing, DNS lookup, TCP connection, TLS handshake, HTTP request).
-2. **Inside your backend** (Embedded Tomcat, `DispatcherServlet`, Controller, Service, Repository, Hibernate, MySQL, Jackson JSON, HTTP response).
+A web request works in the same order:
 
-Here is the end-to-end architecture for a single-server app:
+| Step | Phone order | Web request |
+| :--- | :--- | :--- |
+| 1 | Find the phone number | DNS finds the server's address |
+| 2 | Call, and someone answers | TCP opens a connection |
+| 3 | Make sure it is the real restaurant | TLS checks the server and encrypts the data |
+| 4 | Place the order | The browser sends an HTTP request |
+| 5 | The kitchen cooks | Spring Boot and MySQL do the work |
+| 6 | Food arrives | The browser receives JSON |
 
 ```mermaid
 flowchart TD
-    U["User Browser"] --> DNS["DNS Resolver"]
-    U --> T["Embedded Tomcat (Port 8080/443)"]
-    T --> DS["DispatcherServlet"]
-    DS --> C["UserController (@RestController)"]
-    C --> S["UserService (@Service)"]
-    S --> R["UserRepository (JPA)"]
-    R --> H["Hibernate (SQL)"]
-    H --> DB[("MySQL Database")]
+    B["Browser"] -->|"1. What is the address?"| D["DNS"]
+    D -->|"2. 15.197.225.128"| B
+    B -->|"3. Connect and send request"| S["Spring Boot"]
+    S -->|"4. Ask for user 1"| M[("MySQL")]
+    M -->|"5. Return the row"| S
+    S -->|"6. Send JSON"| B
 ```
 
-Notice what happens here. First, the browser contacts a DNS resolver to learn your server's IP address. Next, it sends the HTTP request to Embedded Tomcat inside your Spring Boot JAR. From Tomcat, the request moves layer by layer down to MySQL and back up as JSON.
+The browser talks to DNS first, and only then to your server. MySQL never talks to the browser directly.
 
-What breaks if any link fails? If DNS fails, the browser cannot locate your server. If Tomcat fills its worker threads, requests queue up. If MySQL locks up on slow queries, Tomcat threads stall waiting for rows, and users see timeouts.
+Now let's go through each step slowly.
 
-## URL parsing and DNS lookup
+## Step 1: Find the server (DNS)
 
-When the user enters `https://myapp.com/users/1`, the browser splits the URL into parts:
+The browser first splits the URL into parts:
 
-- **Scheme:** `https` (use encrypted HTTP)
-- **Domain name:** `myapp.com` (which computer to talk to)
-- **Path:** `/users/1` (which resource we want from that computer)
+| Part | Value | Meaning |
+| :--- | :--- | :--- |
+| Scheme | `https` | Use a secure connection |
+| Domain | `myapp.com` | Which website |
+| Path | `/users/1` | What we want from it |
 
-Here is the problem: computers on the internet do not route packets using human words like `myapp.com`. Routers only understand numeric **IP addresses** such as `15.197.225.128`.
+**The problem:** computers find each other using numbers, not names. Each server has an **IP address**, such as `15.197.225.128`.
 
-Imagine calling your friend Rahul. You know the name "Rahul", while your phone network needs his phone number. Your contacts list converts "Rahul" into a number. **DNS (Domain Name System)** is the internet's phone book: it maps `myapp.com` to `15.197.225.128`.
+**The solution:** **DNS** (Domain Name System) turns a name into an IP address. It works like the contacts list on your phone: you tap "Rahul", and the phone finds his number.
 
-### How DNS caches prevent repeated lookups
+### Does this happen on every click?
 
-If the browser queried global DNS servers from scratch on every click, every API call would pay tens of milliseconds before connecting. Instead, **DNS results are cached** with a **TTL (Time To Live)**, such as 60 or 300 seconds:
+No, that would be slow. The answer is saved for a while. Saving an answer so you can reuse it is called **caching**. How long it may be reused is called its **TTL** (Time To Live), for example 300 seconds.
 
-1. **Browser cache:** Chrome or Safari checks its memory cache first (`< 1 ms`).
-2. **OS cache:** Your computer checks its local DNS cache next.
-3. **Router and ISP resolver:** On a miss, it asks your router or ISP recursive resolver (or `8.8.8.8` / `1.1.1.1`), which usually has `myapp.com` cached from earlier users.
-4. **Authoritative lookup (full miss only):** The resolver asks Root (`.`), `.com` TLD, and `myapp.com`'s authoritative server for `15.197.225.128`, then caches the answer.
+The browser looks in this order and stops as soon as it finds the answer:
 
-## Opening the TCP connection and TLS handshake
+1. The browser's own cache.
+2. The computer's cache.
+3. A DNS server, usually run by your internet provider. It often has the answer saved from other users.
+4. If nobody has it, that DNS server asks the official DNS servers for `myapp.com`.
 
-Knowing the server's IP address (`15.197.225.128`) is like knowing a building's street address. You still have to knock on the door and agree on how to talk securely.
+**What breaks if DNS fails?** The browser cannot find your server. Your app may be perfectly healthy, but nobody can reach it by name.
 
-Sending raw packets across the internet is unreliable: packets can arrive out of order, get duplicated, or get dropped on congested routers. **TCP (Transmission Control Protocol)** solves this by creating a reliable connection that checks delivery, preserves order, and resends lost packets.
+## Step 2: Open a secure connection (TCP and TLS)
 
-And because the URL uses `https://`, passwords, JWT tokens, and user data must be encrypted so Wi-Fi routers and internet providers cannot read or alter them. **TLS (Transport Layer Security)** creates that encrypted tunnel.
+Now the browser knows the address. Before it can ask for anything, two things must happen.
 
-Here is the step-by-step sequence before the first byte of `/users/1` is read by Spring Boot:
+### TCP: make sure both sides can hear each other
+
+Data travels over the internet in small pieces called **packets**. Packets can get lost or arrive in the wrong order. **TCP** fixes this. It puts them back in order and resends any that go missing.
+
+TCP starts with a short greeting called the **three-way handshake**:
+
+1. Browser: "Can you hear me?" (`SYN`)
+2. Server: "Yes. Can you hear me?" (`SYN-ACK`)
+3. Browser: "Yes, let's start." (`ACK`)
+
+### TLS: keep the conversation private
+
+The `s` in `https` means the connection uses **TLS**. It does two jobs:
+
+- **It proves who the server is.** The server shows a certificate, which works like an ID card for `myapp.com`.
+- **It encrypts the data.** People on the same Wi-Fi cannot read your password.
+
+### What does this cost?
+
+A **round trip** is the time for a message to reach the server and for the reply to come back. Assume one round trip takes 30 ms:
+
+- TCP handshake: 1 round trip = 30 ms
+- TLS handshake (version 1.3): 1 round trip = 30 ms
+- Total before the first request: **60 ms**
+
+Paying 60 ms for every request would be a waste. So the browser keeps the connection open and uses it again. This is called **Keep-Alive**.
 
 ```mermaid
 sequenceDiagram
-    participant B as "Browser"
-    participant D as "DNS Cache / Server"
-    participant S as "Spring Boot (Tomcat)"
-    participant M as "MySQL"
-    B->>D: "1. Lookup IP for myapp.com"
-    D-->>B: "2. 15.197.225.128 (cached)"
-    B->>S: "3. TCP SYN / SYN-ACK / ACK"
-    B->>S: "4. TLS Handshake (verify cert + keys)"
-    B->>S: "5. GET /users/1 (HTTP)"
-    S->>M: "6. SELECT * FROM users WHERE id = 1"
-    M-->>S: "7. Row (id=1, name=John)"
-    S-->>B: "8. 200 OK + JSON"
+    participant B as Browser
+    participant S as Server
+    B->>S: SYN
+    S-->>B: SYN-ACK
+    B->>S: ACK
+    Note over B,S: TCP is ready (30 ms)
+    B->>S: TLS hello
+    S-->>B: Certificate and keys
+    Note over B,S: Connection is private (30 ms more)
+    B->>S: GET /users/1
+    S-->>B: 200 OK
+    B->>S: GET /users/2 (same connection)
+    S-->>B: 200 OK
 ```
 
-Let's walk through steps 3 and 4 with numbers:
+Look at the last two lines. The second request goes straight through, with no new handshakes.
 
-1. **TCP three-way handshake:** Browser sends `SYN` ("Can we talk?"). Server replies `SYN-ACK` ("Yes, I hear you; can you hear me?"). Browser replies `ACK` ("Yes, let's start"). This takes **1 network round trip** (for example, 30 ms if the server is in a nearby region).
-2. **TLS handshake:** Browser verifies the server's SSL/TLS certificate (proving this really is `myapp.com` and not an attacker) and both sides agree on a shared encryption key. In TLS 1.3 this takes **1 round trip** (another ~30 ms). *(Note: HTTP/3 uses **QUIC** over UDP, combining connection and TLS setup into fewer round trips, though TCP + TLS 1.3 remains common.)*
-3. **Connection reuse (HTTP Keep-Alive):** Opening TCP + TLS costs ~60 ms on the first request. What breaks if we closed the connection after one image or API call? Every single request would pay that 60 ms tax again. So browsers and servers keep the connection open and reuse it for dozens of later requests.
+## Step 3: Inside your Spring Boot app
 
-## Inside your Spring Boot application
-
-Once decrypted, the raw HTTP request reaches your server:
+The request that reaches your server is plain text:
 
 ```http
 GET /users/1 HTTP/1.1
@@ -98,23 +126,30 @@ Host: myapp.com
 Accept: application/json
 ```
 
-In production, a **Reverse Proxy** (such as Nginx) or **Load Balancer** often terminates HTTPS first and forwards plain HTTP over a fast internal network to your Spring Boot app on port `8080`. Let's assume for now the request hits your single Spring Boot instance directly.
+Each part of Spring Boot does one job and passes the request on:
 
-Let's trace steps 5 through 8 inside the JVM:
+1. **Tomcat** receives the request. It is the web server inside your Spring Boot app. It gives each request to a **thread**, which is like a worker. By default there are up to 200.
+2. **Filters** run next. Spring Security, for example, checks whether the user is logged in.
+3. **DispatcherServlet** reads the path and picks the right controller method. It is like a receptionist.
+4. **Controller** takes the `1` from the URL and calls the service.
+5. **Service** applies your business rules, such as "is this person allowed to see this user?"
+6. **Repository** asks for the data. Hibernate turns the Java call into SQL.
+7. **HikariCP** lends a database connection. It keeps a small set of open connections, 10 by default.
+8. **MySQL** finds the row and returns it.
+9. **Jackson** turns the Java object into JSON.
 
-1. **Embedded Tomcat accepts the socket:** When you run `@SpringBootApplication`, Spring starts an embedded **Tomcat** web server inside your process. Tomcat pulls an idle thread from its worker thread pool (default max `200` threads) and parses the HTTP text. What breaks if 500 slow requests arrive at once? All 200 threads become busy, new requests wait in Tomcat's accept queue, and users experience stalled loading or timeouts.
-2. **Filter chain and `DispatcherServlet`:** Spring Security filters (if configured) check authentication/headers first. Next, `DispatcherServlet`—Spring MVC's front controller—looks up `@GetMapping("/users/{id}")` and maps `1` into `Long id`.
-3. **Controller calls Service:** Your controller delegates business rules (authorization checks, calculations, orchestration) to a `@Service` bean rather than mixing SQL logic into HTTP handling.
-4. **Repository and Hibernate query MySQL:** Your `@Service` calls `userRepository.findById(1L)`. **Hibernate** (the JPA implementation) translates that Java call into SQL, borrows a database connection from **HikariCP** (Spring Boot's connection pool, default `10` connections), and sends the query over TCP to MySQL:
-
-```sql
-SELECT u.id, u.name, u.email
-FROM users u
-WHERE u.id = 1;
+```mermaid
+flowchart TD
+    T["Tomcat receives the request"] --> F["Filters check login"]
+    F --> DS["DispatcherServlet picks the method"]
+    DS --> C["Controller"]
+    C --> S["Service"]
+    S --> R["Repository and Hibernate"]
+    R --> H["HikariCP lends a connection"]
+    H --> DB[("MySQL")]
 ```
 
-5. **MySQL reads and returns the row:** MySQL checks its memory cache (the **InnoDB Buffer Pool**). If the row is already in memory, lookup takes under 1 millisecond; if it has to read from SSD without an index, it can take tens or hundreds of milliseconds. MySQL sends the row back to HikariCP/Hibernate, which builds a `User` Java object.
-6. **Jackson converts Java to JSON:** Returning a DTO from `@RestController` triggers **Jackson**, which serializes the Java object into JSON text:
+The answer then travels back up the same path. Jackson converts it on the way out:
 
 ```json
 {
@@ -123,25 +158,34 @@ WHERE u.id = 1;
 }
 ```
 
-7. **HTTP Response travels back:** Tomcat wraps the JSON body in an HTTP `200 OK` response with `Content-Type: application/json`, encrypts it over the open TLS socket, and sends packets back to the browser, which updates the screen.
+### What breaks when too many requests arrive?
 
-```mermaid
-flowchart TD
-    R["HTTP GET /users/1"] --> F["Security Filters"]
-    F --> DS["DispatcherServlet"]
-    DS --> CTRL["Controller (validates input)"]
-    CTRL --> SVC["Service (business rules)"]
-    SVC --> POOL["HikariCP Pool (10 conns)"]
-    POOL --> DB[("MySQL InnoDB")]
-    DB --> JSON["Jackson Object -> JSON"]
-    JSON --> RES["200 OK Response"]
-```
+Suppose 500 slow requests arrive together:
 
-Suppose the whole trip takes **220 ms** (an illustrative breakdown): 0–20 ms DNS, 60 ms TCP+TLS on first visit, 15 ms Spring Boot + Jackson, and 125 ms MySQL + internal network. The biggest share sits in **database and network hops**, not Java `if` statements.
+- Tomcat has 200 workers, so 200 requests start and 300 wait.
+- Only 10 database connections exist, so just 10 of those 200 can use MySQL at once.
+- The other 190 workers stand and wait.
+
+If the wait is too long, users see a timeout. Notice that the narrowest point is the database, not Tomcat.
+
+## Where does the time go?
+
+Here is an example for a first visit. These numbers are assumptions, but the pattern is common:
+
+| Step | Time |
+| :--- | :--- |
+| DNS lookup | 20 ms |
+| TCP and TLS | 60 ms |
+| Request and reply on the network | 30 ms |
+| Spring Boot code | 10 ms |
+| MySQL query | 100 ms |
+| **Total** | **220 ms** |
+
+Your Java code took only 10 ms. Most of the time went to the network and the database. On the second request, the DNS, TCP and TLS steps are skipped, so it takes about 140 ms.
 
 ## Spring Boot connection
 
-Here is the minimal Spring Boot 3 REST endpoint participating in steps 5 through 7 of the diagram above:
+This is the controller that handles our request:
 
 ```java
 @RestController
@@ -155,22 +199,20 @@ public class UserController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<UserDto> getUser(@PathVariable Long id) {
-        UserDto user = userService.findUserDto(id);
-        return ResponseEntity.ok(user);
+    public UserDto getUser(@PathVariable Long id) {
+        return userService.findUser(id);
     }
 }
 ```
 
-Line-by-line explanation:
+What each part does:
 
-- `@RestController`: Marks this class to serialize return objects to JSON via Jackson instead of HTML views.
-- `@RequestMapping("/users")` + `@GetMapping("/{id}")`: Routes `GET /users/1` from `DispatcherServlet` to `getUser`.
-- `@PathVariable Long id`: Extracts `"1"` from the path as `1L`.
-- `userService.findUserDto(id)`: Runs business logic, reads MySQL via `UserRepository` (inside `@Transactional(readOnly = true)`), and returns a safe `UserDto`.
-- `ResponseEntity.ok(user)`: Returns HTTP `200 OK` with the JSON body.
+- `@RestController` says "turn whatever I return into JSON".
+- `@RequestMapping("/users")` and `@GetMapping("/{id}")` together match `GET /users/1`.
+- `@PathVariable Long id` takes `1` from the URL.
+- `UserDto` is a small object with only the fields we want to show. Returning the full database entity could leak private fields.
 
-In `application.properties`, Tomcat and HikariCP defaults come pre-configured by `spring-boot-starter-web` and `spring-boot-starter-data-jpa`:
+These settings control the limits we just talked about. The values shown are the defaults:
 
 ```properties
 server.port=8080
@@ -180,82 +222,88 @@ spring.datasource.hikari.maximum-pool-size=10
 
 ## Real-world example
 
-Imagine opening someone's profile page on a social media app like Instagram (illustrative flow). A single tap triggers **several** parallel web requests following this exact lifecycle:
+Think about opening a profile page on a social media app. This is an illustrative flow, not the design of any one company.
 
-1. **DNS + TCP + TLS** connects to the API domain (reused across all API calls via Keep-Alive).
-2. **`GET /users/rahul`** returns profile JSON (bio, follower count, handle) from application servers + cache/database.
-3. **`GET /users/rahul/posts?limit=12`** fetches the latest post metadata.
-4. **Profile avatar & photos** do **not** hit the Spring Boot controller at all—they travel via a **Content Delivery Network (CDN)** edge server close to the user so Spring Boot threads are not wasted streaming large image bytes.
+1. The app connects once (DNS, TCP, TLS).
+2. It asks for the profile: name, bio and follower count.
+3. It asks for the latest 12 posts, using the same connection.
+4. It loads the photos from a **CDN**, which is a group of servers that keep copies of files close to users.
+
+One tap causes many requests. The photos skip Spring Boot, so its workers stay free for real work. You will learn about CDNs in a later lesson.
 
 ## Trade-offs
 
-Right now, our system architecture is a **single Spring Boot server + one MySQL database**:
+Our system has one server and one database.
 
-- **Advantages:** Fast to build in one repository, zero distributed-system debugging, cheap hosting (one small cloud instance + one DB), and transactions are local ACID transactions inside one MySQL server.
-- **Disadvantages:** Single point of failure (if the server restarts or crashes, 100% of users see downtime), Tomcat thread pool saturates under spikes, and MySQL becomes overwhelmed when thousands of requests query the database every second.
-- **Alternative (where we are heading):** Multiple stateless Spring Boot instances behind a **Load Balancer**, a **Redis Cache** in front of **MySQL Read Replicas**, and a **CDN** for static assets.
-- **When to choose this:** Choose a single well-indexed Spring Boot + MySQL setup for MVPs, internal tools, and early products serving tens to a few hundred concurrent users—do not add five moving parts before traffic justifies them.
+| Good | Bad |
+| :--- | :--- |
+| Quick to build | If the server stops, the whole site is down |
+| Easy to debug | One server can handle only so many users |
+| Cheap to run | The database gets crowded as traffic grows |
+
+**When is this enough?** For a college project, an internal tool or a new product with few users. Start here, and add more parts only when you have a real reason.
+
+**What is the alternative?** Several servers, a cache and copies of the database. That handles more users, but it is harder to build and run.
 
 ## Confusion trap
 
-### Mistake 1: "A web request is just Controller -> Database."
-- **Wrong idea:** Only Java code and SQL queries take time or cause errors.
-- **Correct idea:** DNS failure, TLS certificate expiry, cross-continent network round trips, Tomcat thread exhaustion, HikariCP connection pool waits, and slow Jackson serialization of huge nested entities all happen outside your SQL query.
+### Mistake 1: "A request is just controller to database"
+**Wrong idea:** If something is slow, the problem must be in my Java code or my SQL.
+**Correct idea:** It can also be DNS, an expired certificate, a slow network, or requests waiting for a free worker.
 
-### Mistake 2: "Every HTTP request opens a brand-new DNS lookup and TCP handshake."
-- **Wrong idea:** Every API call pays DNS + TCP + TLS latency from zero.
-- **Correct idea:** Browsers, OS resolvers, and ISPs cache DNS records up to their TTL, and HTTP Keep-Alive reuses open TCP/TLS connections across many requests.
+### Mistake 2: "Every request repeats DNS, TCP and TLS"
+**Wrong idea:** Every API call pays the full connection cost.
+**Correct idea:** DNS answers are cached and connections are reused. Usually only the first request pays.
 
-### Mistake 3: "More Tomcat threads always means faster responses."
-- **Wrong idea:** Raising `server.tomcat.threads.max` from `200` to `2000` makes a slow endpoint 10x faster.
-- **Correct idea:** If HikariCP only holds `10` MySQL connections, 2,000 Tomcat threads just pile up waiting in memory for those 10 database connections, increasing memory use and context switching.
+### Mistake 3: "More Tomcat threads will make it faster"
+**Wrong idea:** Changing 200 threads to 2,000 makes a slow page 10 times faster.
+**Correct idea:** If only 10 database connections exist, the extra threads just join the queue.
 
 ## Interview tip
 
-**Interviewer question:** *"A user types `myapp.com/users/1` in their browser and hits Enter. What happens?"*
+**Question:** "What happens when you type a URL and press Enter?"
 
-**Strong beginner-to-mid answer structure:**
-Walk the path in strict chronological order, then name where you would look to scale:
-1. Browser checks **DNS cache** (browser -> OS -> recursive resolver) to turn `myapp.com` into an IP address.
-2. Browser opens a **TCP connection** (3-way handshake) and performs a **TLS handshake** for HTTPS.
-3. Browser sends `GET /users/1`; in production it reaches a **Load Balancer / Reverse Proxy**, then an application server (**Tomcat** + `DispatcherServlet`).
-4. Application checks auth/business logic, fetches data from **cache or database** (via connection pool), serializes to **JSON**, and sends `200 OK` back over the reused connection.
+**A strong answer:**
 
-**Common follow-up questions interviewers ask right after:**
-- *"What happens when 10,000 users click that URL at the exact same second?"* (Leads to Load Balancers, Thread Pools, Caching)
-- *"How do you find out which step in that journey is making `/users/1` slow?"* (Leads directly to our next module: Latency & Bottlenecks)
+> First, the browser finds the server's IP address using DNS, often from a cache. Then it opens a TCP connection and does a TLS handshake for security. It sends an HTTP request. On the server, Tomcat gives the request to a thread, and DispatcherServlet calls the right controller. The service gets the data from the database, and Jackson turns it into JSON. The response comes back on the same connection, which stays open for the next request.
+
+Say the steps in order. The interviewer is checking that you know the whole path, not just the Java part.
+
+**Follow-up questions:**
+
+- "What if 10,000 users do this at the same time?" Talk about waiting threads and database connections, then suggest more servers and a cache.
+- "How would you find the slow step?" Measure each step instead of guessing. That is the next lesson.
 
 ## Key takeaways
 
-1. Computers connect via numeric IP addresses, so **DNS** acts as the phone book mapping domain names like `myapp.com` to IP addresses.
-2. **DNS caching** at the browser, OS, and ISP levels prevents slow global lookups on most requests.
-3. **TCP** establishes reliable, ordered byte delivery via a 3-way handshake, and **TLS** encrypts traffic so attackers cannot eavesdrop.
-4. **HTTP Keep-Alive** reuses open TCP/TLS connections across multiple API calls instead of paying the handshake cost repeatedly.
-5. Inside Spring Boot, **Embedded Tomcat** hands requests to **`DispatcherServlet`**, which routes to `@RestController` -> `@Service` -> `@Repository` -> **Hibernate** -> **MySQL**.
-6. **HikariCP** manages a small reusable pool of MySQL connections (default `10`), while **Jackson** converts returned Java DTOs into JSON.
-7. Network hops and database disk/query work usually consume far more time than Java method execution.
-8. Every future System Design tool—caches, load balancers, queues, CDNs—improves a specific step along this journey.
+1. **DNS** turns a name like `myapp.com` into an IP address.
+2. **TCP** makes delivery reliable. **TLS** makes it private and proves who the server is.
+3. DNS answers are cached and connections are reused, so later requests are faster.
+4. Inside Spring Boot, the order is Tomcat, filters, DispatcherServlet, controller, service, repository.
+5. **HikariCP** lends database connections, and **Jackson** creates the JSON.
+6. The network and the database usually take more time than your Java code.
+7. The narrowest point limits the whole system. Here, it is the 10 database connections.
 
 ## Quick check
 
-### Why do we need DNS for `myapp.com`?
-Network routers route packets by numeric IP address (`15.197.225.128`), not domain names. DNS maps domain names to IP addresses and caches results locally for a TTL duration.
+### Why do we need DNS?
+Computers find each other by IP address, not by name. DNS turns `myapp.com` into an address such as `15.197.225.128`.
 
-### Why run TCP and TLS handshakes before HTTP?
-TCP's three-way handshake ensures reliable, ordered packet delivery, and TLS verifies the server's certificate and sets encryption keys before headers or tokens cross the network.
+### What is the difference between TCP and TLS?
+TCP makes sure data arrives completely and in order. TLS encrypts that data and proves the server is the real one.
 
-### What breaks without HTTP Keep-Alive?
-Every request would open a fresh TCP + TLS connection from scratch, repeating handshake network round trips and CPU cryptography.
+### Why is the second request usually faster than the first?
+The DNS answer is already cached and the connection is already open. The browser skips the lookup and both handshakes.
 
-### What does Embedded Tomcat do in Spring Boot?
-Tomcat listens on port `8080`, manages worker threads (`200` max by default), parses incoming HTTP bytes, and forwards requests to `DispatcherServlet`.
+### What does DispatcherServlet do?
+It looks at the path and method of the request, and calls the matching controller method.
 
-### What turns a Java object into JSON in the response?
-Your `@RestController` returns a DTO, and **Jackson** serializes it into JSON wrapped in an HTTP `200 OK` response.
+### 200 requests are running but there are only 10 database connections. What happens?
+Ten requests can use the database at once. The others wait for a free connection, and some may time out.
 
-### Why does raising Tomcat threads alone not fix a slow database?
-With HikariCP defaulting to `10` connections, extra Tomcat threads just wait in RAM for a free database connection without raising MySQL throughput.
+### Where does the JSON come from?
+The controller returns a Java object, and Jackson converts it to JSON.
 
 ## Next
 
-**Module 2: Latency and Bottlenecks** — Now that you know every step a web request takes from browser to MySQL, let's measure where the milliseconds actually go, why averages lie, and how to find the real bottleneck before guessing a fix.
+**Latency and Bottlenecks.** You now know every step of a request. Next, you will learn how to measure those steps and find the one that is slowing everything down.

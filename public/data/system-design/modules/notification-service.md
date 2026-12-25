@@ -1,303 +1,419 @@
 ## What and why
 
-In our previous case study (Pastebin), we designed a high-volume text sharing service combining metadata databases with Object Storage. Now imagine every service across our entire company—`Order Service`, `Auth Service`, `Shipping Service`, and `Marketing`—needs to send **Push Notifications (iOS/Android)**, **SMS messages**, and **Emails** to users.
+"Your code is 482913." "Your parcel has arrived." "50% off this weekend."
 
-If `Order Service` calls SMTP directly inside checkout, slow email servers stall order placement. If `Marketing` sends 2 million Black Friday newsletters down the exact same single queue as `Auth Service`'s login OTPs, customers wait 25 minutes for a 2-minute login code! And if a worker crashes right after calling Twilio SMS, retries charge you twice and annoy users with duplicate texts.
+Every app sends messages like these. At first, each service does it alone: the order service sends emails, and the login service sends text messages. Then the problems begin:
 
-A dedicated **Notification Service** solves this by centralizing templates, user preferences, priority queues, provider isolation, rate limits, and idempotent deduplication. All traffic and size numbers below are **illustrative design assumptions**, not any specific company's internal specs.
+- Five teams write the same email code five times.
+- A customer switched off advertising, but one of the five services does not know about it.
+- The email company is slow, and suddenly **checkout** is slow too.
 
-## Functional and non-functional requirements
+> **In one minute:** All services send their wishes to one notification service. It checks what the user wants to receive and puts the messages into separate queues. Workers then send them through other companies. Urgent messages get their own queue, so that advertising can never delay a login code.
+
+Think of a post office. You hand in a letter and leave. The post office decides whether it goes by plane or by van. Express letters do not wait behind a mountain of advertising.
+
+## What must it do?
 
 ### Functional requirements
-1. **Multi-channel delivery:** Send **Email**, **SMS**, and **Mobile Push** (APNs for iOS, FCM for Android).
-2. **Event-driven & API triggers:** Accept calls from internal microservices via Kafka events or `POST /api/v1/notifications`.
-3. **User preferences & quiet hours:** Respect opt-outs (users muting promotional emails while still receiving security OTPs and order receipts).
-4. **Templates & localization:** Render reusable parameterized templates (`order_shipped_en`) instead of forcing callers to format HTML/SMS strings.
-5. **Delivery status tracking:** Record queued, sent, delivered, or bounced states cleanly.
+
+1. Send messages by **email**, **SMS** and **push** (the small messages on your phone's screen).
+2. Let users choose what they want to receive.
+3. Use templates, such as "Hello {name}, your order {id} is on its way".
+4. Show the status: waiting, sent, delivered or failed.
 
 ### Non-functional requirements
-- **High availability & zero silent drops:** Critical alerts (`OTP`, `Payment Receipt`) must not get lost on worker crashes.
-- **Urgent priority isolation:** Security OTPs must arrive within `< 3 seconds` even during massive 10x marketing blasts.
-- **No duplicate alerts:** Sending the same business event twice must notify the user at most once per channel.
-- **Channel failure isolation:** An email outage must never slow down SMS or mobile push delivery.
 
-## Estimation with arithmetic
+- **Important messages must not get lost.** A receipt or a login code has to arrive.
+- **Urgent means urgent.** We want to hand over a login code within about 3 seconds, even during a big sale.
+- **No duplicates.** Nobody wants the same SMS twice.
+- **Separate problems.** If email is broken, SMS must still work.
 
-Let's size our **assumed** platform baseline:
-- **Daily notification volume:** Assume **10 million notifications per day** (`5M` Push, `3M` Email, `2M` SMS).
-  - `10,000,000 / 86,400 ≈` **116 notifications/sec** average.
-- **Peak traffic (10x burst assumption during flash sales or match kickoffs):**
-  - `116 × 10 ≈` **1,160 notifications/sec** (`~1,200/sec` peak).
-- **Storage sizing (90-day active audit retention):**
-  - Assume each notification log row + metadata takes **`1 KB`**: `10,000,000 × 1 KB =` **`10 GB/day`**.
-  - `90 days × 10 GB/day =` **`900 GB`** hot storage (and archive older logs to cheap S3 Object Storage!).
+## Estimation
+
+Assumption: 10 million messages per day. That is 5 million push messages, 3 million emails and 2 million SMS.
+
+| What | Calculation | Result |
+| :--- | :--- | :--- |
+| Average | 10 million / 100,000 seconds | **100 per second** |
+| Busiest time | 100 × 10 | **1,000 per second** |
+| Storage per day | 10 million × 1 KB | **10 GB** |
+| Storage for 90 days | 10 GB × 90 | **900 GB** |
+
+We multiply by 10 here and not by 5, because advertising is sent to many people at once.
+
+**So we need:**
+
+- A queue, because messages come in big waves.
+- Several workers, because sending is slow.
+- A plan for old data, because 900 GB is a lot for messages that nobody reads again.
+
+Now think about money. If one SMS costs ₹0.20, then 2 million per day cost **₹400,000 per day**. Sending an SMS twice by mistake is not only annoying, but also expensive.
 
 ## API design
 
-1. **Internal send request (or equivalent Kafka event):** `POST /api/v1/notifications`
+Other services can send an event through Kafka, or call us directly:
 
-```json
-// Request
-{
-  "eventId": "ord-42-shipped-email",
-  "userId": 8810,
-  "priority": "HIGH",
-  "channels": ["PUSH", "EMAIL"],
-  "templateId": "ORDER_SHIPPED",
-  "params": { "orderNumber": "ORD-42", "eta": "Tomorrow 5 PM" }
-}
+```http
+POST /api/v1/notifications
+Content-Type: application/json
 
-// Response (202 Accepted)
 {
-  "notificationId": "ntf_991827",
-  "status": "QUEUED"
+  "eventId": "order-42-shipped",
+  "userId": 7,
+  "template": "ORDER_SHIPPED",
+  "category": "ORDER",
+  "values": { "orderId": "42" }
 }
 ```
 
-2. **User preference management:** `PUT /api/v1/users/{userId}/notification-preferences` -> updates `marketingEmailEnabled`, `pushEnabled`, and `quietHoursStart/End`.
-3. **Provider webhook callback:** `POST /webhooks/providers/sendgrid` -> updates final delivery/bounce statuses asynchronously.
+```http
+HTTP/1.1 202 Accepted
+```
+
+**202** means, "I have your request, and I will take care of it." It does not mean that the message was sent.
+
+- `eventId` must be the same if the caller tries again. We use it to find duplicates.
+- The caller does **not** say "send an SMS". It says what happened, and we decide how to tell the user.
+
+Users change their choices with `PUT /api/v1/me/notification-settings`.
 
 ## Data model
 
-Three core SQL tables (or PostgreSQL/MySQL sharded by `user_id` at larger scale):
+**What the user wants:**
+
+| user_id | category | email | sms | push |
+| :--- | :--- | :--- | :--- | :--- |
+| 7 | ORDER | yes | no | yes |
+| 7 | MARKETING | no | no | no |
+
+**Every message that we send:**
 
 ```sql
 CREATE TABLE notifications (
-    id BIGINT PRIMARY KEY,
-    event_id VARCHAR(128) NOT NULL,
-    user_id BIGINT NOT NULL,
-    channel VARCHAR(16) NOT NULL,       -- PUSH, SMS, EMAIL
-    priority VARCHAR(16) NOT NULL,      -- HIGH, LOW
-    status VARCHAR(24) NOT NULL,        -- QUEUED, SENT_TO_PROVIDER, DELIVERED, FAILED
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY uk_event_channel (event_id, channel)
-);
-
-CREATE TABLE user_preferences (
-    user_id BIGINT PRIMARY KEY,
-    email_marketing BOOLEAN NOT NULL DEFAULT TRUE,
-    sms_marketing BOOLEAN NOT NULL DEFAULT TRUE,
-    push_enabled BOOLEAN NOT NULL DEFAULT TRUE,
-    quiet_start_hour TINYINT NULL,
-    quiet_end_hour TINYINT NULL
-);
-
-CREATE TABLE device_tokens (
-    id BIGINT PRIMARY KEY,
-    user_id BIGINT NOT NULL,
-    platform VARCHAR(16) NOT NULL,      -- APNS, FCM
-    push_token VARCHAR(255) NOT NULL,
-    INDEX idx_user_tokens (user_id)
+    id          BIGINT PRIMARY KEY,
+    event_id    VARCHAR(64) NOT NULL,
+    user_id     BIGINT NOT NULL,
+    channel     VARCHAR(10) NOT NULL,
+    status      VARCHAR(12) NOT NULL,
+    provider_id VARCHAR(100) NULL,
+    created_at  TIMESTAMP NOT NULL,
+    UNIQUE KEY uk_event (event_id, user_id, channel)
 );
 ```
 
-Notice `UNIQUE KEY uk_event_channel (event_id, channel)`: one `event_id` (`ord-42-shipped`) is allowed once for `EMAIL` and once for `PUSH`, yet attempting a second duplicate `EMAIL` hits the database unique constraint immediately!
+The unique rule is our protection against duplicates. The same event can exist only once for each user and channel.
+
+**The phones of a user:** a table with `user_id` and `device_token`. A token is the address of one app on one phone. A user can have several.
 
 ## Simple design
 
-Initially, callers invoke one Notification Service API directly, which reads user preferences and calls SendGrid, Twilio, or FCM synchronously:
-
 ```mermaid
 flowchart TD
-    S["Order & Auth Services"] --> API["Notification App"]
-    API --> DB[("Notifications + Prefs DB")]
-    API --> Prov["Email / SMS / Push Providers"]
+    O["Order service"] --> N["Notification service"]
+    N --> D[("MySQL")]
+    N --> E["Email company"]
+    N --> S["SMS company"]
+    N --> P["Apple and Google"]
 ```
+
+We do not send emails or SMS ourselves. Special companies do that. For push messages, we must go through **Apple** (its service is called APNs) and **Google** (FCM). There is no other normal way to a phone.
+
+For a small app, this design is fine.
 
 ## What breaks as traffic grows
 
-Four operational breakdowns hit this naive design quickly:
-
-1. **Slow provider head-of-line blocking:** SendGrid takes `3 seconds` or hangs -> worker threads stall -> `SMS` and `Push` stop going out too!
-2. **Marketing blasts starve urgent OTPs:** A `2 million` promo email campaign fills the single queue, delaying `5-minute` login OTPs by `30 minutes`!
-3. **Duplicate delivery on worker crash:** Worker calls Twilio (`SMS sent, ₹0.20 billed!`) and crashes before recording `"SENT"`; Kafka redelivers and bills/spams the user twice!
-4. **Provider rate-limit bans:** Firing `1,200 req/sec` suddenly at an SMS gateway limited to `200/sec` triggers `429 Too Many Requests` failures across all messages!
+1. **One slow company stops everything.** The email company needs 5 seconds for each call. All our threads wait for it, and nobody gets an SMS either.
+2. **Advertising blocks login codes.** The marketing team sends 2 million messages. A user who wants to log in waits behind all of them for an hour.
+3. **Duplicates.** A worker sends an SMS and crashes before it can save that. The message is handled again, and the user gets a second SMS.
+4. **Too fast for the others.** The SMS company allows 200 per second. We send 1,000, and it refuses most of them.
 
 ## Final architecture
 
-Separate **ingestion, preference validation, and deduplication** cleanly from **channel-isolated, priority-split Kafka topics and dedicated rate-limited workers**:
+```mermaid
+flowchart TD
+    A["Other services"] --> N["Notification service"]
+    N --> D[("Settings and history")]
+    N --> H["Urgent queues"]
+    N --> L["Normal queues"]
+    H --> W1["Workers for email, SMS, push"]
+    L --> W2["Workers for email, SMS, push"]
+    W1 --> C["Email, SMS and push companies"]
+    W2 --> C
+    C -.->|"Delivered?"| B["Status receiver"]
+    B --> D
+```
+
+- The **notification service** checks settings, fills in the template and chooses the queue.
+- There are **separate queues** for each channel and each level of urgency.
+- **Workers** take messages from their queue and call the companies.
+- The **status receiver** gets the news about what happened later.
+
+## Deep dive 1: separate queues
+
+This is the heart of the design. Look at a supermarket. If there is only one checkout, a person with one bottle of water waits behind ten full trolleys. So there is an express checkout.
+
+We separate in two ways.
+
+### By channel
+
+| Queue | If its company has a problem |
+| :--- | :--- |
+| Email | Emails wait. SMS and push continue |
+| SMS | SMS wait. Email and push continue |
+| Push | Push messages wait. The others continue |
+
+This is the **bulkhead** idea from the Circuit Breakers lesson.
+
+### By urgency
+
+| Level | Examples | Goal |
+| :--- | :--- | :--- |
+| Urgent | Login code, fraud warning | A few seconds |
+| Normal | Order shipped, receipt | A few minutes |
+| Low | Advertising | Hours are fine |
+
+Each level has its own queue **and its own workers**. If all levels shared the workers, they would be busy with advertising when a login code arrives.
 
 ```mermaid
 flowchart TD
-    Src["Calling Microservices"] -->|"Kafka or REST"| Core["Notification Core Service"]
-    Core --> Prefs[("Prefs & Templates (Redis + DB)")]
-    Core -->|"Priority + Channel Split"| QPush["Push Topics (High / Low)"]
-    Core --> QEmail["Email Topics (High / Low)"]
-    Core --> QSms["SMS Topics (High / Low)"]
-    QPush --> WP["Push Workers"] --> FCM["APNs / FCM"]
-    QEmail --> WE["Email Workers"] --> SES["SES / SendGrid"]
-    QSms --> WS["SMS Workers"] --> Twilio["Twilio / SMS Gateway"]
+    M["2 million ads"] --> L["Low queue"]
+    O["1 login code"] --> H["Urgent queue"]
+    L --> WL["Workers for ads: busy for an hour"]
+    H --> WH["Workers for urgent: free"]
+    WH --> S["Sent within seconds"]
 ```
 
-Notice the clean decoupling: if `SES / SendGrid` completely crashes for 1 hour, `Email Topics` safely buffer events on Kafka disk while `Push` and `SMS` continue running at 100% speed!
+### Do not go too fast
 
-## Deep dive 1: Channel isolation, priority queues, and provider rate limiting
+The SMS company allows 200 per second. So our workers together must stay below that. We already designed the tool for this: a **token bucket** in Redis, shared by all workers. If there is no coin, the worker waits a moment.
 
-Why split topics by **both channel AND priority** (`sms-high`, `sms-low`, `email-high`, `email-low`)?
+Keep some of the 200 for urgent messages. For example, advertising may use at most 150.
 
-1. **Priority lanes (`HIGH` vs `LOW`):** Dedicated worker pods (or priority-weighted polling) listen exclusively to `high` topics (`OTP`, `Fraud Alert`, `Payment Receipt`). Even if `email-low` holds `2,000,000` weekly digest jobs, `email-high` processes password resets in under `2 seconds`!
-2. **Per-channel worker isolation:** SMS workers talk only to SMS vendors with their own concurrency limits and circuit breakers, never touching Email connection pools.
-3. **Throttling outbound calls:** External SMS/Email providers enforce strict per-second quotas (`e.g., 200 SMS/sec`). Each worker group pulls messages using a **Token Bucket / Rate Limiter** matching the vendor quota—keeping external partners healthy while Kafka absorbs excess bursts cleanly!
-4. **User preferences & quiet hours:** `Notification Core` caches `user_preferences` in Redis (`< 2 ms` lookup), skips promotional `LOW` messages if opted out or during local `10 PM–8 AM` quiet hours (rescheduling or dropping promo), while **never** muting mandatory `HIGH` security alerts (`Password Reset`, `2FA OTP`).
+## Deep dive 2: no duplicates, and nothing lost
 
-```mermaid
-flowchart TD
-    In["Event arrives (e.g. OTP vs Promo)"] --> Check{"User opted in & not quiet hours?"}
-    Check -->|"Blocked promo"| Drop["Skip cleanly & audit log"]
-    Check -->|"Allowed or Mandatory HIGH"| Route{"Priority HIGH?"}
-    Route -->|"Yes"| HighQ["sms-high Topic (Fast lane workers)"]
-    Route -->|"No"| LowQ["sms-low Topic (Throttled workers)"]
-```
-
-## Deep dive 2: Deduplication and real delivery tracking
-
-How do we avoid annoying users with duplicate texts while knowing whether an email actually reached them?
+### The dangerous moment
 
 ```mermaid
 sequenceDiagram
-    participant W as SMS Worker
-    participant DB as Notifications DB
-    participant Tw as Twilio SMS API
-    participant DLT as sms-dlt Topic
-    W->>DB: 1. INSERT INTO notifications (event_id, channel)
-    alt Duplicate Key Error
-        Note over W: Already sent! Skip & ack Kafka offset
-    else New Event
-        W->>Tw: 2. Send SMS (with Idempotency / timeout)
-        alt Twilio 202 OK
-            W->>DB: 3. Update status = SENT_TO_PROVIDER
-        else Retries exhausted (3x)
-            W->>DLT: 4. Route to Dead-Letter Topic + Alert
-        end
-    end
+    participant K as Kafka
+    participant W as Worker
+    participant D as MySQL
+    participant S as SMS company
+    K->>W: Event order-42-shipped
+    W->>D: Save as SENDING
+    W->>S: Send the SMS
+    S-->>W: Accepted, my ID is abc
+    Note over W: What if it crashes here?
+    W->>D: Set to SENT, ID abc
 ```
 
-Look closely at Step 1 and Step 3:
-- Inserting `(event_id, channel)` with a `UNIQUE` key **before** calling Twilio (or locking a pending row transactionally) stops two workers from concurrently firing two identical SMS messages. Wait—what if `Twilio` fails after `INSERT`? Set initial status `PENDING`, update to `SENT_TO_PROVIDER` on `202`, and only retry `PENDING` safely while tracking `attempt_count <= 3` (passing an idempotency token if the vendor supports it!).
-- **Crucial subtlety:** When SendGrid or APNs returns `202 Accepted` in Step 2, **that ONLY means the provider queued it**—NOT that the customer actually opened or received it! Invalid email addresses bounce seconds later, and uninstalled phones reject FCM tokens. Always expose **webhook receivers** (`POST /webhooks/...`) so bounces mark bad addresses/tokens inactive and stop future wasted sends!
+If the worker crashes at the marked place, the row says `SENDING`. When the event comes again, we do not know whether the SMS was sent.
+
+There is no perfect answer, because the SMS company is outside our database. We choose for each kind of message:
+
+| Kind | If we do not know | Why |
+| :--- | :--- | :--- |
+| Login code | Send it again | A second code is better than none |
+| Advertising | Do not send it again | A missing ad hurts nobody |
+| Receipt | Ask the company, or send it again | It must arrive |
+
+Some companies accept an **idempotency key**. Then use the ID of our row, and the company itself prevents the duplicate.
+
+### "Accepted" is not "delivered"
+
+When the SMS company answers "accepted", it only means that the company has our message. The phone may be off, or the number may be wrong.
+
+Minutes later, the company calls **us** and says "delivered" or "failed". Such a call from another company is named a **webhook**.
+
+```mermaid
+stateDiagram-v2
+    [*] --> WAITING
+    WAITING --> SENDING
+    SENDING --> SENT: The company accepted it
+    SENT --> DELIVERED: Webhook says yes
+    SENT --> FAILED: Webhook says no
+    SENDING --> FAILED: Several attempts did not work
+```
+
+**Check who is calling.** Anyone could send us a false "delivered". The companies sign their calls, and we must check the signature.
+
+## What the user wants
+
+Before a message goes into a queue, we ask:
+
+1. **Is it a security message?** Send it, whatever the settings say. A user cannot switch off the warning "Your password was changed".
+2. **Does the user want this category on this channel?** If not, stop.
+3. **Is it night for this user?** Then keep normal and low messages until the morning. For this, we need the user's time zone.
+4. **Did they get many messages today?** Then leave out the advertising.
+
+In many countries, the law says that you need permission for advertising, and that people must be able to stop it easily.
 
 ## Failure handling
 
-```mermaid
-flowchart TD
-    Fail["Provider Call Fails (5xx / Timeout)"] --> Retry["Bounded Retry + Exponential Backoff (3x)"]
-    Retry -->|"Still failing?"| Switch{"Backup Provider Available?"}
-    Switch -->|"Yes (e.g. Twilio -> Vonage)"| Failover["Route via Secondary SMS Vendor"]
-    Switch -->|"No"| DLT["Dead-Letter Topic + On-Call Alert"]
-```
+| What happens | What we do |
+| :--- | :--- |
+| The SMS company is down for a moment | Try again with waiting time in between |
+| It is down for longer | A circuit breaker opens. Urgent messages go to a second company |
+| A message fails again and again | Move it to a dead-letter queue and tell a person |
+| The app was deleted from a phone | Google or Apple says that the token is no longer valid. Delete it |
+| An email address does not exist | Stop sending there. Too many bad addresses harm your good name |
+| A login code is 10 minutes old | Do not send it any more. It has expired |
 
-1. **Vendor outage failover:** For critical `HIGH` channels like login OTPs, workers pair a **Circuit Breaker** with a secondary SMS/Email provider (failover from Twilio to backup vendor when error rate > 50%).
-2. **Dead-Letter Topic (DLT):** Messages exhausting bounded backoff retries move to `notif-dlt` instead of blocking newer OTPs in the partition.
-3. **Stale device tokens:** When FCM/APNs returns `Unregistered` (user deleted the app), immediately delete or deactivate that `push_token` inside `device_tokens` so we don't keep calling dead tokens millions of times a week.
+The last one is easy to forget. After an outage, thousands of old codes may be waiting in the queue. Give each message a time after which it is useless.
+
+**Why a second SMS company?** Without login codes, nobody can log in. It costs more, but for this one kind of message it is worth it.
 
 ## How to present it in a 45-minute interview
 
-- **0–5 min:** Clarify channels (Email, SMS, Push), priority difference (OTP `< 3s` vs marketing bulk), preferences/opt-outs, and duplicate tolerance (`0`).
-- **5–10 min:** Quick math (`10M/day ≈ 116/sec`, `10x` peak `~1,200/sec`, `10 GB/day` logs).
-- **10–25 min:** Draw Core Notification Gate (Prefs + Template + Dedup) -> **Per-Channel & Per-Priority Kafka Topics** -> Rate-limited Channel Workers -> External Providers + Webhooks.
-- **25–38 min:** Deep dive into **channel + priority queue isolation** (preventing promos from stalling OTPs), **unique `event_id` deduplication**, and **async webhook delivery verification**.
-- **38–45 min:** Cover multi-provider failover (`Circuit Breaker`), Dead-Letter Topics, vendor rate limits, and pruning uninstalled `device_tokens`.
+| Time | What to do |
+| :--- | :--- |
+| 0 to 5 min | Ask: which channels? How urgent? May users choose? |
+| 5 to 10 min | Maths: 100 per second on average, 1,000 at the peak |
+| 10 to 20 min | Simple design, then show how one slow company stops it |
+| 20 to 35 min | Separate queues, and then duplicates |
+| 35 to 45 min | Second company, webhooks and user settings |
+
+**Tell the story of the login code** that waits behind 2 million ads. Everyone understands at once why we need separate queues.
 
 ## Spring Boot connection
 
-In Spring Boot, each channel runs dedicated `@KafkaListener` consumer groups isolated from one another, paired with `@RetryableTopic` for automatic retry + DLT and a DB unique key on `(event_id, channel)`:
+The worker for urgent SMS:
 
 ```java
 @Component
-public class SmsHighPriorityListener {
+public class UrgentSmsWorker {
 
-    private final NotificationRepository notifRepo;
-    private final SmsVendorRouter vendorRouter;
+    private final NotificationRepository notifications;
+    private final SmsSender sms;
 
-    public SmsHighPriorityListener(
-            NotificationRepository notifRepo,
-            SmsVendorRouter vendorRouter) {
-        this.notifRepo = notifRepo;
-        this.vendorRouter = vendorRouter;
+    public UrgentSmsWorker(NotificationRepository notifications, SmsSender sms) {
+        this.notifications = notifications;
+        this.sms = sms;
     }
 
-    @RetryableTopic(attempts = "3", backoff = @Backoff(delay = 1000, multiplier = 2.0))
-    @KafkaListener(topics = "notif-sms-high", groupId = "sms-high-workers")
-    public void handleUrgentSms(NotificationCommand cmd) {
-        // Atomic INSERT IGNORE stops two workers from ever texting the same event twice.
-        int reserved = notifRepo.insertPendingIgnore(cmd.eventId(), "SMS", cmd.userId());
-        if (reserved == 0 && notifRepo.isAlreadySent(cmd.eventId(), "SMS")) {
-            return;
+    @RetryableTopic(attempts = "3")
+    @KafkaListener(topics = "sms-urgent", groupId = "sms-urgent-workers")
+    public void send(SmsCommand command) {
+        if (command.expiresAt().isBefore(Instant.now())) {
+            return;   // Too old to be useful
         }
-        String providerMsgId = vendorRouter.sendWithFallback(cmd.phoneNumber(), cmd.renderedText());
-        notifRepo.markSentToProvider(cmd.eventId(), "SMS", providerMsgId);
+
+        // Creates the row if it is new. Returns the row in both cases
+        Notification row = notifications.findOrCreate(
+                command.eventId(), command.userId(), "SMS");
+        if (row.isAlreadySent()) {
+            return;   // A duplicate
+        }
+
+        String providerId = sms.send(command.phone(), command.text(), row.getId());
+        notifications.markSent(row.getId(), providerId);
     }
 }
 ```
 
-Line by line:
-- `topics = "notif-sms-high"` ensures urgent OTP workers never wait behind bulk marketing promos sitting in `notif-sms-low`.
-- `@RetryableTopic` moves permanently failing SMS events into `notif-sms-high-dlt` after 3 exponential-backoff tries so one malformed phone number never blocks other users.
-- `insertPendingIgnore(...)` leverages MySQL `UNIQUE KEY (event_id, channel)` to block duplicate worker processing while still letting genuine failed `PENDING` attempts retry cleanly until `markSentToProvider` succeeds.
+- The topic is `sms-urgent`. For advertising, there is another topic with another group and its own workers.
+- First we check the time, and then we check for duplicates.
+- We give `row.getId()` to the SMS company as the idempotency key, if it supports one.
+- If `sms.send` fails, the exception goes up, and Spring tries again later.
+- `findOrCreate` and `markSent` are our own methods. The first one uses the unique rule of the table.
+
+Inside `SmsSender`, we use what we learned in Stage 4:
+
+```java
+@CircuitBreaker(name = "smsMain", fallbackMethod = "useSecondCompany")
+public String send(String phone, String text, long key) {
+    return mainCompany.send(phone, text, key);
+}
+
+private String useSecondCompany(String phone, String text, long key, Throwable error) {
+    return secondCompany.send(phone, text, key);
+}
+```
+
+**Think about this:** after a **timeout**, we do not know whether the first company sent the SMS. If the second one sends it too, the user gets two. For a login code, that is fine.
 
 ## Real-world example
 
-Every large e-commerce, banking, and ride-hailing platform runs a central notification pipeline separating **transactional alerts** (`Order confirmation`, `2FA OTP`, `Driver arrived`) from **promotional campaigns** (`Weekend sale`). In an **illustrative order confirmation flow**, checkout emits a single `OrderConfirmed` event with `eventId = "ord-42-confirm"` to Kafka: the notification core loads the user's preferences and localized email/push templates, publishes one `HIGH` priority push message and one `HIGH` priority email message to separate channel topics, and updates `notifications.status` via SendGrid/APNs delivery callbacks—leaving checkout fast while keeping OTP and confirmation SLAs completely isolated from marketing blasts. The architecture above is an **illustrative design** built from standard messaging, caching, rate-limiting, and idempotency patterns rather than claiming proprietary internals of any specific vendor.
+Think of what happens when you order something online. This is an illustrative example. The order service sends **one** event, `OrderConfirmed`. The notification service turns it into:
+
+- a push message, right away,
+- an email with the receipt, a minute later,
+- no SMS, because this user has switched SMS off.
+
+The order service knows nothing about these three decisions. If the company adds WhatsApp messages next year, the order service does not change at all.
+
+For sending, companies often use services such as **Twilio** for SMS and **SendGrid** or **Amazon SES** for emails.
 
 ## Trade-offs
 
-| Decision | Chosen Approach | Alternative | Trade-off |
-| :--- | :--- | :--- | :--- |
-| Queue topology | **Separate topics per channel & priority** | One shared `notifications` queue | Prevents slow SMTP or promo blasts from blocking OTPs; adds extra Kafka topics to monitor |
-| Deduplication | **`UNIQUE(event_id, channel)` in SQL** | Redis TTL set only | Survives Redis restarts/evictions permanently; costs 1 fast indexed insert per send |
-| Provider integration | **Circuit Breaker + secondary backup vendor** | Single provider | High OTP uptime during single-vendor outages; adds multi-vendor contract & adapter complexity |
+| Decision | We chose | We gave up |
+| :--- | :--- | :--- |
+| Queues instead of direct calls | A slow company does not stop us | Messages arrive a little later |
+| Many separate queues | Urgent messages are never blocked | More things to run |
+| A second SMS company | Logins work during an outage | More money and more code |
+| Sending again when we do not know | Important messages arrive | Sometimes a duplicate |
+
+**For a small app**, one queue and one worker are enough. Add the second queue when you start sending advertising.
 
 ## Confusion trap
 
-### Mistake 1: Assuming `202 Accepted` from SendGrid/Twilio means the user read the message
-**Wrong idea:** "Once `twilioClient.send()` returns HTTP 201/202, mark status `DELIVERED`!"
-**Correct idea:** The provider only accepted your request into *its* queue! Telecom carriers, spam filters, or uninstalled mobile apps still fail delivery seconds later. Track `SENT_TO_PROVIDER` first, and update `DELIVERED` or `BOUNCED` asynchronously via provider **webhooks**.
+### Mistake 1: "The company answered 202, so the user has the message"
+**Wrong idea:** Accepted means delivered.
+**Correct idea:** It only means that the company will try. The webhook tells you what really happened.
 
-### Mistake 2: Putting promotional marketing emails and login OTPs in one FIFO queue
-**Wrong idea:** "Kafka handles `100,000` messages/sec easily, so one `notifications` topic fits all!"
-**Correct idea:** Even if Kafka ingests `2M` promo emails in 20 seconds, SMTP/provider rate limits (`200/sec`) drain them over **hours**—trapping a login OTP placed right behind them! Always separate `HIGH` vs `LOW` priority lanes.
+### Mistake 2: "One queue with priorities is enough"
+**Wrong idea:** The urgent ones just go to the front.
+**Correct idea:** Kafka has no priorities inside a topic. And even with them, the workers could all be busy with slow ads. Use separate queues and separate workers.
 
-### Mistake 3: Forgetting user preference overrides for mandatory security messages
-**Wrong idea:** "If `user_preferences.sms_marketing = false`, skip ALL SMS notifications for that user."
-**Correct idea:** Separate **marketing** preferences (`promos`, `newsletters`) from **transactional/security** messages (`2FA OTP`, `fraud alerts`, `order receipts`) so unsubscribing from ads never locks a user out of their own account!
+### Mistake 3: "Users can switch off everything"
+**Wrong idea:** The settings always win.
+**Correct idea:** Security messages, such as "Your password was changed", must be sent anyway.
 
 ## Interview tip
 
-Call out **queue isolation**, **preferences**, and **deduplication** early:
-> I separate ingestion from delivery using **per-channel and per-priority Kafka topics** (`sms-high` vs `email-low`), so slow SMTP servers or 2M promotional blasts never block 3-second OTPs. Before sending, a core service verifies **user preferences and quiet hours** (never muting mandatory security alerts) and checks a `UNIQUE(event_id, channel)` constraint to eliminate duplicate sends on retries. Workers throttle calls to respect external provider rate limits, fail over to backup vendors via circuit breakers, route poison events to Dead-Letter Topics, and track real delivery/bounces through provider **webhooks**.
+**Question:** "How do you make sure that a login code arrives quickly during a big advertising campaign?"
 
-Follow-up question to expect:
-- *"What if a user uninstalls the mobile app—how do you avoid wasting push calls?"* Explain pruning `device_tokens` immediately whenever APNs/FCM returns an unregistered token error!
+**A strong answer:**
+
+> I would use separate queues and separate workers for each level of urgency. The campaign fills the low queue, but the workers for urgent messages have nothing to do with it. The SMS company also has a limit, so I would reserve a part of it for urgent messages. If the company is down, a circuit breaker sends login codes through a second company. Each message has an expiry time, so old codes are not sent after an outage.
+
+**Follow-up questions:**
+
+- "How do you prevent duplicates?" With a unique rule on event, user and channel, and with an idempotency key for the company.
+- "How do you send 2 million ads?" Read the users in groups of 1,000, put them into the low queue and send as fast as the companies allow.
+- "How do you know that a push message was seen?" Often you do not. The app can tell you when the user taps on it.
 
 ## Key takeaways
 
-1. A dedicated **Notification Service** keeps slow external providers out of user-facing APIs like Checkout and Login.
-2. Isolate **per channel** (`Email`, `SMS`, `Push`) AND **per priority** (`HIGH` OTPs vs `LOW` marketing) using separate queues so one slow vendor or campaign never starves critical alerts.
-3. Enforce **`UNIQUE(event_id, channel)`** deduplication so worker retries never double-text or annoy customers.
-4. Apply user **preferences and quiet hours** to marketing notifications while bypassing opt-outs for mandatory security/transactional alerts.
-5. Respect external vendor rate limits with worker throttling, exponential backoff retries, **Dead-Letter Topics**, and backup provider failover.
-6. Provider `202` responses only mean *queued at vendor*—use asynchronous **webhooks** to track true `DELIVERED` / `BOUNCED` states and prune invalid `device_tokens`.
+1. **One** service should handle all notifications for all others.
+2. Callers say **what happened**. The notification service decides how to tell the user.
+3. Separate queues by **channel**, so that one slow company does not stop the rest.
+4. Separate queues and workers by **urgency**, so that ads never block login codes.
+5. A **unique rule** on event, user and channel prevents most duplicates.
+6. **Accepted** is not **delivered**. Webhooks bring the real result.
+7. Respect the user's settings, but always send security messages.
+8. Give messages an expiry time, and have a second company for login codes.
 
 ## Quick check
 
-### Why use separate queues (or topics) per channel?
-To isolate provider failures and rate limits—if an Email SMTP server stalls for 30 minutes, SMS OTPs and mobile Push notifications keep delivering cleanly at full speed.
+### Why should the order service not call the email company directly?
+If the email company were slow, checkout would be slow too. Every team would also have to write the same code.
 
-### How do you stop duplicate notifications when a worker retries?
-Require callers to supply a unique **`event_id`** and enforce a database **`UNIQUE(event_id, channel)`** constraint before calling external providers, skipping events already marked sent.
+### Why do urgent messages need their own workers, and not only their own queue?
+Shared workers could all be busy with advertising when a login code arrives.
 
-### Why separate `HIGH` and `LOW` priority topics even within the same channel?
-So millions of low-priority marketing campaigns cannot fill worker capacity and delay time-sensitive `HIGH` messages like 2FA login OTPs or fraud alerts.
+### What does 202 from an SMS company mean?
+It has accepted the message and will try to send it. It has not been delivered yet.
 
-### Does a provider HTTP `200`/`202` response guarantee the user received the notification?
-No. It only confirms the third-party provider accepted the request; actual delivery or bounces must be tracked asynchronously through provider webhooks.
+### A worker crashes right after sending an SMS. What can happen?
+The message is handled again, and the user may get a second SMS. An idempotency key can prevent this.
 
-### Should `user_preferences` opt-outs block password reset or 2FA OTP alerts?
-No. Opt-outs and quiet hours govern marketing/promotional notifications, whereas transactional and security messages stay enabled.
+### The SMS company allows 200 per second. How do several workers respect this together?
+They share a token bucket in Redis.
 
-### What should happen when FCM/APNs reports a push token is unregistered?
-Deactivate or delete that stale token in `device_tokens` immediately so future sends stop wasting network calls.
+### Should a user be able to switch off "Your password was changed"?
+No. It is a security message and protects the user.
 
 ## Next
 
-Next: **WhatsApp** — our Notification Service pushes one-way alerts reliably; now what changes when millions of users hold live **two-way** 1:1 and group chats over persistent connections with offline sync, read receipts, and end-to-end encryption?
+**WhatsApp.** We can now send messages from a system to people. Next, you will design a system in which billions of messages go from person to person, in both directions, and arrive within a second.

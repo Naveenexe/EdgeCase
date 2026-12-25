@@ -1,216 +1,273 @@
 ## What and why
 
-In our previous lesson on Unique ID Generation, we ensured millions of compact database rows (`orders`, `users`, `messages`) get fast, conflict-free keys across shards. Now imagine users on your platform upload **profile photos (`5 MB`)**, **PDF invoices (`2 MB`)**, and **product videos (`500 MB`)**.
+Users want to upload profile photos. Where should we put them?
 
-Watch what happens with the two naive places beginners put uploaded files:
+**First idea: save them on the server's disk.** It works on your laptop. But in production, we have several servers behind a load balancer:
 
-1. **Store them on the Spring Boot server's local disk (`/var/app/uploads/photo.jpg`):** This works on Day 1 with 1 server. The moment you place a Load Balancer in front of **Server 1** and **Server 2**, Rahul uploads a photo to Server 1, refreshes the page, lands on Server 2, and gets **404 Not Found** because Server 2's disk has nothing! Plus, if Server 1's disk dies, every photo vanishes forever.
-2. **Store them as `BLOB` columns inside MySQL:** Storing `500 MB` videos in MySQL balloons database size (`50 GB` metadata becomes `5 TB`), pushes hot indexes out of InnoDB's buffer-pool RAM, slows down backups from 5 minutes to 8 hours, and costs 10x–20x more per gigabyte than specialized file storage.
+1. The user uploads a photo. The request goes to server 1, which saves it on its own disk.
+2. The user refreshes the page. The request goes to server 2.
+3. Server 2 has no such file. The photo is missing.
 
-What breaks if we do not move large binary files elsewhere? Horizontal scaling breaks, database performance tanks, and backups stall.
+If server 1 is replaced, the photo is gone forever.
 
-**Object Storage** (such as **Amazon S3**, Google Cloud Storage, or self-hosted **MinIO**) fixes this by storing raw bytes durably in cheap, shared network storage while your MySQL database stores only the small **object key** and metadata. What new problem does this create? Object storage has higher per-request latency than local SSD (`20–80 ms`), cannot edit 10 bytes inside the middle of a file in place, and still wastes Spring Boot server bandwidth unless clients upload directly via **pre-signed URLs**.
+**Second idea: save them in MySQL.** Now every server can find them. But 1 million photos of 2 MB each is 2 TB. Backups become very slow, and big files push useful data out of the database's memory.
 
-## How Object Storage works: buckets, keys, and flat namespaces
+> **In one minute:** Object storage is a service made for files. You give it a file and a name, and it keeps the file safely on many disks. Your database stores only the name. The files travel directly between the user and the storage, not through your server.
 
-Think of a giant train-station luggage warehouse. Instead of stuffing bulky suitcases into the ticket desk's tiny drawer (your MySQL row), the clerk puts the suitcase in the warehouse under tag `#BAG-9941` and writes only `"#BAG-9941, Rahul, 5kg"` in the ledger.
+Think of a cloakroom at a theatre. You hand over your coat and get a small ticket. You keep the ticket in your pocket, not the coat. In our system, the database keeps the ticket.
 
-Object storage organizes data into three simple pieces:
-- **Bucket:** A top-level container with a globally or account-unique name (for example, `myshop-media-prod`), similar to a root drive or storage namespace.
-- **Object Key:** The unique string identifier inside the bucket, such as `avatars/2026/user-42-8f1c.jpg`. Look carefully: even though it has `/` slashes, object storage is a **flat key-value store**, not a real hierarchical folder filesystem—slashes are just characters in the key name!
-- **Object (Bytes + Metadata):** The immutable binary payload (`5 MB` JPEG bytes) plus small HTTP metadata headers (`Content-Type: image/jpeg`, `Cache-Control`, ETag checksum, custom metadata).
+## How it works
 
-Behind the scenes, systems like Amazon S3 automatically replicate every saved object across multiple drives and multiple availability zones inside a region—delivering **99.999999999% (eleven nines) durability** without you managing RAID arrays or disk replacements.
+The best-known object storage is **Amazon S3**. Google Cloud Storage and Azure Blob Storage are similar. There are three words to learn:
 
-## Why you should never proxy uploads through Spring Boot (Pre-signed URLs)
+| Word | Meaning | Example |
+| :--- | :--- | :--- |
+| **Bucket** | A container for files | `myshop-photos` |
+| **Key** | The full name of a file | `avatars/42/8f1c.jpg` |
+| **Object** | The file and some facts about it | The photo, its type and its size |
 
-Here is a massive performance trap! Even after picking Object Storage, beginners often let the browser upload a `20 MB` file to their Spring Boot `@PostMapping("/upload")` endpoint, which reads the stream and re-uploads it to S3.
+### There are no real folders
 
-Look at the math with small numbers: assume **500 users** click Upload on `10 MB` photos during the same few seconds while on slow 4G mobile links taking `10 seconds` each:
-- Proxying through Spring Boot ties up `500` Tomcat connections and consumes `2x` network bandwidth (`5 GB` incoming + `5 GB` outgoing through your API pods = `10 GB` wasted), starving tiny JSON requests like `/login` and `/checkout`!
+`avatars/42/8f1c.jpg` looks like a file inside two folders. It is really one long name with slashes in it. The website of the storage service shows folders only to help you.
 
-Instead, use **Pre-signed URLs** so the browser talks **straight to Object Storage** without touching Spring Boot's bytes pipeline:
+### You replace files, you do not edit them
+
+On your laptop, you can change one word in the middle of a file. In object storage, you normally upload the whole file again. This suits photos and videos, which rarely change.
+
+It would be a bad place for a database, which changes small pieces all the time.
+
+### Why is it so safe?
+
+The service keeps your data on several disks, usually in more than one building. If a disk breaks, nothing is lost. But if **you** delete a file by mistake, it is gone, unless you turned on **versioning**, which keeps old versions.
+
+## The three-part rule
+
+Almost every app with photos or videos uses this design:
+
+1. **Facts** go in the database: who uploaded it, when, and the key.
+2. **Files** go in object storage.
+3. **Users download** through a CDN.
+
+```mermaid
+flowchart TD
+    U["User"] -->|"Who owns this photo?"| A["Spring Boot"]
+    A --> D[("MySQL: the key only")]
+    U -->|"Give me the photo"| C["CDN"]
+    C -->|"Only the first time"| S["Object storage: the file"]
+```
+
+A row in the database is tiny:
+
+| id | user_id | object_key | size |
+| :--- | :--- | :--- | :--- |
+| 901 | 42 | `avatars/42/8f1c.jpg` | 1.8 MB |
+
+## Do not send files through your server
+
+The obvious way to upload is: phone → Spring Boot → S3. Let's see what this costs.
+
+Suppose 200 people upload a 5 MB photo at the same time:
+
+- `200 × 5 MB = 1 GB` comes into your server.
+- Then the same 1 GB goes out again to S3.
+- On slow phones, each upload takes 20 seconds. That keeps 200 threads busy, and 200 is Tomcat's default maximum. Nobody else can use your app.
+
+Your server is only a messenger here. It adds nothing.
+
+### Better: a permission slip
+
+The phone can upload directly to S3, if your server gives it permission. The permission is a special link that works for a few minutes. It is called a **pre-signed URL**.
+
+Think of a visitor pass. It opens one door, for a short time, and then it stops working.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client Browser
-    participant API as Spring Boot API
-    participant DB as MySQL Metadata DB
-    participant S3 as Object Storage (S3)
-    C->>API: 1. Request upload (filename, size=5MB, type=image/jpeg)
-    Note over API: Verify auth, size <= 10MB, allowed MIME type
-    API-->>C: 2. Return Pre-signed PUT URL (expires in 5 min) + objectKey
-    C->>S3: 3. HTTP PUT 5MB bytes directly to S3
-    S3-->>C: 4. 200 OK (ETag)
-    C->>API: 5. POST /photos/confirm (objectKey)
-    API->>DB: 6. Save objectKey & userId in MySQL
+    participant P as Phone
+    participant S as Spring Boot
+    participant O as Object storage
+    P->>S: May I upload a 2 MB JPEG?
+    Note over S: Check login, type and size
+    S-->>P: Yes, use this link for 5 minutes
+    P->>O: Upload the photo directly
+    O-->>P: Saved
+    P->>S: I am finished
+    S->>O: Is the file there? How big?
+    S-->>P: Your photo is ready
 ```
 
-Step by step:
-1. Client asks Spring Boot: *"May I upload a 5 MB `image/jpeg`?"* (just a tiny 100-byte JSON call).
-2. Spring Boot verifies authentication, file size limit, and allowed file extension, generates a cryptographic **Pre-signed URL** signed with S3 credentials (valid only for that exact `objectKey`, `Content-Type`, and a `5-minute` timer), and returns the URL + `objectKey`.
-3. Client uploads the `5 MB` bytes **directly to S3**. Spring Boot handles zero media bytes!
-4. Either Client notifies `/photos/confirm` (or S3 emits an upload notification event into Kafka/Lambda) so Spring Boot verifies the object exists and saves the `objectKey` row in MySQL.
+Your server handles only small messages. The heavy work happens between the phone and S3.
+
+**Why does the server check at the end?** The phone might say "finished" when it is not. Never trust the client.
+
+## Very large files
+
+Suppose someone uploads a 500 MB video. At 90%, the connection drops, and they must start again. That is frustrating.
+
+The answer is a **multipart upload**:
+
+1. Cut the file into parts, for example 50 parts of 10 MB.
+2. Upload several parts at once.
+3. If part 19 fails, send only part 19 again.
+4. Tell the storage, "All parts are there. Join them."
 
 ```mermaid
 flowchart TD
-    B["Client Browser"] -->|"Metadata / Confirm (1 KB JSON)"| App["Spring Boot Cluster"]
-    App -->|"Save objectKey + metadata"| DB[("MySQL DB")]
-    B -->|"Direct Upload (5 MB via Pre-signed PUT)"| S3[("Object Storage Bucket")]
-    S3 -->|"Cached Delivery"| CDN["CDN Edge Servers"]
-    CDN -->|"Fast 15 ms download"| Viewers["Global Viewers"]
+    A["Video: 500 MB"] --> B["50 parts of 10 MB"]
+    B --> C["Upload several parts at once"]
+    C --> D{"Did a part fail?"}
+    D -->|"Yes"| E["Send only that part again"]
+    E --> D
+    D -->|"No"| F["Join the parts"]
 ```
 
-Notice the complete read + write picture: **metadata stays in MySQL, bytes live in Object Storage, uploads bypass your API via Pre-signed URLs, and downloads fly fast through a CDN!**
+**Clean up:** if a user gives up halfway, the parts stay there, and you keep paying for them. Set a rule that deletes unfinished uploads after a few days.
 
-## Multipart uploads and private file downloads
+## Private files
 
-What happens when a user uploads a **500 MB** video over shaky train Wi-Fi? If one single HTTP PUT fails at `490 MB`, the client has to restart from `0 MB` all over again!
+Profile photos may be public. Bank statements may not.
 
-Object storage solves this with **Multipart Upload**:
-1. **Initiate:** API/client splits the `500 MB` file into **50 chunks of 10 MB each**.
-2. **Parallel parts:** The browser uploads Parts `1` through `50` in parallel (using pre-signed URLs per part). If Part `19` drops on flaky Wi-Fi, the browser retries **only Part 19** (`10 MB`), never the whole `500 MB`.
-3. **Complete:** Once all 50 ETags return, `CompleteMultipartUpload` tells S3 to stitch Parts `1..50` into one final object atomically.
+- Keep the bucket **private**, so nobody can open files directly.
+- When a user wants their statement, your server checks that it belongs to them.
+- Then it creates a pre-signed **download** link that works for one minute.
 
-```mermaid
-flowchart TD
-    File["500 MB Video File"] --> P1["Part 1 (10 MB) -> OK"]
-    File --> P2["Part 2 (10 MB) -> Fails & Retries -> OK"]
-    File --> P50["Part 50 (10 MB) -> OK"]
-    P1 --> Done["CompleteMultipartUpload (1 S3 Object)"]
-    P2 --> Done
-    P50 --> Done
-```
+**Remember:** anyone who has the link can use it until it expires. So keep the time short.
 
-And for **private files** (such as tax PDFs or medical reports that must NOT sit publicly on a CDN URL): keep the bucket 100% private (`Block Public Access`), and generate a short-lived **GET pre-signed URL** (valid for `60 seconds`) after verifying user ownership in Spring Boot!
+A public bucket with private files is one of the most common causes of data leaks. New S3 buckets block public access by default. Leave it that way.
 
 ## Spring Boot connection
 
-In Spring Boot, use the official **AWS SDK v2** (`software.amazon.awssdk:s3`), which works seamlessly with Amazon S3 as well as S3-compatible stores like MinIO, Cloudflare R2, or DigitalOcean Spaces.
-
-```xml
-<dependency>
-    <groupId>software.amazon.awssdk</groupId>
-    <artifactId>s3</artifactId>
-</dependency>
-```
-
-Generating a tightly constrained 5-minute upload URL with `S3Presigner`:
+Use the AWS library `software.amazon.awssdk:s3`:
 
 ```java
 @Service
-public class MediaPresignService {
+public class UploadService {
+
+    private static final long MAX_BYTES = 5 * 1024 * 1024;
+    private static final Map<String, String> TYPES = Map.of(
+            "image/jpeg", ".jpg",
+            "image/png", ".png");
 
     private final S3Presigner presigner;
-    private final String bucket = "myshop-media-prod";
 
-    public MediaPresignService(S3Presigner presigner) {
+    public UploadService(S3Presigner presigner) {
         this.presigner = presigner;
     }
 
-    public PresignedUploadDto createAvatarUploadUrl(long userId, String contentType, long bytes) {
-        if (!List.of("image/jpeg", "image/png", "image/webp").contains(contentType)) {
-            throw new IllegalArgumentException("Unsupported file type");
-        }
-        if (bytes <= 0 || bytes > 5 * 1024 * 1024) {
-            throw new IllegalArgumentException("Max avatar size is 5 MB");
+    public UploadLink createLink(long userId, String type, long bytes) {
+        if (!TYPES.containsKey(type) || bytes <= 0 || bytes > MAX_BYTES) {
+            throw new InvalidUploadException();
         }
 
-        String objectKey = "avatars/" + userId + "/" + UUID.randomUUID() + ".img";
-        PutObjectRequest putReq = PutObjectRequest.builder()
-            .bucket(bucket)
-            .key(objectKey)
-            .contentType(contentType)
-            .contentLength(bytes)
-            .build();
+        String key = "avatars/" + userId + "/" + UUID.randomUUID() + TYPES.get(type);
 
-        PutObjectPresignRequest presignReq = PutObjectPresignRequest.builder()
-            .signatureDuration(Duration.ofMinutes(5))
-            .putObjectRequest(putReq)
-            .build();
+        PutObjectRequest file = PutObjectRequest.builder()
+                .bucket("myshop-photos")
+                .key(key)
+                .contentType(type)
+                .contentLength(bytes)
+                .build();
 
-        PresignedPutObjectRequest signed = presigner.presignPutObject(presignReq);
-        return new PresignedUploadDto(objectKey, signed.url().toString());
+        PresignedPutObjectRequest link = presigner.presignPutObject(r -> r
+                .signatureDuration(Duration.ofMinutes(5))
+                .putObjectRequest(file));
+
+        return new UploadLink(link.url().toString(), key);
     }
 }
 ```
 
-Line by line:
-- First validate `contentType` and `bytes <= 5 MB` before signing anything so attackers cannot ask your server to sign 100 GB executable uploads!
-- Build a unique `objectKey` with a UUID so two uploads never accidentally overwrite each other while uploading concurrently.
-- Locking `.contentType(contentType)` and `.contentLength(bytes)` inside the signed `PutObjectRequest` forces S3 itself to reject any client tampering with the file type or uploading larger bytes than promised.
-- `signatureDuration(Duration.ofMinutes(5))` expires the upload link automatically after 5 minutes. (Remember to verify exact AWS SDK v2 BOM version in your project's `pom.xml`.)
+- We allow only two types and at most 5 MB.
+- **We** choose the key. Never use the file name from the user. Two users may both send `photo.jpg`, and one would replace the other.
+- The type and size are part of the signature. If the phone sends something different, S3 refuses it.
+- The link stops working after 5 minutes.
+
+You also need to create an `S3Presigner` bean with your region.
+
+**One more setting:** if a **website** uploads directly to S3, the browser asks S3 for permission first. You must allow your website in the bucket's **CORS** settings. Many people lose hours on this.
+
+**To try it on your laptop**, use **MinIO** or **LocalStack**. They behave like S3 and run in Docker.
 
 ## Real-world example
 
-**Amazon S3** is the industry standard behind user uploads, static web assets, database snapshots, and big-data lakes at massive scale. Publicly documented architectures for media-heavy platforms store thumbnails, video segments, and user uploads in object storage buckets fronted by edge CDNs while keeping only lightweight keys, permissions, and tags inside relational or NoSQL stores.
+This is an illustrative photo app:
 
-As an **illustrative design** for a learning platform where instructors upload `300 MB` lecture videos and `2 MB` PDF slides: the backend stores course metadata and `s3_key` strings in MySQL, issues `Multipart` pre-signed URLs for video uploads directly from the browser, serves public preview thumbnails via CloudFront/Cloudflare CDN, and signs `60-second` GET pre-signed URLs for paid private PDFs.
+1. The phone asks for a link and uploads the original photo directly.
+2. S3 sends a message: "A new file has arrived."
+3. A worker reads the message and makes three smaller sizes.
+4. The small versions are saved back to S3.
+5. Users see the small versions through the CDN.
+
+Notice how many earlier lessons are in here: a message queue, a CDN and unique IDs.
 
 ## Trade-offs
 
-| Aspect | Impact |
-| :--- | :--- |
-| Advantages | Practically unlimited cheap storage; 11-nines durability across zones; zero disk sync bugs across stateless app pods; integrates cleanly with CDNs |
-| Disadvantages | Higher latency (`20–80 ms`) than local SSD; objects are immutable (cannot modify 10 bytes mid-file without overwriting); orphan files accumulate if uploads abandon before DB confirmation |
-| Alternatives | Local server disk (only fine for temporary scratch files); Shared network filesystem / EFS / NFS (good when legacy apps need POSIX folders, pricier and harder to scale globally than S3); MySQL BLOBs (only tiny < 10 KB icons if transactional atomicity is strict) |
-| When to choose | Almost always use Object Storage for user images, videos, audio, PDFs, backups, exports, and logs |
+| Where | Good | Bad |
+| :--- | :--- | :--- |
+| Server's disk | Easy and fast | Other servers cannot see it. Lost with the server |
+| MySQL | One transaction for facts and file | Big, slow backups. Expensive |
+| Object storage | Almost no size limit, very safe, cheap | Slower than a local disk. Cannot edit in place |
+
+**One new problem:** the database and the storage can disagree. For example, a file was uploaded, but the user closed the app before the row was saved. Run a daily job that finds and deletes files that no row points to.
 
 ## Confusion trap
 
-### Mistake 1: Saving uploaded files on the Spring Boot server's local filesystem
-**Wrong idea:** "Writing uploads to `/opt/app/uploads/` is faster and free."
-**Correct idea:** The moment you add a second Spring Boot server behind a load balancer or redeploy a Docker container, local files vanish or live on only one node, breaking downloads with 404 errors.
+### Mistake 1: "Saving to the server's disk works fine"
+**Wrong idea:** It works on my laptop, so it works in production.
+**Correct idea:** With two servers, the other one does not have the file. New containers also start with an empty disk.
 
-### Mistake 2: Signing unrestricted pre-signed URLs or skipping server-side validation
-**Wrong idea:** "Once S3 handles uploads via pre-signed URLs, my server needs zero security checks."
-**Correct idea:** Without pinning `contentType`, `contentLength`, short expiry (`5 min`), and authenticated user prefix, malicious users can abuse signed URLs to host arbitrary huge files inside your bucket and spike your S3 bill. Also remember S3 objects are *not* automatically scanned—consider background virus/content checks on upload events.
+### Mistake 2: "The app checks the file type, so we are safe"
+**Wrong idea:** The check on the phone is enough.
+**Correct idea:** Anyone can call your API without your app. Check on the server too, and look at the real file after the upload.
 
-### Mistake 3: Calling object storage keys "folders" and trying `UPDATE` in place
-**Wrong idea:** "Renaming a folder in S3 is instant, and I can append lines onto an S3 log file like local Linux files."
-**Correct idea:** Object storage is flat (`a/b/c.txt` is just a key string): "renaming a folder" means copying and deleting every single key under that prefix, and objects cannot be edited in place—you upload a new version or use lifecycle rules to prune orphaned files.
+### Mistake 3: "I can move a folder quickly"
+**Wrong idea:** Renaming `old/` to `new/` is one small step.
+**Correct idea:** There are no real folders. In a normal bucket, each file must be copied to a new key and then deleted.
 
 ## Interview tip
 
-If asked: **"Where do you store user photos and videos, and how does uploading work at scale?"**
+**Question:** "How would you handle photo uploads for millions of users?"
 
-Deliver the golden summary right away:
-> **"Metadata in the database, bytes in object storage, delivery through a CDN."** Never store heavy media in MySQL BLOBs or on local app-server disks because local disks break horizontal scaling. For uploads, the client requests a short-lived **pre-signed URL** (and uses **multipart upload** for large videos) from Spring Boot after auth, size, and MIME validation, then uploads directly to S3 so app servers never proxy gigabytes of streams. Upon completion, Spring Boot stores the `object_key` in MySQL, serves public media through a CDN, and uses short-lived GET pre-signed URLs for private files.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"What happens if a user uploads to S3 via a pre-signed URL and closes their browser before calling `/confirm`?"* Explain **orphan cleanup**: tag or track pending keys in DB and run an S3 Lifecycle Policy (or cleanup job) deleting unconfirmed uploads after 24 hours.
+> I would keep photos in object storage such as S3, and only the key and facts in the database. The app asks my server for permission, and the server checks the user, the type and the size. Then it returns a pre-signed URL that works for a few minutes. The phone uploads directly to S3, so my servers never carry the file. After that, a worker creates smaller sizes, and users download through a CDN. Large videos use multipart upload.
+
+**Follow-up questions:**
+
+- "How do you protect private files?" Keep the bucket private, check permission and create a short download link.
+- "What about uploads that are never finished?" A lifecycle rule deletes them after a few days.
+- "Why not store files in MySQL?" Backups and memory suffer, and it costs more.
 
 ## Key takeaways
 
-1. Keep large files (`images`, `videos`, `PDFs`) out of both local server disks (breaks multi-server scaling) and MySQL BLOBs (bloats RAM and backups).
-2. Object Storage stores immutable **objects** (`bytes + metadata`) by string **key** inside **buckets** across flat namespaces with multi-zone durability.
-3. Follow the three-part rule: **metadata in DB, bytes in Object Storage, reads via CDN**.
-4. Use **Pre-signed URLs** (`S3Presigner`) so clients upload and download large payloads straight to S3 without choking Spring Boot threads or doubling network bandwidth.
-5. Always pin `contentType`, `contentLength`, and a short expiry (`1–5 minutes`) inside upload pre-signed URLs.
-6. Use **Multipart Upload** (`5–10 MB` chunks) for big files so shaky networks retry one failed chunk instead of restarting hundreds of megabytes.
-7. For confidential documents, block public bucket access and issue short-lived `60-second` GET pre-signed URLs after checking user permissions.
-8. Add lifecycle expiration rules to sweep orphaned uploads that never completed confirmation.
+1. Do not keep uploads on a server's own disk or in MySQL.
+2. **Object storage** keeps files by name, in buckets, and copies them for safety.
+3. There are no real folders, and files are replaced as a whole.
+4. Facts go in the database, files in object storage, and downloads through a CDN.
+5. A **pre-signed URL** lets the phone upload directly, for a short time.
+6. **Multipart upload** sends large files in parts, so only failed parts are repeated.
+7. Keep private buckets private, and use short download links.
+8. Choose the key yourself, and check the type and size on the server.
 
 ## Quick check
 
-### What gets stored in the database vs Object Storage?
-The database stores the lightweight `object_key` and metadata (owner ID, file size, MIME type, upload timestamp), while Object Storage stores the raw binary file bytes.
+### Two servers are running, and photos are saved on their own disks. What goes wrong?
+The other server does not have the file, so the photo is sometimes missing.
 
-### Why use pre-signed URLs instead of uploading files through Spring Boot?
-Because pre-signed URLs let clients upload and download straight to Object Storage safely for a few minutes, saving Spring Boot Tomcat threads and cutting API server network bandwidth in half.
+### What does the database store about a photo?
+Its key and some facts, such as the owner, the size and the date. Not the photo itself.
 
-### Why does saving uploads on a server's local disk break horizontal scaling?
-When a load balancer adds a second app server (or containers restart), files saved on Server 1's disk are unreachable from Server 2 and lost if Server 1 dies.
+### What is a pre-signed URL?
+A link that allows one action, such as uploading one file, for a short time.
 
-### How does Multipart Upload help with a 500 MB video upload?
-It splits the video into small chunks (such as `10 MB` parts) uploaded in parallel so if Wi-Fi drops, the client retries only the failed chunk instead of restarting all `500 MB` from zero.
+### Why not send uploads through Spring Boot?
+The server would carry every file twice, and slow uploads would keep its threads busy.
 
-### Can you edit 10 bytes inside the middle of an S3 object in place?
-No. Objects in object storage are immutable; modifying an object requires uploading a new replacement object (or version) under that key.
+### A 500 MB upload fails at part 19 of 50. What must be sent again?
+Only part 19.
 
-### How do you clean up files if a user finishes uploading to S3 but closes the tab before confirming?
-Either store a `PENDING` upload record and run a scheduled cleanup job, or upload unconfirmed files to a `temp/` prefix with an S3 Lifecycle rule that auto-deletes unmoved objects after 24 hours.
+### Why should you not use the file name that the user sends?
+Two users may send the same name, and one file would replace the other. Create a unique key instead.
 
 ## Next
 
-Next: **WebSockets, SSE and Polling** — up to now, every action from REST APIs to pre-signed URLs starts with the browser asking the server. What happens when the *server* needs to push live chat messages, notifications, or live order tracking updates straight to users in real time?
+**WebSockets, SSE and Polling.** So far, the browser always asks first. But in a chat, the server must speak first. Next, you will learn how to send news to a user the moment it happens.

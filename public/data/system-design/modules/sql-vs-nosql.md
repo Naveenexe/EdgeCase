@@ -1,213 +1,289 @@
 ## What and why
 
-After Modules 1 through 6, our architecture has grown significantly:
+In the last lesson, a CDN moved our files closer to users. Our real data still lives in one place: **MySQL**. It holds users, orders and payments, and it does that job very well.
 
-Browser -> CDN -> Active/Standby Load Balancer -> Stateless Spring Boot Servers -> Redis Cache + MySQL.
+Now the product grows. We also want to store chat messages, shopping carts and products with very different details. A phone has a screen size. A shirt has a fabric. Do they all belong in the same kind of table?
 
-So far, every feature we built stores its persistent records inside one relational database: **MySQL**. For users, orders, and payments, MySQL works wonderfully.
+> **In one minute:** SQL databases keep data in tables with strict rules, and are very good at keeping it correct. NoSQL databases drop some of those rules to gain flexibility or scale. Start with SQL. Move a feature to NoSQL only when you can say why.
 
-Now imagine your product grows and you need to store very different kinds of features:
-- Shopping carts that hold arbitrary product attributes.
-- A fast-moving activity feed receiving 50,000 sensor or message writes every second.
-- A social graph asking *"Which friends of my friends live in Bengaluru?"*
+Think of storing things at home. A filing cabinet is perfect for documents, because everything has a place. It is a terrible place for a bicycle. Neither is "better". It depends on what you want to store.
 
-Can one relational SQL table structure handle every workload well, or are there cases where forcing data into rigid rows and columns slows your system down?
+## SQL databases
 
-Think of a workshop with tools. A Swiss Army knife can cut cardboard, tighten a screw, and open a bottle—but if your job is cutting 1,000 wooden planks a day, you pick a dedicated power saw. Databases work the same way: **the right database comes from the shape of your data and how your app reads and writes it.**
+A **SQL database** stores data in tables with rows and columns. MySQL and PostgreSQL are examples. It is also called a **relational** database, because tables can be linked to each other.
 
-## How SQL works (and what ACID means)
+Its two big strengths are strict rules and transactions.
 
-A **SQL (relational) database** such as **MySQL** or **PostgreSQL** stores data in strict **tables** made of rows and columns, connected with foreign keys and `JOIN` queries.
+### Strict rules
 
-Every row in `orders` follows the exact same columns (`id`, `user_id`, `total_cents`, `status`, `created_at`). If a developer tries to insert an order with a string instead of a number, or with a `user_id` that does not exist in `users`, MySQL rejects it immediately.
+Every row in `orders` has the same columns. If someone tries to save an order for a user who does not exist, the database refuses. Bad data never gets in.
 
-Its superpower is **ACID transactions**:
+### Transactions
 
-- **A — Atomicity (all or nothing):** All queries inside a transaction succeed together, or all roll back together.
-- **C — Consistency (rules stay valid):** Database constraints (`NOT NULL`, `UNIQUE`, foreign keys, balances >= 0) are never left broken.
-- **I — Isolation (no half-baked interference):** Concurrent transactions do not step on each other and show partial uncommitted balances.
-- **D — Durability (survives crashes):** Once MySQL replies "Committed", the data is safely flushed to disk logs—even if power fails 1 second later.
+A **transaction** is a group of changes that belong together. Suppose Asha sends Ravi ₹500:
 
-Let's walk through a `₹500` bank transfer between User A (starts with `₹1,000`) and User B (starts with `₹200`):
+| Step | Asha | Ravi | Total |
+| :--- | :--- | :--- | :--- |
+| Start | 1,000 | 200 | 1,200 |
+| Take 500 from Asha | 500 | 200 | 700 |
+| Give 500 to Ravi | 500 | 700 | 1,200 |
 
-```mermaid
-sequenceDiagram
-    participant A as "Spring Boot (@Transactional)"
-    participant DB as "MySQL (ACID)"
-    A->>DB: "BEGIN TRANSACTION"
-    A->>DB: "UPDATE accounts SET bal = bal - 500 WHERE id = A"
-    A->>DB: "UPDATE accounts SET bal = bal + 500 WHERE id = B"
-    Note over A,DB: "Suppose step 2 fails due to lock or error"
-    A->>DB: "ROLLBACK"
-    DB-->>A: "A stays ₹1,000, B stays ₹200 (zero money lost)"
-```
-
-Without Atomicity, User A would lose `₹500` while User B never received it. With SQL ACID transactions, either total money stays `₹1,200` (`700 + 500`), or nothing changes (`1000 + 200`).
-
-**Where SQL struggles:** SQL shines on one machine (or one primary + read replicas). Once data grows past what one machine can store or write, splitting tables across 10 servers (**Sharding**) breaks easy cross-table `JOIN`s and slows multi-server ACID locks dramatically.
-
-## The four NoSQL database families
-
-**NoSQL ("Not Only SQL")** databases emerged to solve two problems: **massive horizontal write/storage scale across many machines**, and **flexible data shapes** without rigid migrations. Instead of one model, NoSQL has four main families:
+What if the server crashes after the second step? Without a transaction, ₹500 has vanished. With a transaction, the database cancels everything, and Asha still has ₹1,000.
 
 ```mermaid
 flowchart TD
-    Q{"Primary Data & Access Pattern?"} -->|"Strict schema + ACID + JOINs"| SQL["SQL (MySQL / PostgreSQL)"]
-    Q -->|"Fast simple lookup by key"| KV["Key-Value (Redis / DynamoDB)"]
-    Q -->|"Nested JSON / varying attributes"| DOC["Document (MongoDB)"]
-    Q -->|"Massive writes by partition + sort key"| WC["Wide-Column (Cassandra)"]
-    Q -->|"Deep many-hop connections"| GR["Graph (Neo4j)"]
+    A["Start the transaction"] --> B["Take 500 from Asha"]
+    B --> C["Give 500 to Ravi"]
+    C --> D{"Did everything work?"}
+    D -->|"Yes"| E["Commit: save both changes"]
+    D -->|"No"| F["Roll back: undo both changes"]
 ```
 
-### 1. Key-Value stores (Redis, Amazon DynamoDB)
-Stores a giant distributed hash map of `(key -> value)` pairs.
-- **Example:** `session:tok_88a -> {"userId": 42, "role": "USER"}` or `cart:user_42 -> [...]`.
-- **Advantage:** Microsecond-to-low-millisecond reads/writes by key; scales effortlessly across clusters by hashing keys.
-- **Disadvantage:** Cannot efficiently run `WHERE total > 500 AND city = 'Pune'` queries unless you build secondary keys carefully.
+### ACID
 
-### 2. Document databases (MongoDB)
-Stores data as self-contained **JSON-like documents** (`BSON`) inside collections rather than normalized rows across 5 tables.
-- **Example:** An e-commerce catalog where one document is a T-shirt (`{"size": "L", "fabric": "Cotton"}`) and the next document in the exact same collection is a Laptop (`{"ramGb": 16, "cpu": "M3"}`). No awkward 50-column sparse table with mostly `NULL`s!
-- **Advantage:** Matches nested Java objects directly; zero painful `ALTER TABLE` migrations when optional fields change; horizontal sharding built in.
-- **Disadvantage:** Cross-document joins (`$lookup`) are slow compared to SQL `JOIN`, and duplicating data inside documents (denormalization) means updating a shared field (like a brand name) touches many documents.
+The promises that a transaction makes are called **ACID**:
 
-### 3. Wide-Column stores (Apache Cassandra, ScyllaDB)
-Organizes data into partitioned rows indexed by a **Partition Key** (which node stores the data) and **Clustering Columns** (how rows are sorted on disk). You design tables **strictly around the queries you plan to run**, duplicating data across query tables if needed!
-- **Example:** Storing billions of IoT sensor events or chat messages partitioned by `(chat_room_id, message_timestamp DESC)`.
-- **Advantage:** Masterless architecture handles huge write volumes linearly by adding nodes with no single point of failure.
-- **Disadvantage:** No `JOIN`s, no ad-hoc filtering on non-key columns, and eventual consistency by default—if a new product screen needs a totally new query pattern, you often build a brand-new table and backfill it.
+| Letter | Name | In plain words |
+| :--- | :--- | :--- |
+| A | Atomicity | All of it happens, or none of it |
+| C | Consistency | The database's rules are never broken |
+| I | Isolation | People working at the same time do not disturb each other |
+| D | Durability | Once saved, it stays saved, even after a power cut |
 
-### 4. Graph databases (Neo4j)
-Stores **nodes** (people, pages, accounts) and **edges** (follows, works_at, transferred_to) as first-class physical pointers on disk.
-- **Example:** *"Find friends of friends who work at Stripe and live in Bengaluru."* In SQL, a 4-hop self-`JOIN` on a 10-million-user table explodes in memory; in Neo4j, traversing pointers follows only connected edges.
-- **Advantage:** Blazing fast for deep multi-hop relationship queries, fraud rings, and recommendation graphs.
-- **Disadvantage:** Hard to partition (split) a tightly connected graph across many machines without slow network hops between servers.
+**What is the weak side of SQL?** All writes usually go to one server. You can make that server bigger, but only up to a point. Splitting it across servers is hard, as you will see in the Sharding lesson.
 
-## Comparing SQL and NoSQL side by side
+## The four families of NoSQL
 
-Notice how real products rarely choose *only one* database across the entire company (**Polyglot Persistence**):
+**NoSQL** is a group name for databases that do not use the usual linked tables. There are four main families, and they are very different from each other.
+
+### 1. Key-value: like a locker room
+
+You have a key, and it opens one locker.
+
+- **Example:** `cart:user:42` gives you the cart of user 42.
+- **Databases:** Redis, Amazon DynamoDB.
+- **Good:** extremely fast when you know the key.
+- **Bad:** hard to ask "which carts contain a phone?"
+
+### 2. Document: like a folder of forms
+
+Each item is a document, usually in a JSON-like format. Two documents can have different fields.
+
+```json
+{ "name": "Shirt", "size": "L", "fabric": "Cotton" }
+```
+
+```json
+{ "name": "Phone", "storageGb": 256, "screenInches": 6.1 }
+```
+
+- **Databases:** MongoDB.
+- **Good:** fits data whose shape varies, and you can read a whole item at once.
+- **Bad:** joining documents together is slower and less natural than in SQL.
+
+### 3. Wide-column: like a diary for each topic
+
+Data is grouped by one key and kept in order inside that group.
+
+- **Example:** all the messages of chat room 7, sorted by time.
+- **Databases:** Apache Cassandra, ScyllaDB.
+- **Good:** handles a huge number of writes. You add servers to grow.
+- **Bad:** you must decide your questions first, and design a table for each one. A new kind of question often needs a new table.
+
+### 4. Graph: like a map of friends
+
+Data is stored as things and the links between them.
+
+- **Example:** "Find friends of my friends who like cricket."
+- **Databases:** Neo4j.
+- **Good:** very good at following many links.
+- **Bad:** a special tool. Most apps do not need it.
 
 ```mermaid
 flowchart TD
-    APP["E-Commerce Spring Boot Backend"] -->|"Orders & Payments (ACID)"| SQL[("MySQL")]
-    APP -->|"Product Specs (Flexible JSON)"| DOC[("MongoDB")]
-    APP -->|"Sessions & Hot Cache (<1ms)"| KV[("Redis")]
+    Q["What do you need?"] --> A["Find by one key, very fast"]
+    Q --> B["Items with different fields"]
+    Q --> C["A huge number of writes, by group and time"]
+    Q --> D["Follow links between things"]
+    A --> A1["Key-value"]
+    B --> B1["Document"]
+    C --> C1["Wide-column"]
+    D --> D1["Graph"]
 ```
 
-| Dimension | SQL (MySQL / PostgreSQL) | NoSQL (MongoDB / Cassandra / DynamoDB) |
-| --- | --- | --- |
-| **Schema** | Strict upfront table columns | Flexible or partition-key driven |
-| **Joins** | Fast built-in relational `JOIN`s | Avoided—data embedded/denormalized |
-| **Transactions** | Strong multi-row ACID default | Usually single-record atomic; multi-item limited/slower |
-| **Scaling path** | Vertical first + Read Replicas; sharding is manual/hard | Horizontal sharding built in across commodity nodes |
-| **Best for** | Money, inventory, bookings, relations | Catalogs, sessions, high-rate logs, feeds, graphs |
+## SQL and NoSQL side by side
+
+| | SQL | NoSQL (in general) |
+| :--- | :--- | :--- |
+| Shape of data | Fixed columns | Flexible |
+| Links between data | Easy with `JOIN` | Usually done by copying data |
+| Transactions | Strong, across many tables | Often limited, depends on the database |
+| New kinds of questions | Easy to add | May need a new design |
+| Growing to many servers | Hard | Usually built in |
+
+The words "in general" matter. MongoDB, for example, supports transactions across documents. Always check the database you are actually using.
+
+### What does "copying data" mean?
+
+In SQL, an order stores the user's ID, and you join to get the name. In many NoSQL designs, you store the user's name **inside** the order.
+
+- Reading is fast, because everything is in one place.
+- If the user changes their name, you must update many copies.
+
+You trade easier reads for harder updates.
+
+## How to choose
+
+Ask these questions in order:
+
+1. **Is it money, stock or bookings?** Choose SQL. It must be exactly right.
+2. **Do I need to search and join in many ways?** Choose SQL.
+3. **Do I always look it up by one key?** Key-value may fit.
+4. **Does every item have different fields?** A document database may fit.
+5. **Are there more writes than one server can take?** Wide-column may fit.
+
+If you are not sure, choose SQL. PostgreSQL and MySQL can also store JSON in a column, so you can have some flexibility without a second database.
+
+### You can use more than one
+
+Many systems use different databases for different features:
+
+```mermaid
+flowchart TD
+    APP["Online shop"] --> P["Orders and payments"]
+    APP --> C["Carts and logins"]
+    APP --> K["Product details"]
+    P --> M[("MySQL")]
+    C --> R[("Redis")]
+    K --> D[("MongoDB")]
+```
+
+**The cost:** each new database is one more thing to learn, monitor, back up and fix at night. There is also no single transaction across all of them.
 
 ## Spring Boot connection
 
-In Spring Boot 3, **MySQL + Spring Data JPA** remains the strongest default for core transactional features (`orders`, `payments`, `users`). Notice how `@Transactional` guarantees ACID rollback in Spring:
+Here is a money transfer that uses a real SQL transaction:
 
 ```java
 @Service
 public class TransferService {
 
-    private final AccountRepository accountRepo;
+    private final AccountRepository accounts;
 
-    public TransferService(AccountRepository accountRepo) {
-        this.accountRepo = accountRepo;
+    public TransferService(AccountRepository accounts) {
+        this.accounts = accounts;
     }
 
     @Transactional
     public void transfer(Long fromId, Long toId, BigDecimal amount) {
-        Account from = accountRepo.findByIdForUpdate(fromId).orElseThrow();
-        Account to = accountRepo.findByIdForUpdate(toId).orElseThrow();
+        Account from = accounts.findByIdForUpdate(fromId).orElseThrow();
+        Account to = accounts.findByIdForUpdate(toId).orElseThrow();
 
         if (from.getBalance().compareTo(amount) < 0) {
-            throw new InsufficientFundsException("Balance too low");
+            throw new NotEnoughMoneyException();
         }
-        from.debit(amount);
-        to.credit(amount);
-        // Any RuntimeException above rolls back BOTH debit and credit automatically
+        from.withdraw(amount);
+        to.deposit(amount);
     }
 }
 ```
 
-Line-by-line explanation:
-- `@Transactional`: Opens a MySQL transaction at method entry and issues `COMMIT` when the method returns normally—or `ROLLBACK` if any unchecked `RuntimeException` throws midway.
-- `findByIdForUpdate(...)`: Acquires a pessimistic database row lock (`SELECT ... FOR UPDATE` in JPA `@Lock(LockModeType.PESSIMISTIC_WRITE)`) so two simultaneous withdrawals cannot read the same balance and overdraft!
+- `@Transactional` starts a transaction and saves everything at the end.
+- If a `RuntimeException` is thrown, both changes are undone. `NotEnoughMoneyException` must be one of those.
+- `findByIdForUpdate` is our own repository method that locks the row, so two transfers cannot spend the same money.
+- In a real system, always lock the two accounts in the same order, such as smallest ID first. Otherwise two opposite transfers can wait for each other forever. That is called a **deadlock**.
 
-If another service handles flexible product catalogs using `spring-boot-starter-data-mongodb`, Spring provides an almost identical repository interface (`MongoRepository<ProductDoc, String>`) with `@Document(collection = "products")`.
+The lock comes from one annotation in the repository:
+
+```java
+@Lock(LockModeType.PESSIMISTIC_WRITE)
+@Query("select a from Account a where a.id = :id")
+Optional<Account> findByIdForUpdate(@Param("id") Long id);
+```
+
+For other databases, Spring offers starters such as `spring-boot-starter-data-mongodb` and `spring-boot-starter-data-redis`. The repository style feels familiar, but the way you design your data must change.
 
 ## Real-world example
 
-Think of an online store (illustrative polyglot architecture):
-- **Orders & Payments** live in **MySQL/PostgreSQL** because deducting wallet balance and creating the order row must succeed or fail together atomically.
-- **Shopping Carts & Login Sessions** live in **Redis** because they only ever look up by `userId` or `sessionId` and benefit from `< 1 ms` access and automatic TTL expiry.
-- **Product Descriptions & Custom Specs** (electronics vs clothing vs groceries) fit cleanly in a **Document store** like MongoDB without 100 nullable SQL columns.
-- **User Clickstreams / Audit Streams** at 50,000 writes/sec fit a **Wide-Column** database like Cassandra (or time-series/append store).
+This is an illustrative food delivery app:
+
+| Data | Database | Why |
+| :--- | :--- | :--- |
+| Orders and payments | MySQL | Must never be wrong |
+| Shopping cart | Redis | Found by user ID, and may expire |
+| Restaurant menus | MongoDB | Every menu looks different |
+| Location updates from riders | Cassandra | A huge number of writes |
+
+A small company could run all of this on MySQL alone, and that would be a sensible start.
 
 ## Trade-offs
 
-- **Advantages of choosing SQL by default:** Strict data integrity catches bugs early; `JOIN`s allow unforeseen future queries without rewriting tables; battle-tested ACID transactions protect revenue and user trust; massive talent pool and Spring Boot JPA tooling.
-- **Disadvantages of SQL:** Schema migrations on 100-million-row tables require care; scaling *writes* beyond one primary machine demands complex sharding later.
-- **Advantages of NoSQL (when matched to fit):** Native horizontal scaling across dozens of nodes; flexible nested payloads (`MongoDB`) or massive write throughput (`Cassandra`).
-- **Disadvantages of NoSQL:** Duplicated data across documents/tables risks drift; weak/absent ad-hoc joins; multi-record transactions cost performance or are missing.
-- **When to choose:** **Start with SQL (MySQL/PostgreSQL)** unless a specific workload clearly breaks SQL's strengths—such as extreme write throughput, ultra-flexible nested schemas, or multi-hop graph traversal.
+| Choice | You gain | You give up |
+| :--- | :--- | :--- |
+| SQL | Correct data, joins, transactions | Easy growth across many servers |
+| NoSQL | Flexible shape or huge scale | Some rules, joins and safety |
+| Both | The best fit for each feature | A simpler system |
 
 ## Confusion trap
 
-### Mistake 1: "NoSQL is always faster than SQL."
-- **Wrong idea:** Switching from MySQL to MongoDB automatically makes slow endpoints fast.
-- **Correct idea:** A properly indexed MySQL primary-key query reads in under `1 ms` from InnoDB's memory buffer pool, whereas an unindexed collection scan in MongoDB takes **seconds** just like an unindexed SQL table. Speed comes from **indexes, memory hits, and data layout**, not the NoSQL label.
+### Mistake 1: "NoSQL is faster than SQL"
+**Wrong idea:** Switch to MongoDB, and the app becomes fast.
+**Correct idea:** A SQL query with a good index often takes 1 or 2 ms. Slow SQL usually means a missing index.
 
-### Mistake 2: "Big companies throw away SQL completely."
-- **Wrong idea:** At scale, you must migrate 100% of data to Cassandra or DynamoDB.
-- **Correct idea:** Even giant platforms rely heavily on relational databases (often sharded MySQL or PostgreSQL) for financial ledgers, inventory, billing, and identity while pairing them with NoSQL for feeds, logs, and caching.
+### Mistake 2: "Big companies do not use SQL"
+**Wrong idea:** Large systems outgrow SQL.
+**Correct idea:** Many of the largest companies still use MySQL or PostgreSQL for important data, together with other databases.
 
-### Mistake 3: "I can fix messy relationships in MongoDB later with `$lookup` joins everywhere."
-- **Wrong idea:** Document stores handle normalized 8-table joins just like SQL.
-- **Correct idea:** Document stores optimize for reading a whole self-contained document in one lookup. If your data has heavy many-to-many joins and frequent updates to shared relations, SQL is cleaner and faster.
+### Mistake 3: "NoSQL means I do not have to design anything"
+**Wrong idea:** No fixed columns, so no planning.
+**Correct idea:** You need **more** planning. In many NoSQL databases, you must know your questions before you store the data.
 
 ## Interview tip
 
-**Interviewer question:** *"Would you use SQL or NoSQL for this system, and why?"*
+**Question:** "Would you use SQL or NoSQL for this system?"
 
-**Strong answer:**
-Never answer *"NoSQL because it scales"* or *"MySQL because I know JPA."* Answer strictly using **data shape, access patterns, consistency needs, and read/write ratio**:
-1. *"For **orders, payments, and user balances**, I will use **SQL (PostgreSQL/MySQL)** because we need strict schema constraints, multi-row **ACID transactions**, and relational joins."*
-2. *"For **session storage / rate limits / hot cache**, I will use **Redis (Key-Value)** for sub-millisecond key lookups and TTLs."*
-3. *"For **massive append-only chat/activity logs**, a **Wide-Column store (Cassandra)** partitions by `(room_id, timestamp)` to absorb horizontal write scale cleanly."*
+**A strong answer:**
+
+> I would look at the data and at how we read it. Orders and payments need transactions, so I would use SQL. If a feature is always looked up by one key, such as a session, I would use a key-value store. If one part has far more writes than a single server can take, such as chat messages, I would consider a wide-column database. I would start with SQL and add another database only for a clear reason, because each one adds work.
+
+The interviewer wants your **reason**, not a favourite.
+
+**Follow-up questions:**
+
+- "What does ACID mean?" Explain it with the money transfer.
+- "Can MongoDB do joins?" In a limited way, with `$lookup`. Usually you store related data together instead.
+- "What is the cost of storing copies?" Updates become harder, because every copy must change.
 
 ## Key takeaways
 
-1. Database selection depends on **data structure**, **query/access patterns**, **consistency needs**, and **write vs read scale**.
-2. **SQL** (MySQL, PostgreSQL) gives tables, `JOIN`s, foreign-key integrity, and **ACID** transactions (`Atomicity`, `Consistency`, `Isolation`, `Durability`).
-3. **Key-Value** stores (`Redis`, `DynamoDB`) give ultra-fast lookup by primary key (`sessions`, `carts`).
-4. **Document** stores (`MongoDB`) fit nested JSON records whose optional attributes vary across items (`product specs`).
-5. **Wide-Column** stores (`Cassandra`) shine at massive horizontal writes when queries are known upfront and modeled per table.
-6. **Graph** databases (`Neo4j`) shine on multi-hop social/fraud relationship traversals.
-7. **Polyglot persistence** means picking the best database per feature—for instance, MySQL for payments alongside Redis for sessions.
-8. **Start with SQL** unless access patterns clearly require NoSQL's horizontal write scale, flexible documents, or graph traversal.
+1. **SQL** uses tables with strict rules, and is great for correct, linked data.
+2. A **transaction** means all the changes happen, or none do.
+3. **ACID** stands for atomicity, consistency, isolation and durability.
+4. NoSQL has four families: **key-value, document, wide-column and graph**.
+5. NoSQL often stores copies instead of joining, so reads are easy and updates are harder.
+6. Choose by looking at your data and your questions, not by fashion.
+7. Start with SQL. Add another database only when you can explain why.
 
 ## Quick check
 
-### Why would you pick SQL over Cassandra for a money-transfer feature?
-Money transfers update two balances together and require **ACID Atomicity and Isolation**: if the credit fails or a concurrent request reads midway, SQL rolls back both operations cleanly so money is never lost or double-spent.
+### Why do we use a transaction for a money transfer?
+Two changes must happen together. If one fails, the transaction undoes the other, so no money disappears.
 
-### What drives table design in a Wide-Column database like Cassandra?
-**The exact queries your app needs to run.** Because Cassandra lacks arbitrary joins and cross-partition filtering, you design each table around a partition key and sort order tailored to one specific query—even duplicating data across multiple tables.
+### What does the A in ACID stand for?
+Atomicity. All the changes happen, or none of them do.
 
-### Give an example where a Document database (like MongoDB) fits better than a SQL table.
-An e-commerce product catalog where shirts store sizes and fabric, books store author and ISBN, and laptops store CPU, RAM, and battery specs. Storing nested, variable attributes in JSON documents avoids rigid tables filled with `NULL` columns.
+### Which NoSQL family fits a login session that you find by its ID?
+Key-value, because you always know the key and need only one item.
 
-### Is "NoSQL is always faster than SQL" true? Why or why not?
-False. Query latency depends primarily on whether data fits in RAM and whether proper **indexes** exist—not the SQL vs NoSQL label. An indexed MySQL query easily outperforms an unindexed MongoDB scan.
+### A shop sells shirts, phones and books. Which family handles their different fields well?
+Document. Each product can have its own fields. A SQL database with a JSON column can work too.
 
-### When does a Graph database like Neo4j outperform SQL?
-When queries traverse **many hops of relationships** (such as "friends of friends who liked Page X" or detecting multi-step fraud rings), because Graph engines follow stored edge pointers directly instead of joining huge tables repeatedly.
+### Is NoSQL always faster?
+No. A well-indexed SQL query is very fast. NoSQL helps with certain shapes of data or with very high scale.
 
-### What is Polyglot Persistence in System Design?
-Using multiple specialized databases inside one product—each assigned to the workload it fits best (for example: MySQL for orders and billing, Redis for sessions/cache, and Cassandra or Elasticsearch for logs/search).
+### What is the cost of using three different databases?
+More to learn, monitor and back up. You also cannot use one transaction across all of them.
 
 ## Next
 
-**Module 8: Database Indexing** — Before adding extra database servers or blaming MySQL for slow `3,000 ms` queries, let's look inside MySQL to see how B-Tree indexes turn `10,000,000`-row scans into `1 ms` lookups—and why adding too many indexes hurts writes.
+**Database Indexing.** We said that slow SQL often means a missing index. Next, you will learn what an index is, and how it can turn a 5-second query into a 5-millisecond one.

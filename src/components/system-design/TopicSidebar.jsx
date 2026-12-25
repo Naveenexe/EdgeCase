@@ -58,7 +58,7 @@ export default function TopicSidebar({
                       >
                         <Lock size={14} className="sd-module-status-icon" />
                         <span className="sd-module-title">{mod.title}</span>
-                        <span className="sd-soon-pill">Soon</span>
+                        <span className="sd-soon-pill">Coming soon</span>
                       </div>
                     );
                   }

@@ -1,284 +1,454 @@
 ## What and why
 
-In our previous case study (Notification Service), we delivered millions of **one-way** push alerts, SMS messages, and emails asynchronously. Now let's design **WhatsApp**: a real-time **two-way chat application** connecting tens of millions of mobile users in **1:1** and **group conversations**, complete with offline queuing, **`Sent` / `Delivered` / `Read` ticks**, media sharing, and **end-to-end encryption (E2EE)**.
+Asha writes "Are you coming?" and Ravi's phone buzzes a moment later. It feels like magic. But think about what can go wrong:
 
-Remember from Stage 2 (**WebSockets, SSE and Polling**) why normal REST polling fails for chat: users expect messages in `< 100 ms` when online, and when two friends connect to **two different chat servers**, messages must hop seamlessly between servers—or fall back to push notifications and offline storage if the recipient's phone is in airplane mode! All scale numbers below are **illustrative design assumptions**, not any company's internal figures.
+- Ravi's phone is switched off.
+- Asha is in a train, and her connection drops while she sends.
+- They are connected to two different servers.
+- There are 20 million other people online at the same time.
 
-## Functional and non-functional requirements
+In the last lesson, one system sent messages to many people. Now people send messages to each other, in both directions, and expect every single one to arrive.
+
+> **In one minute:** Every phone keeps an open connection to one of our servers. A message is first saved and then passed to the server that holds the other person's connection. If that person is offline, the message waits. Small ticks tell the sender how far it got.
+
+Think of a post office where every customer has an open phone line to one clerk. The clerk writes your message into a book, looks up which clerk talks to your friend, and hands it over.
+
+## What must it do?
 
 ### Functional requirements
-1. **1:1 real-time messaging:** Instant text delivery between two users while online.
-2. **Group chats:** Support small-to-medium groups (e.g., up to `256` or `1,024` members).
-3. **Offline delivery:** Store messages safely while a receiver has no signal, trigger a push wakeup, and deliver in exact order upon reconnect.
-4. **Delivery & read receipts:** Support single check (`Sent` to server), double gray check (`Delivered` to receiver's phone), and double blue check (`Read`).
-5. **Media & End-to-End Encryption:** Share photos/videos cleanly without clogging chat sockets, and ensure servers store only unreadable ciphertext.
+
+1. Send a text to one person, and see it arrive at once.
+2. Send a text to a group of up to about 1,000 people.
+3. Deliver messages later if someone is offline.
+4. Show ticks: **sent**, **delivered** and **read**.
+5. Send photos and videos.
 
 ### Non-functional requirements
-- **Low latency:** `< 100 ms` online message delivery.
-- **Zero message loss:** Once the sender sees the single `Sent` tick, the message must survive pod restarts.
-- **Per-conversation ordering:** Messages inside one chat appear in consistent order (global ordering across the whole planet is unnecessary).
-- **High availability (AP for chat UX with durable sync):** Users should always send messages smoothly even during partial network partitions.
 
-## Estimation with arithmetic
+- **Never lose a message** after the sender has seen the first tick.
+- **Fast:** well under a second if both people are online.
+- **In the right order** inside each chat.
+- **Private:** only the two people can read the text, and not even we can.
 
-Let's size our **assumed** chat platform:
-- **Daily users & messages:** Assume **50 million daily active users (DAU)** averaging **40 messages/day** each.
-  - Total daily messages = `50,000,000 × 40 =` **`2 billion messages/day`**.
-  - Average throughput = `2,000,000,000 / 86,400 ≈` **`23,148 messages/sec`** (let's round to `~23,000/sec`, peaking at `3x` evening hours ≈ **`70,000 messages/sec`**!).
-- **Open WebSocket connections:**
-  - Assume `20M` users stay connected concurrently at peak. If one tuned Chat Gateway pod holds **`50,000` active sockets**, we need `20,000,000 / 50,000 =` **`400` Chat Gateway pods** globally!
-- **Message storage:**
-  - Assume average encrypted message row = **`200 bytes`**.
-  - `2,000,000,000 × 200 B =` **`400 GB/day`** (if retained long-term, **`~146 TB/year`**—or vastly smaller if messages are deleted from central inbox servers right after receiver acknowledgment, as classic ephemeral chat delivery works!).
+Calls, stories and payments are left out. In an interview, say so. It shows that you can choose what matters.
+
+## Estimation
+
+Assumptions:
+
+- 50 million people use it per day.
+- Each sends 40 messages per day.
+- At the busiest time, 20 million are connected.
+
+| What | Calculation | Result |
+| :--- | :--- | :--- |
+| Messages per day | 50 million × 40 | **2 billion** |
+| Per second | 2 billion / 100,000 | **20,000** |
+| Busiest time | 20,000 × 3 | **60,000 per second** |
+| Storage per day | 2 billion × 200 bytes | **400 GB** |
+| Servers for connections | 20 million / 50,000 each | **400 servers** |
+
+**So we need:**
+
+- A database that can take 60,000 writes per second. One MySQL primary is not enough here.
+- Hundreds of servers that do little more than hold open connections.
+- A way to find out which of these 400 servers a person is connected to.
+
+This is the first case study in which the numbers really demand a spread-out database.
 
 ## API design
 
-Chat traffic uses a persistent **WebSocket** (`wss://chat.example/ws`) carrying compact JSON/binary frames, paired with REST APIs for auth and media uploads:
+Phones use a **WebSocket**, because both sides talk. The messages are small pieces of JSON.
 
-1. **Client sends chat message (WebSocket frame):**
+**The phone sends a message:**
 
 ```json
 {
-  "type": "send",
-  "clientMsgId": "uuid-88a1-4f9b",
-  "conversationId": "conv_42_99",
-  "ciphertext": "base64EncryptedPayload...",
-  "timestamp": 1796921640000
+  "type": "SEND",
+  "clientId": "7c1e-44",
+  "chatId": 5001,
+  "text": "Are you coming?"
 }
 ```
 
-2. **Server confirms persisted (`Sent` ✓ frame):** `{ "type": "ack", "clientMsgId": "uuid-88a1-4f9b", "serverMsgId": 9901827364 }`
-3. **Receiver sends receipt (`Delivered` / `Read`):** `{ "type": "receipt", "serverMsgId": 9901827364, "status": "DELIVERED" }`
-4. **Media pre-sign (REST):** `POST /api/v1/media/presign` -> returns S3 pre-signed URL for encrypted photo/video upload.
+**The server confirms that it was saved:**
+
+```json
+{
+  "type": "SENT",
+  "clientId": "7c1e-44",
+  "messageId": 88123
+}
+```
+
+**Later, the server reports the status:**
+
+```json
+{ "type": "STATUS", "messageId": 88123, "status": "DELIVERED" }
+```
+
+`clientId` is created by the **phone**. It is our idempotency key. If the phone sends the same message again, we recognise it.
+
+Loading old messages is a normal request:
+
+`GET /api/v1/chats/5001/messages?after=88100&limit=50`
 
 ## Data model
 
-Chat apps sustain massive write volume (`70,000 writes/sec`), fitting a **wide-column partitioned store (like Cassandra or ScyllaDB)** cleanly alongside Redis for live socket routing:
+We always ask the same question: "Give me the messages of chat 5001, in order." You know from the SQL vs NoSQL lesson which family fits: **wide-column**, such as Cassandra.
 
 ```sql
--- Wide-column Cassandra model: partitioned by conversation_id, sorted by Snowflake message_id!
 CREATE TABLE messages (
-    conversation_id TEXT,
-    message_id BIGINT,           -- Time-ordered Snowflake ID -> fast chronological range reads!
-    sender_id BIGINT,
-    ciphertext BLOB,             -- E2EE unreadable server-side
-    created_at TIMESTAMP,
-    PRIMARY KEY ((conversation_id), message_id)
-) WITH CLUSTERING ORDER BY (message_id ASC);
+    chat_id    bigint,
+    bucket     int,
+    message_id bigint,
+    sender_id  bigint,
+    body       blob,
+    PRIMARY KEY ((chat_id, bucket), message_id)
+);
 ```
 
-- **Redis Connection Registry:** `ws:user:{userId}` -> `{ "gatewayId": "chat-pod-14", "lastHeartbeat": ... }` (`TTL = 90s`, refreshed by WebSocket ping!).
-- **Groups & Profiles (Sharded MySQL/Postgres):** `groups(group_id PK)`, `group_members(group_id, user_id)` (indexed by `group_id` so fan-out workers fetch the 256 members fast!).
+This is Cassandra's language, and it looks like SQL:
+
+- `(chat_id, bucket)` decides on which server the messages are. All messages of one chat and one month are together.
+- `message_id` keeps them in order.
+- `bucket` is the month, such as 202606. Without it, a very old and busy chat would grow too large for one place.
+
+Two more pieces:
+
+- **MySQL** keeps users, chats and group members. This data is small and linked.
+- **Redis** knows who is connected where: `online:ravi` → `server-14`. The entry has a TTL of 90 seconds, and heartbeats renew it.
 
 ## Simple design
 
-On Day 1, one Spring Boot WebSocket server keeps connected users in a local `Map` and saves messages to one database:
+With one server, everything is easy, because both people are connected to it:
 
 ```mermaid
 flowchart TD
-    A["Alice"] <-->|"WebSocket"| S1["Single Chat Server"]
-    S1 --> DB[("Single DB")]
-    S1 <-->|"WebSocket"| B["Bob"]
+    A["Asha"] <-->|"WebSocket"| S["Chat server"]
+    B["Ravi"] <-->|"WebSocket"| S
+    S --> D[("Database")]
 ```
+
+The server gets the message, saves it and passes it on. For up to some thousands of people, this works.
 
 ## What breaks as traffic grows
 
-At `23,000–70,000 msgs/sec` and `20M` open WebSockets, five things fail inside the simple design:
-
-1. **Multi-server routing:** Alice lands on `Chat Pod 1`, Bob lands on `Chat Pod 14`. Pod 1 does not hold Bob's socket!
-2. **Duplicate retries:** Alice's subway signal drops right after Pod 1 saved her message, before she saw the `Sent` ✓ ack—her phone resends `"Hey!"` and Bob gets two `"Hey!"` bubbles!
-3. **Offline loss:** If Bob's phone is off and Pod 1 forgets to store before pushing, `"Hey!"` disappears!
-4. **Group blocking:** Looping synchronously over `256` members inside Alice's WebSocket thread freezes Alice's socket!
-5. **Media choking sockets:** Sending a `15 MB` video frame down a WebSocket blocks tiny `200-byte` text messages behind it!
+1. **Two servers.** Asha is on server 1 and Ravi on server 14. Server 1 has no connection to Ravi.
+2. **Lost confirmations.** The message was saved, but Asha's train enters a tunnel before she gets the tick. Her phone sends it again, and Ravi sees it twice.
+3. **People who are offline.** If we only pass messages on, they are lost.
+4. **Large groups.** One message to 1,000 people becomes 1,000 deliveries.
+5. **Large files.** A video of 15 MB on the same connection blocks all small messages behind it.
 
 ## Final architecture
 
-Combine stateless-routing **Chat WebSocket Gateways**, a **Redis Connection Registry**, **Kafka / Per-Node Routing**, **Cassandra Message Store**, **Notification Service** for offline wakeups, and **S3 + CDN** for encrypted media:
-
 ```mermaid
 flowchart TD
-    A["Sender (Alice)"] <-->|"wss://"| G1["Chat Gateway Pod 1"]
-    G1 -->|"1. Persist first!"| DB[("Cassandra (by conversation_id)")]
-    G1 -->|"2. Lookup Bob's Pod"| Reg[("Redis Socket Registry")]
-    G1 -->|"3. Forward via Bus / RPC"| Bus[("Kafka / Pod Queue")]
-    Bus --> G2["Chat Gateway Pod 14"]
-    G2 <-->|"Online: push frame"| B["Receiver (Bob)"]
-    G2 -.->|"Offline: wake phone"| Push["Notification Service (APNs/FCM)"]
+    P["Phones"] <--> LB["Load balancer"]
+    LB <--> C["Chat servers: 400"]
+    C --> R["Redis: who is where?"]
+    C --> M[("Cassandra: messages")]
+    C --> K["Kafka: group messages"]
+    K --> W["Group workers"]
+    W --> C
+    W --> N["Push to Apple and Google"]
 ```
 
-## Deep dive 1: Tracing online, offline, and Sent/Delivered/Read receipts
+- **Chat servers** hold connections. They have almost no other job.
+- **Redis** tells us which server a person is on.
+- **Cassandra** keeps the messages.
+- **Group workers** deliver group messages, so that the sender's connection is not blocked.
+- **Push** wakes up phones that are offline.
 
-Walk step by step through one message from Alice (`Pod 1`) to Bob (`Pod 14` or offline):
+## Deep dive 1: the journey of one message
+
+### Both are online
 
 ```mermaid
 sequenceDiagram
-    participant A as Alice Phone
-    participant G1 as Chat Pod 1
-    participant DB as Cassandra Store
-    participant G2 as Chat Pod 14 (or Push)
-    participant B as Bob Phone
-    A->>G1: send(clientMsgId, ciphertext)
-    G1->>DB: Persist message (dedup by clientMsgId)
-    DB-->>G1: Committed!
-    G1-->>A: ack -> Alice shows 1 gray tick (Sent)
-    alt Bob is Online on Pod 14
-        G1->>G2: Forward message via Kafka/RPC
-        G2->>B: Push message frame
-        B-->>G2: delivered_ack
-        G2->>G1: Relay receipt -> Alice shows 2 gray ticks!
-    else Bob is Offline
-        G1->>G2: Trigger APNs/FCM silent/alert Push
-        Note over B: When Bob reconnects, syncs missed IDs from DB!
-    end
+    participant A as Asha
+    participant S1 as Server 1
+    participant D as Cassandra
+    participant S2 as Server 14
+    participant R as Ravi
+    A->>S1: Are you coming?
+    S1->>D: Save it
+    D-->>S1: Saved
+    S1-->>A: One tick (sent)
+    Note over S1: Redis: Ravi is on server 14
+    S1->>S2: Message for Ravi
+    S2->>R: Are you coming?
+    R-->>S2: I have it
+    S2-->>S1: Delivered
+    S1-->>A: Two ticks
 ```
 
-Notice the strict ordering: **ALWAYS persist to Cassandra (Step 2) BEFORE sending `Sent` ✓ to Alice!** If Alice sees one gray tick, her message is safely on disk even if Bob stays offline for 3 days or Pod 1 crashes 1 ms later!
+**The order matters.** We save first, and only then do we send the first tick. The tick is a promise: "We have your message, and it will not get lost." If we sent the tick first and then crashed, we would break our promise.
 
-What about **duplication**? Notice Alice's app generates a UUID **`clientMsgId`** *once* when she taps Send. If Wi-Fi drops before `ack` returns, Alice's phone retries with the **exact same `clientMsgId`**—the server checks a short-TTL dedup set or `(conversation_id, client_msg_id)` so Bob never receives duplicate messages!
+### What do the ticks mean?
 
-## Deep dive 2: Per-conversation ordering, group chat fan-out, and E2EE
+| Tick | Meaning | Who reports it? |
+| :--- | :--- | :--- |
+| One | The server has saved it | The server |
+| Two | Ravi's **phone** has it | Ravi's phone |
+| Two, in blue | Ravi has **opened** the chat | Ravi's phone |
 
-1. **Ordering without global clocks:** Two people in Mumbai and New York cannot rely on phone wall clocks (`clock skew`!). Instead, assign a **Snowflake `message_id`** at the server side (or per-conversation sequence counter) partitioned by **`conversation_id`**. All readers display messages sorted cleanly by `message_id` inside that single conversation!
-2. **Group chat fan-out (max ~256–1,024 members):** When Alice posts to Group `#99` (`200` members), `Chat Pod 1` saves ONE copy of the message under `conversation_id = group_99` (or per-inbox queues for pure delete-after-delivery), then drops ONE event onto a **Kafka `group-fanout` topic**! Group workers fetch the 200 member IDs, check `Redis Registry` in one pipeline (`MGET`), push live frames to online members' gateways, and trigger Push wakeups for offline members! Notice why WhatsApp caps group sizes around hundreds/low-thousands instead of 50 million followers (unlike Instagram!): group chat fan-out stays completely manageable!
-3. **End-to-End Encryption (E2EE) + Media:** Alice's phone encrypts `"Meet at 6?"` locally using Bob's public Signal session key—the Spring Boot server **never** sees plaintext, only storing and forwarding ciphertext! For a `10 MB` video, Alice's phone generates a random symmetric AES key locally, encrypts the video, uploads the encrypted blob straight to **S3 via a Pre-signed URL**, and sends the small `S3 URL + AES key` inside her tiny E2EE chat message!
+### Ravi is offline
+
+1. The message is saved, and Asha sees one tick.
+2. Redis has no entry for Ravi.
+3. We ask Apple or Google to show, "You have new messages".
+4. In the evening, Ravi opens the app. It says, "The last message I have is 88100."
+5. The server sends everything after that number.
+6. Ravi's phone confirms, and Asha sees two ticks.
+
+Step 4 is called **catching up**. The app does it after **every** new connection. So even if a message got lost on the way, it is found again here.
+
+**This makes the whole design much easier.** Passing a message on quickly is only an attempt. If it fails, nothing is lost, because catching up repairs it.
+
+### Asha's phone sends the message twice
+
+Her phone did not get the tick, so it sends the message again with the same `clientId`. The server remembers for some time which `clientId` belongs to which message. It finds the old message and sends the tick once more. Ravi sees one message.
+
+The phone also protects itself: if a message with a known ID arrives, it is ignored.
+
+## Deep dive 2: order and groups
+
+### In which order?
+
+You might want to sort by the time on the phones. But phone clocks are often wrong. A phone that is 5 minutes slow would put answers before their questions.
+
+So the **server** gives the order. We only need the order **inside one chat**. Nobody cares whether Asha's message came before the message of a stranger in Brazil. This freedom is what lets us split the work.
+
+For the numbers, we can use Snowflake IDs, which grow with time. If two servers create IDs at almost the same moment, their order can differ slightly from the real one. For a chat, that is fine. What matters is that both people see the **same** order.
+
+If you need it exactly right, let one server handle all messages of a chat, chosen by the chat's ID.
+
+### Messages to a group
+
+Asha writes to a group with 200 people. **We save the message only once**, because everybody reads the same chat.
+
+Then a worker does the rest:
 
 ```mermaid
 flowchart TD
-    Alice["Alice App"] -->|"1. Encrypt video locally + PUT via Pre-signed URL"| S3[("S3 + CDN (Encrypted Media)")]
-    Alice -->|"2. Send S3 URL + AES Key inside E2EE text"| Chat["Chat Gateways + Cassandra"]
-    Chat --> Bob["Bob App"] -->|"3. Fetch & decrypt media locally"| S3
+    A["Save the message once"] --> B["Kafka: message 88200 for group 99"]
+    B --> C["Worker reads the 200 members"]
+    C --> D{"Who is online?"}
+    D -->|"120 are"| E["Send it to their servers"]
+    D -->|"80 are not"| F["Send a push message"]
 ```
+
+Asha gets her first tick right after step 1. She does not wait for 200 deliveries.
+
+**Why is there a limit on the size of a group?** A message to 1,000 people means up to 1,000 deliveries and 1,000 confirmations. With 10 active writers, this grows quickly. For a channel with a million followers, you need another design. The next lesson shows it.
+
+## Photos and privacy
+
+### Photos
+
+A photo does not travel through the chat connection:
+
+1. The phone uploads the photo to object storage, with a pre-signed URL.
+2. It sends a normal small message with the link.
+3. The other phone downloads the photo.
+
+```mermaid
+flowchart TD
+    A["Asha's phone"] -->|"1. Large file"| S["Object storage"]
+    A -->|"2. Small message with the link"| C["Chat servers"]
+    C --> B["Ravi's phone"]
+    S -->|"3. Download"| B
+```
+
+The chat stays fast, even while a video of 100 MB is uploading.
+
+### End-to-end encryption
+
+The message is locked on Asha's phone and unlocked on Ravi's. Our servers see only strange characters. Even if someone steals our database, they cannot read the texts.
+
+Think of a box with a special lock. Ravi gave everyone open locks, but only he has the key. Asha puts her letter into the box and snaps the lock shut. After that, not even she can open it.
+
+**What does this change for us?**
+
+- We cannot search in messages on the server. The phone must do it.
+- We cannot check them for spam by reading them.
+- The push message can only say "New message", or the phone must unlock the text itself.
+
+For real encryption, never invent your own method. Use a well-known one, such as the **Signal protocol**.
 
 ## Failure handling
 
-```mermaid
-flowchart TD
-    Fail["Gateway Pod 14 Crashes (50,000 open sockets)"] --> Jitter["Clients back off with random jitter (1-15s)"]
-    Jitter --> Reconnect["Reconnect to healthy Chat Pods & update Redis Registry"]
-    Reconnect --> Sync["Send lastReceivedMsgId -> Pull missed messages from Cassandra"]
-```
+| What happens | What we do |
+| :--- | :--- |
+| A chat server crashes | 50,000 phones reconnect to others. They wait a random time first, and then catch up |
+| Redis has an old entry | Server 14 answers, "Ravi is not here". Treat him as offline |
+| Redis is down | Messages are still saved. Phones ask for news themselves for a while |
+| A Cassandra server fails | Each message is stored three times. The others continue |
+| Apple or Google push fails | Nothing is lost. The message arrives when the app is opened |
 
-1. **Pod crash reconnect storm:** Remember from **WebSockets**—dropping `50,000` connections at once causes a thundering herd unless mobile clients reconnect with **exponential backoff + random jitter** (`1s–15s`).
-2. **Reconnect catch-up sync:** Every reconnect frame carries `lastAckedServerMsgId` per conversation (or global cursor); the gateway queries Cassandra (`WHERE message_id > lastAcked`) and catches up any messages sent during the 10-second disconnect!
-3. **Presence (`Online` / `Last Seen`) storms:** Broadcasting *"Alice is online"* to 500 contacts every time Alice opens the app for 5 seconds wastes massive traffic! Keep `lastSeen` timestamp in Redis, update passively via 30s heartbeats, and fetch/subscribe **only** for the 1 chat screen Bob currently has open!
+### "Online" and "last seen"
+
+This looks harmless, but it is not. If Asha has 500 contacts, and we tell all of them each time she opens the app, then one tap causes 500 messages. With millions of users, this is more traffic than the chats themselves.
+
+**The fix:** tell only the people who are looking at a chat with Asha right now.
 
 ## How to present it in a 45-minute interview
 
-- **0–5 min:** Scope 1:1 chat, group size (~250), offline support, `Sent/Delivered/Read`, media, E2EE, and `< 100 ms` delivery.
-- **5–10 min:** Quick math (`50M DAU × 40 = 2B msgs/day ≈ 23k/sec` avg, `70k/sec` peak, `400` WebSocket pods at `50k` sockets each).
-- **10–25 min:** Draw Gateway WebSocket Pods <-> Redis Socket Registry <-> Kafka/Pod Bus <-> Cassandra (`conversation_id, message_id`) + Notification Push + S3/CDN media.
-- **25–38 min:** Trace **online + offline 1:1 flow** (`persist BEFORE Sent ack`, `clientMsgId` idempotency, receipts) and **Group async fan-out + E2EE S3 media**.
-- **38–45 min:** Discuss reconnect jitter, missed-message sync on reconnect, presence optimization, and wide-column partitioning hot-spot risks.
+| Time | What to do |
+| :--- | :--- |
+| 0 to 5 min | Agree: single chats, groups, ticks, offline. No calls |
+| 5 to 10 min | Maths: 60,000 per second, 400 servers for connections |
+| 10 to 20 min | WebSocket, the messages table and one server |
+| 20 to 35 min | Two servers, then the journey online and offline |
+| 35 to 45 min | Groups, photos, encryption and failures |
+
+**The most important sentence:** "I save the message before I confirm it."
 
 ## Spring Boot connection
 
-In Spring Boot, WebSocket gateways pair `TextWebSocketHandler` with Redis `StringRedisTemplate` (tracking user -> pod mapping) and `KafkaTemplate` routing messages across pods:
+This is the heart of a chat server, made shorter for learning:
 
 ```java
 @Component
-public class ChatWebSocketHandler extends TextWebSocketHandler {
+public class ChatHandler extends TextWebSocketHandler {
 
-    private final Map<Long, WebSocketSession> localSessions = new ConcurrentHashMap<>();
-    private final StringRedisTemplate redis;
-    private final MessageStoreService messageStore;
-    private final KafkaTemplate<String, ChatRelayEvent> kafka;
-    private final String podId = System.getenv().getOrDefault("HOSTNAME", "chat-pod-1");
+    private final Map<Long, WebSocketSession> connections = new ConcurrentHashMap<>();
+    private final MessageStore store;
+    private final OnlineUsers online;       // our class around Redis
+    private final Deliverer deliverer;      // passes messages to other servers
+    private final ObjectMapper json;
 
-    public ChatWebSocketHandler(
-            StringRedisTemplate redis,
-            MessageStoreService messageStore,
-            KafkaTemplate<String, ChatRelayEvent> kafka) {
-        this.redis = redis;
-        this.messageStore = messageStore;
-        this.kafka = kafka;
+    public ChatHandler(MessageStore store, OnlineUsers online,
+                       Deliverer deliverer, ObjectMapper json) {
+        this.store = store;
+        this.online = online;
+        this.deliverer = deliverer;
+        this.json = json;
     }
 
     @Override
-    protected void handleTextMessage(WebSocketSession session, TextMessage raw) throws Exception {
-        SendFrame frame = JsonCodec.decode(raw.getPayload());
-        // 1. Persist safely to Cassandra FIRST (idempotent by clientMsgId) BEFORE acknowledging!
-        long serverMsgId = messageStore.saveOnce(frame.conversationId(), frame.clientMsgId(), frame.ciphertext());
-        session.sendMessage(new TextMessage("{\"type\":\"ack\",\"serverMsgId\":" + serverMsgId + "}"));
+    public void afterConnectionEstablished(WebSocketSession session) {
+        long userId = userId(session);
+        connections.put(userId,
+                new ConcurrentWebSocketSessionDecorator(session, 5_000, 64 * 1024));
+        online.connected(userId);
+    }
 
-        // 2. Lookup receiver's live gateway pod in Redis (or trigger Push if absent).
-        String targetPod = redis.opsForValue().get("ws:user:" + frame.recipientId());
-        if (targetPod != null) {
-            kafka.send("chat-pod-" + targetPod, frame.conversationId(), new ChatRelayEvent(frame, serverMsgId));
-        } else {
-            kafka.send("notif-push-high", String.valueOf(frame.recipientId()), toPushEvent(frame));
-        }
+    @Override
+    protected void handleTextMessage(WebSocketSession session, TextMessage raw)
+            throws Exception {
+        SendMessage message = json.readValue(raw.getPayload(), SendMessage.class);
+        long senderId = userId(session);
+
+        // 1. Save. The same clientId always gives the same message
+        SavedMessage saved = store.saveOnce(senderId, message);
+
+        // 2. Now we may promise that it is safe
+        String tick = json.writeValueAsString(
+                new SentTick(message.clientId(), saved.messageId()));
+        connections.get(senderId).sendMessage(new TextMessage(tick));
+
+        // 3. Try to deliver it. If this fails, catching up repairs it
+        deliverer.deliver(saved);
+    }
+
+    @Override
+    public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
+        connections.remove(userId(session));
+        online.disconnected(userId(session));
+    }
+
+    private long userId(WebSocketSession session) {
+        return Long.parseLong(session.getPrincipal().getName());
     }
 }
 ```
 
-Line by line:
-- `messageStore.saveOnce(...)` saves the ciphertext (deduplicated by `clientMsgId`) **before** sending the single-tick `ack` back to the sender's phone.
-- `redis.opsForValue().get("ws:user:" + recipientId)` finds which pod holds Bob's open WebSocket (`chat-pod-14`), publishing directly to that pod's Kafka relay topic (or direct gRPC stream)—and if Bob is absent (`null`), triggers an urgent offline Push notification via Stage 5's Notification Service!
+- `connections` holds only the connections of **this** server.
+- `ConcurrentWebSocketSessionDecorator` is needed because two threads must not write to the same connection at once.
+- The user comes from the login, and never from the message. Otherwise people could write in someone else's name.
+- `saveOnce` must also check that the sender belongs to this chat.
+
+This version allows one connection for each user. A real app also supports a phone and a laptop at the same time.
 
 ## Real-world example
 
-**WhatsApp** publicly documents using **End-to-End Encryption** (the Signal protocol) so servers route ciphertext without reading messages, and queuing undelivered messages briefly until recipients reconnect. The gateway + Redis registry + Cassandra/wide-column + S3 media design above is an **illustrative design** built from standard real-time distributed primitives rather than claiming exact proprietary server code.
+**WhatsApp** says publicly that it uses end-to-end encryption based on the Signal protocol. It has also talked publicly about its use of **Erlang**, a language made for telephone systems, and about holding a very large number of connections on each server.
+
+Our design is an illustration with standard parts, and not a description of WhatsApp's servers. For example, a private chat app can delete messages from the server after they have been delivered, and keep them only on the phones. Then it needs much less storage than we calculated.
 
 ## Trade-offs
 
-| Decision | Chosen Approach | Alternative | Trade-off |
-| :--- | :--- | :--- | :--- |
-| Message database | **Cassandra / ScyllaDB (by `conversation_id`)** | Sharded MySQL | Wide-column scales `70k+ writes/sec` and range scans effortlessly; limits ad-hoc cross-chat joins |
-| Pod-to-pod relay | **Per-pod Kafka / gRPC stream via Redis Registry** | Global Redis Pub/Sub broadcast | Targeting only the recipient's gateway pod avoids spamming all `400` pods with every message |
-| Media transport | **Client encrypts -> S3 Pre-signed URL -> send key in chat** | Base64 inside WebSocket frames | Keeps WebSocket text pipes fast and small; adds an extra S3 upload step before sending media |
+| Decision | We chose | We gave up |
+| :--- | :--- | :--- |
+| WebSocket | Fast in both directions | Servers that hold connections, more work |
+| Save before the tick | No lost messages | A few milliseconds |
+| Cassandra | Many writes, easy to grow | No joins, few kinds of questions |
+| Order only inside a chat | We can split the work | No order between chats, which nobody needs |
+| End-to-end encryption | Real privacy | No search on the server |
+
+**For a small app**, use one server, MySQL and WebSockets. This will serve thousands of users.
 
 ## Confusion trap
 
-### Mistake 1: Trying to sort ALL messages globally across all users
-**Wrong idea:** "Assign one global atomic counter across all 50 million users so every message in the database is globally ordered."
-**Correct idea:** Users only care about message order **within each single conversation**! Ordering by `(conversation_id, server_message_id)` scales cleanly across shards without any single global bottleneck.
+### Mistake 1: "Confirm first, save later"
+**Wrong idea:** The tick appears faster.
+**Correct idea:** If the server crashes in between, the user believes that the message is safe, but it is gone.
 
-### Mistake 2: Sending `Sent ✓` back before saving the message to disk
-**Wrong idea:** "Forward Alice's frame to Kafka first and immediately reply `Sent ✓` for low latency."
-**Correct idea:** If the pod crashes 1 ms before persistence while Bob is offline, Alice thinks her message was sent (`✓`), yet it vanished forever! Always **persist first, ack second**.
+### Mistake 2: "Send each message to all 400 servers"
+**Wrong idea:** One of them will have Ravi.
+**Correct idea:** 60,000 messages × 400 servers would be 24 million per second. Look up the right server in Redis first.
 
-### Mistake 3: Broadcasting every chat message across all 400 WebSocket pods via Redis Pub/Sub
-**Wrong idea:** "Every chat gateway subscribes to one shared Redis Pub/Sub bus."
-**Correct idea:** At `70,000 msgs/sec` across `400` pods, naive broadcast wastes CPU on 399 irrelevant pods (`28 million deliveries/sec`)! Look up the recipient's exact `gatewayId` in Redis and deliver **only** to that target pod (plus Push if offline).
+### Mistake 3: "Sort by the time on the phone"
+**Wrong idea:** Every message has a time, so use it.
+**Correct idea:** Phone clocks are often wrong. Let the server decide the order.
 
 ## Interview tip
 
-Trace **one message end-to-end**, explicitly highlighting persistence before ack, `clientMsgId` idempotency, and the offline branch:
-> Alice sends a frame carrying a client-generated `clientMsgId` over `wss://` to Chat Gateway Pod 1. Pod 1 first **persists the encrypted message to Cassandra** partitioned by `conversation_id` (deduplicating retries by `clientMsgId`) **before** replying `Sent ✓`. Next, Pod 1 checks the **Redis Socket Registry** for Bob: if Bob is online on Pod 14, Pod 1 relays directly to Pod 14 to push `Delivered ✓✓`; if Bob is offline, Pod 1 triggers a silent **Push Notification** and Bob fetches missed messages since `lastAckedId` on reconnect. Large media uploads go straight to **S3 via pre-signed URLs**, keeping chat sockets light.
+**Question:** "How do you make sure that a message is not lost and not shown twice?"
 
-Follow-up question to expect:
-- *"What happens to presence (`Online`) indicators when someone has 500 contacts?"* Explain lazy/on-demand subscription only for the active open chat window rather than broadcasting online flips to 500 users constantly!
+**A strong answer:**
+
+> The server saves the message before it sends the first tick. So a tick always means that it is safe. The phone gives every message its own ID. If it gets no tick, it sends the message again with the same ID, and the server recognises it. Delivery to the other person is only an attempt. After each new connection, the app asks for everything after the last message it has. So nothing is missing, even if a server crashed or the phone was off.
+
+**Follow-up questions:**
+
+- "How do you find the right server?" Redis knows which server each user is connected to. The entry expires if heartbeats stop.
+- "Why not MySQL for messages?" 60,000 writes per second is too much for one primary. You could shard MySQL by chat, but Cassandra has this built in.
+- "How do you delete a message for everyone?" Send a special message, "88123 was deleted". Each phone then hides it.
 
 ## Key takeaways
 
-1. Real-time chat holds millions of persistent **WebSocket (`wss://`)** sockets across hundreds of gateway pods mapped in a **Redis Connection Registry**.
-2. **Persist to durable storage BEFORE sending `Sent ✓`** so acknowledged messages survive pod crashes and offline periods.
-3. Require a client-generated **`clientMsgId`** so network retries on shaky mobile links never create duplicate message bubbles.
-4. Order messages **per conversation** (`PRIMARY KEY ((conversation_id), message_id)` in a write-optimized store like Cassandra), never with one global cross-chat lock.
-5. When offline, queue durably in the store, wake the device via **Push Notification**, and sync missed messages on reconnect.
-6. Keep WebSockets lightweight: upload encrypted media directly to **Object Storage (S3)** via pre-signed URLs and send only the small link + encryption key in chat frames.
-7. With **End-to-End Encryption (E2EE)**, clients encrypt/decrypt locally while servers route only opaque ciphertext.
+1. Phones keep a **WebSocket** open to one of many chat servers.
+2. **Redis** knows which server each person is connected to.
+3. **Save first**, and only then send the first tick.
+4. An ID from the phone prevents **duplicates**.
+5. Delivery is an attempt. **Catching up** after each connection repairs everything.
+6. Keep the order inside each chat, decided by the server.
+7. Save a group message **once**, and let workers deliver it.
+8. Photos go through object storage, and only the link goes through the chat.
 
 ## Quick check
 
-### What happens if the receiver is offline when a message is sent?
-The sender's Chat Gateway persists the message in the conversation store first, confirms `Sent ✓`, sees no active pod in the Redis Socket Registry, and triggers a Push Notification; when the receiver reconnects, it syncs all missed messages cleanly.
+### What does the first tick promise?
+The server has saved the message, so it will not get lost.
 
-### What do clients send on every message to prevent duplicate chat bubbles on retry?
-A client-generated unique **`clientMsgId`** (UUID), allowing the server to deduplicate repeated sends when acknowledgments drop over flaky mobile networks.
+### Asha is on server 1 and Ravi on server 14. How does server 1 find him?
+It looks in Redis, where each user's current server is stored.
 
-### Why order messages per conversation instead of globally across the entire app?
-Users only read one conversation at a time; partitioning and ordering by `conversation_id` eliminates global coordination locks and lets writes scale horizontally to tens of thousands of messages per second.
+### Ravi's phone was off for two days. How does he get his messages?
+His app sends the ID of the last message it has. The server sends everything after it.
 
-### Why should the server persist the message BEFORE returning the single `Sent` checkmark?
-If the server acknowledges `Sent` first and crashes before writing to disk while the receiver is offline, the sender believes the message succeeded while the data is permanently lost.
+### Why does the phone create an ID for each message?
+If it sends a message again, the server recognises the ID and does not save it twice.
 
-### How does media sharing avoid clogging real-time WebSocket frames?
-Clients upload encrypted images/videos straight to Object Storage (S3) via short-lived Pre-signed URLs and transmit only the tiny S3 reference + key over the WebSocket.
+### How often is a message to a group of 200 people saved?
+Once. All members read it from the same chat.
 
-### With End-to-End Encryption enabled, what does the backend database store?
-Only encrypted **ciphertext blobs** and minimal routing metadata (`conversation_id`, `message_id`, `sender_id`)—never plaintext message text or private decryption keys.
+### Why should photos not go through the WebSocket?
+Large files would block the small messages behind them.
 
 ## Next
 
-Next: **Instagram Feed** — in WhatsApp, group fan-out hits at most ~256 members; what happens in a social feed when one celebrity with **50 million followers** posts **one** photo and every follower expects a sub-200 ms home timeline?
+**Instagram Feed.** In a chat, one message goes to a few people. Next, you will design a system in which one photo must appear for 50 million followers.

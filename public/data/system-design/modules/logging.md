@@ -1,228 +1,282 @@
 ## What and why
 
-In our previous lesson on Circuit Breakers, we protected our microservices from hanging threads and cascading crashes. Now imagine waking up at **2:14 AM** to a support ticket: *"A customer tried to buy sneakers (`orderId = 42`), payment hung, and checkout showed 503."*
+In the last lesson, we protected our system from failing services. Now a customer writes: "I paid, but I have no order. It happened at 2:14 last night."
 
-Behind your API Gateway, you have `3` Gateway pods, `6` Order pods, `4` Payment pods, and `4` Inventory pods—**17 separate containers**.
+What do you do? On your laptop, you would look at the console. But the request went through the gateway, the order service and the payment service. Each has several copies. One of them has been replaced since then, and its log file is gone.
 
-What breaks if each container just prints plain text lines to a local `.log` file on disk?
-1. Which of the `6` Order pods handled that shopper's click? You do not know, so you SSH into machines one by one running `grep`.
-2. Worse, if Kubernetes restarted or autoscaled down `Payment Pod 3` ten minutes ago, its local log file vanished forever!
-3. And if `Order Pod 2` handles `200` requests/sec concurrently, plain text log lines from 200 users interleave randomly (`"Charging card..."`, `"Loading user..."`) with zero clue which lines belong together!
+> **In one minute:** Logs are the diary of your app. With many servers, you must collect all diaries in one place. Give every request a unique ID and write it in each line. Then one search shows you the whole story.
 
-**Centralized, structured logging with Correlation IDs** solves this by tagging every log line of a single request with one shared ID, masking sensitive secrets, and shipping JSON logs off every container into one searchable central log store. What new problem does this create? Logging every detail costs storage and network bandwidth (and can slow hot loops), so you must control log levels, avoid blocking disk writes, and scrub sensitive fields carefully.
+Imagine detectives. Without notes, they have nothing. With notes in 20 different notebooks, in 20 different styles, they also have a problem. They need one shared file, with a case number on every page.
 
-## Log levels and structured JSON logs
+## How important is it? Log levels
 
-Good logging balances usefulness against noise and storage cost using five standard log levels:
+Every line has a level:
 
-- **`ERROR`:** Something failed unexpectedly for a request or background job and needs investigation (`Unhandled NullPointerException`, `Payment circuit breaker opened`, `Outbox permanently failed to DLT`). Never log routine `400 Bad Request` user typos as `ERROR`, or on-call alerts become useless noise!
-- **`WARN`:** Recoverable or suspicious events worth watching (`Payment retry attempt 2 succeeded`, `Cache miss fallback used`).
-- **`INFO`:** Major business/lifecycle milestones (`OrderService started`, `Order 42 placed`, `Kafka partition assigned`). Always keep default production level at `INFO`.
-- **`DEBUG` / `TRACE`:** Step-by-step payload details or SQL bindings. Turn on locally or temporarily during an incident—never leave `DEBUG` running globally in high-traffic production! Look at the math: `2,000 req/sec` × `20` debug lines × `500 bytes` = **`20 MB/sec` (`1.7 TB/day`)** of log clutter!
+| Level | Meaning | Example |
+| :--- | :--- | :--- |
+| **ERROR** | Something failed. A person should look | The order could not be saved |
+| **WARN** | Strange, but we continued | The payment worked on the second try |
+| **INFO** | An important normal step | Order 42 was created |
+| **DEBUG** | Details for finding bugs | The exact values in a calculation |
 
-Even with clean levels, **plain text strings** break down quickly in centralized search tools (multi-line Java stack traces split across 40 separate log rows!). Switch to **Structured JSON logging** so every field is machine-searchable (`level="ERROR"`, `orderId=42`, `durationMs=3012`):
+In production, you normally use INFO. That means INFO, WARN and ERROR are written, and DEBUG is not.
+
+```mermaid
+flowchart TD
+    A{"Did something fail?"} -->|"No"| B{"Is it an important step?"}
+    B -->|"Yes"| I["INFO"]
+    B -->|"No"| D["DEBUG"]
+    A -->|"Yes"| C{"Could we continue anyway?"}
+    C -->|"Yes"| W["WARN"]
+    C -->|"No, a person must look"| E["ERROR"]
+```
+
+**A useful question before you write ERROR:** "Should somebody do something about this?" If a user types a wrong password, that is not an ERROR. If everything is an ERROR, nobody reads them any more.
+
+## Text or JSON?
+
+Here is a normal line of text:
+
+`2026-05-01 02:14:07 INFO Order 42 created for user 7`
+
+A person can read it. But a computer cannot easily answer, "Show me all lines about order 42." Another developer may write `order=42` or `Order #42`.
+
+Here is the same line as JSON:
 
 ```json
 {
-  "timestamp": "2026-12-10T20:14:02.114Z",
-  "level": "ERROR",
+  "time": "2026-05-01T02:14:07Z",
+  "level": "INFO",
   "service": "order-service",
-  "requestId": "req-9f2a71",
+  "requestId": "req-9f2a",
+  "message": "Order created",
   "orderId": 42,
-  "message": "Payment charge timed out after 2000ms"
+  "userId": 7
 }
 ```
 
-Wait—with structured JSON, searching `service:"order-service" AND requestId:"req-9f2a71"` returns exact structured records in milliseconds!
+Now every fact has a name, and you can search for `orderId = 42`. These are called **structured logs**.
 
-## Correlation IDs across synchronous and asynchronous hops
+## One ID for the whole journey
 
-Remember `X-Request-Id` we injected at the **API Gateway** in Stage 3? That single identifier is your **Correlation ID**.
+This is the most useful idea of the lesson.
 
-Trace how `requestId = req-9f2a71` travels untouched across every hop of one checkout request:
+1. The gateway creates an ID for each request, such as `req-9f2a`.
+2. It sends the ID along in a header, `X-Request-Id`.
+3. Every service writes the ID into **every** log line.
+4. Every service passes it on when it calls the next one.
 
 ```mermaid
 sequenceDiagram
-    participant C as Customer
-    participant GW as API Gateway
-    participant Ord as Order Service (MDC)
-    participant Pay as Payment Service (MDC)
-    participant K as Kafka Event Header
-    C->>GW: POST /api/orders
-    Note over GW: Generate X-Request-Id: req-9f2a71
-    GW->>Ord: Forward header req-9f2a71
-    Note over Ord: Filter puts req-9f2a71 in MDC
-    Ord->>Pay: OpenFeign passes header req-9f2a71
-    Pay-->>Ord: Log timeout with req-9f2a71
-    Ord->>K: Attach header req-9f2a71 to event
+    participant G as Gateway
+    participant O as Order service
+    participant P as Payment service
+    Note over G: New ID: req-9f2a
+    G->>O: Create an order (req-9f2a)
+    Note over O: Log: order created, req-9f2a
+    O->>P: Charge 500 (req-9f2a)
+    Note over P: Log: card refused, req-9f2a
+    P-->>O: Refused
+    O-->>G: Payment failed
 ```
 
-1. **API Gateway** checks if `X-Request-Id` already exists; if not, it generates `req-9f2a71` and passes it downstream.
-2. **`Order Service`** runs a Servlet filter that reads `X-Request-Id` and places it into **MDC (`Mapped Diagnostic Context`)**—a thread-local key-value map (`MDC.put("requestId", "req-9f2a71")`) that Logback prints automatically on **every** `log.info(...)` and `log.error(...)` call on that thread! (And clears MDC in a `finally` block so pooled Tomcat threads never leak User A's ID onto User B's request!)
-3. When `Order Service` calls `Payment Service` over `RestClient` / `OpenFeign`, an interceptor copies `MDC.get("requestId")` back onto the outgoing `X-Request-Id` HTTP header (or **Kafka `ProducerRecord` headers** for asynchronous workers!).
+This is called a **correlation ID**. Think of the number on a parcel. Every station scans the same number, so you can see the whole journey.
 
-## Centralized log shipping without slowing the app
+Now our customer's problem is easy to solve. Search for `req-9f2a`, and you get:
 
-How do logs leave 17 Spring Boot containers safely? **Never write logs straight to Elasticsearch over HTTP from inside your Java request threads!** If Elasticsearch slows down for 3 seconds, your app would stall too!
+| Time | Service | Message |
+| :--- | :--- | :--- |
+| 02:14:07.100 | gateway | Request received |
+| 02:14:07.130 | order-service | Order 42 created |
+| 02:14:07.150 | payment-service | Charging 500 |
+| 02:14:10.150 | order-service | Payment timed out |
+| 02:14:11.900 | payment-service | Charged successfully |
 
-Follow the **Twelve-Factor `stdout` pipeline**:
+The story is clear. The payment took almost 5 seconds, but the order service gave up after 3. So the money was taken, and the order was cancelled. Without the ID, finding this could take hours.
+
+**Messages in Kafka need the ID too.** Put it into the message's headers. Otherwise the trail ends there.
+
+## Collecting everything in one place
+
+Your app should not send logs over the network itself. If the log server were slow, your app would become slow too. There is a simpler way:
 
 ```mermaid
 flowchart TD
-    S1["Order Pods (JSON to stdout)"] --> Agent["Node Log Shipper (Fluent Bit / Promtail)"]
-    S2["Payment Pods (JSON to stdout)"] --> Agent
-    Agent -->|"Async batched ship"| Store[("Log Store: Elasticsearch / Grafana Loki")]
-    Store --> UI["Search UI (Kibana / Grafana)"]
+    A["App prints JSON to the console"] --> B["Small collector on the same machine"]
+    B --> C[("Log store")]
+    C --> D["You search here"]
 ```
 
-1. Spring Boot writes compact single-line JSON straight to **standard output (`stdout`)** (non-blocking, fast).
-2. The container runtime writes `stdout` briefly to node storage, and a lightweight agent running on every host (**Fluent Bit**, **Filebeat**, or **Grafana Promtail**) tails those files asynchronously, batches them, and ships them to a central store (**Elasticsearch** or **Grafana Loki**).
-3. Engineers query everything cleanly inside **Kibana** or **Grafana Explore**, with index retention policies deleting logs automatically after `14` or `30 days` to keep storage bills bounded.
+1. The app only prints to the console. That is fast.
+2. A small helper program on each machine picks up the lines. **Fluent Bit** is a popular one.
+3. It sends them to a central store.
+4. You search there in a web page.
 
-## Sensitive data scrubbing: what NEVER enters logs
+Two popular choices for the store:
 
-Logs are often readable by dozens of engineers, support tools, and third-party log SaaS dashboards. **Never log secrets or sensitive Personal Identifiable Information (PII)**!
+| Tools | Good | Bad |
+| :--- | :--- | :--- |
+| **Elasticsearch and Kibana** | Very powerful search | Needs a lot of memory and disk |
+| **Loki and Grafana** | Cheaper to store | Slower for free text searches |
 
-```mermaid
-flowchart TD
-    Code["App Log Call"] --> Scrub{"Contains password, JWT, CVV, card?"}
-    Scrub -->|"Dangerous!"| Mask["Strip / Mask before printing (****1234)"]
-    Scrub -->|"Safe metadata (orderId, userId)"| Out["Write JSON to stdout"]
-```
+### Logs cost money
 
-Strict rule list of fields to **never** log verbatim:
-- Passwords (`request.getPassword()`) and password reset links
-- Full `Authorization: Bearer ...` JWT tokens or API keys
-- Credit card numbers (PAN), CVVs, bank PINs, government tax/national IDs
-- Full HTTP request/response bodies blindly dumped on error (which often secretly include passwords inside login DTOs!)
+Suppose 1,000 requests arrive per second, and each writes 5 lines of 500 bytes:
 
-Safe practice: override `toString()` on Java DTOs (`@ToString(exclude = {"password", "cardNumber"})` or custom records) and log safe surrogate keys like `userId=42`, `orderId=901`, or masked `cardLast4=4242`.
+`1,000 × 5 × 500 bytes = 2.5 MB per second`, which is about **216 GB per day**.
+
+So decide how long you keep them, for example 14 or 30 days. And do not write a line for every tiny step.
+
+## What must never be in a log
+
+Many people can read logs. They are copied to other systems and stay there for weeks. So never write:
+
+- Passwords
+- Tokens and API keys
+- Card numbers
+- Health data or ID numbers
+
+This often happens by accident. A developer writes `log.info("Request: {}", request)`, and the login request contains the password.
+
+**Good habits:** log IDs instead of whole objects. For an object with secrets, write your own `toString()` that leaves them out.
 
 ## Spring Boot connection
 
-Spring Boot comes pre-wired with **SLF4J** (logging facade) and **Logback** (fast engine).
+Newer versions of Spring Boot, from 3.4 on, can write JSON with one setting:
 
-Here is a clean Servlet filter injecting and cleaning up **`MDC`** for correlation IDs on every HTTP call:
+```properties
+logging.structured.format.console=ecs
+logging.level.root=INFO
+```
+
+`ecs` is a common format for the names of the fields. For older versions, use the library `logstash-logback-encoder`.
+
+To put the ID into every line, use the **MDC**. This is a small storage space that belongs to the current thread. Everything in it is added to each log line automatically:
 
 ```java
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
-public class CorrelationMdcFilter extends OncePerRequestFilter {
+public class RequestIdFilter extends OncePerRequestFilter {
 
     private static final String HEADER = "X-Request-Id";
 
     @Override
-    protected void doFilterInternal(
-            HttpServletRequest req,
-            HttpServletResponse res,
-            FilterChain chain) throws ServletException, IOException {
-        String reqId = req.getHeader(HEADER);
-        if (reqId == null || reqId.isBlank()) {
-            reqId = UUID.randomUUID().toString();
+    protected void doFilterInternal(HttpServletRequest request,
+                                    HttpServletResponse response,
+                                    FilterChain chain)
+            throws ServletException, IOException {
+        String id = request.getHeader(HEADER);
+        if (id == null || !id.matches("[A-Za-z0-9-]{1,64}")) {
+            id = UUID.randomUUID().toString();
         }
-        MDC.put("requestId", reqId);
-        res.setHeader(HEADER, reqId);
+
+        MDC.put("requestId", id);
+        response.setHeader(HEADER, id);
         try {
-            chain.doFilter(req, res);
+            chain.doFilter(request, response);
         } finally {
-            // CRITICAL: always clear ThreadLocal MDC before Tomcat reuses this thread!
-            MDC.clear();
+            MDC.remove("requestId");
         }
     }
 }
 ```
 
-And configuring structured JSON console output cleanly in `application.yml`:
+- We use the ID from the gateway, or create one.
+- `matches` accepts only short, normal IDs. Otherwise somebody could send strange text that ends up in our logs.
+- `finally` is important. Tomcat uses its threads again. Without this line, the next user's logs could have the wrong ID.
 
-```yaml
-# Spring Boot 3.4+ includes built-in structured JSON logging (ECS/Logstash/GELF):
-logging:
-  structured:
-    format:
-      console: ecs
-  level:
-    root: INFO
-    com.myshop.orders: INFO
+Now write logs like this:
+
+```java
+log.atInfo()
+   .setMessage("Order created")
+   .addKeyValue("orderId", order.getId())
+   .addKeyValue("userId", order.getUserId())
+   .log();
 ```
 
-Line by line:
-- `OncePerRequestFilter` guarantees `CorrelationMdcFilter` sets `MDC.put("requestId", reqId)` once at the entry of every HTTP request and echoes `X-Request-Id` in the response header (so support screenshots include the exact ID!).
-- `finally { MDC.clear(); }` prevents Tomcat's reused thread pool from accidentally attaching yesterday's `requestId` to someone else's request!
-- `logging.structured.format.console: ecs` outputs Elastic Common Schema JSON natively in **Spring Boot 3.4+** (`logstash` format also works out of the box)—on Boot 3.0–3.3, use `logstash-logback-encoder` in `logback-spring.xml`. (Remember also **Micrometer Tracing** automatically manages `traceId`/`spanId` inside MDC, which we examine shortly!)
+`orderId` and `userId` become separate fields in the JSON.
+
+**A common surprise:** the MDC belongs to one thread. In an `@Async` method, another thread does the work, and the ID is missing. You must copy it with a `TaskDecorator`.
 
 ## Real-world example
 
-At 2:14 AM, an operator opens Grafana or Kibana and searches **`requestId:"req-9f2a71"`**. Within 1 second, one unified chronological stream appears across four different services:
-1. `api-gateway`: `INFO JWT validated for userId=42, forwarded POST /orders`
-2. `order-service`: `INFO Created orderId=42 status=PENDING`
-3. `payment-service`: `ERROR Payment gateway readTimeout after 2000ms for orderId=42`
-4. `order-service`: `WARN Payment circuit breaker opened; returned 503`
+Here is an illustrative morning in a support team:
 
-Without touching 17 pods or guessing timestamps across machines, the root cause (downstream gateway stall on order 42) is crystal clear in **30 seconds**.
+1. A customer reports a problem and sends a screenshot. The error page shows, "Something went wrong. Code: req-9f2a".
+2. The support person pastes the code into the search field.
+3. Eleven lines from four services appear, sorted by time.
+4. One of them says, "Card refused: expired".
+5. The customer gets a clear answer within a minute.
+
+Showing the ID on the error page is a small trick that saves a lot of time. It also tells an attacker nothing.
 
 ## Trade-offs
 
-| Aspect | Impact |
+| Good | Bad |
 | :--- | :--- |
-| Advantages | Instant cross-service debugging via correlation IDs; survives pod crashes/restarts; structured JSON supports fast filtering & counting |
-| Disadvantages | High log ingestion & storage costs at scale (`TB/day` if verbose); shipping pipeline adds tiny CPU/RAM overhead on nodes |
-| Alternatives | Local file logs (acceptable only on single-node dev/hobby servers); Tracing spans alone (great for timings, yet misses custom domain error details and business logs) |
-| When to choose | Enable centralized structured JSON logging + correlation IDs in **every** staging and production deployment |
+| You can see exactly what happened | Storing and searching costs money |
+| One search for all services | Too many lines hide the important ones |
+| Survives when servers are replaced | Can leak private data if you are careless |
+
+**What logs are bad at:** "How many requests failed in the last hour, compared with last week?" You could count lines, but it is slow and expensive. Metrics are better for that, and they are the next lesson.
 
 ## Confusion trap
 
-### Mistake 1: Logging raw request bodies containing passwords, tokens, or card numbers
-**Wrong idea:** "Let's log `log.info("Incoming login payload: {}", req)` at our controller entry so debugging is easy."
-**Correct idea:** That single line writes millions of plaintext user passwords and JWTs into disk and search indexes! Scrub/exclude credentials in DTO `toString()` methods and never print raw `Authorization` headers.
+### Mistake 1: "Log more, to be safe"
+**Wrong idea:** You can never have too many logs.
+**Correct idea:** They cost money and hide what matters. Write down important steps and problems.
 
-### Mistake 2: Forgetting `MDC.clear()` in a `finally` block (or losing MDC across `@Async` threads)
-**Wrong idea:** "`MDC.put("requestId", id)` sets it for the request automatically, done."
-**Correct idea:** First, Tomcat reuses worker threads—forgetting `finally { MDC.clear(); }` leaks one customer's `requestId` onto unrelated future requests! Second, `MDC` uses `ThreadLocal`, so spawning `@Async` or worker threads loses `requestId` unless you copy MDC context via a `TaskDecorator`.
+### Mistake 2: "Use DEBUG in production, so we never miss anything"
+**Wrong idea:** Details are always useful.
+**Correct idea:** It creates huge amounts of data and may contain private values. Turn it on for one class, for a short time.
 
-### Mistake 3: Shipping logs directly from Java over HTTP, or leaving `DEBUG` on in prod
-**Wrong idea:** "Let's configure Logback to POST logs directly to Elasticsearch—and keep `DEBUG` on just in case."
-**Correct idea:** Direct network shipping stalls app threads when Elasticsearch lags, and global `DEBUG` explodes log costs and I/O. Always write async JSON to `stdout`, ship via a node agent (Fluent Bit/Promtail), and keep prod at `INFO`.
+### Mistake 3: "Log the whole request when something fails"
+**Wrong idea:** It helps with finding the bug.
+**Correct idea:** It may contain passwords or card numbers. Log the IDs that you need.
 
 ## Interview tip
 
-If asked: **"A request fails randomly across 15 microservices in production. How do you find out what happened?"**
+**Question:** "How do you find out why one customer's request failed in a system with 20 services?"
 
-Pair **centralized structured logging** and **correlation IDs** right away:
-> Every entry point—starting at the API Gateway—attaches a unique **Correlation ID (`X-Request-Id` / trace ID)** passed across every HTTP header and Kafka message header. In Spring Boot, a servlet filter populates **SLF4J MDC** (cleared in `finally`) and outputs **single-line structured JSON logs** to `stdout`, never blocking request threads. A host agent like Fluent Bit ships logs asynchronously to Elasticsearch or Grafana Loki, while strict DTO redaction ensures **no passwords, tokens, or card numbers** ever get logged. Searching one `requestId` immediately reconstructs the complete journey across all 15 services.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"What happens to MDC if your controller fires an `@Async` task?"* Explain copying `MDC.getCopyOfContextMap()` through a Spring `TaskDecorator`.
+> Every request gets a correlation ID at the gateway. Each service puts it into its log lines and passes it on, in HTTP headers and in Kafka message headers. The logs are JSON, printed to the console, and a collector sends them to a central store. So I can search for one ID and see the whole journey in order. I would never log passwords, tokens or card numbers, and I would keep logs for a limited time.
+
+**Follow-up questions:**
+
+- "Why does the app not send logs directly?" A slow log server would slow down the app. A separate collector does it in the background.
+- "What is the MDC?" A small storage for the current thread. Its values are added to each log line.
+- "Logs or metrics?" Metrics tell you that something is wrong. Logs tell you why.
 
 ## Key takeaways
 
-1. Centralized logging collects logs off ephemeral containers so crashing or scaling pods never erases incident evidence.
-2. Always write **structured JSON** logs rather than multi-line plain text so search UIs can filter reliably by `service`, `level`, `requestId`, and `orderId`.
-3. Attach a **Correlation ID (`X-Request-Id`)** at the API Gateway, carry it across HTTP and Kafka headers, and store it in **SLF4J MDC** (always clearing in `finally`).
-4. Keep production log level at `INFO`, reserving `ERROR` for actionable faults and turning on `DEBUG` only briefly during targeted investigations.
-5. Write logs fast to `stdout` and let a background node agent (**Fluent Bit / Promtail**) ship asynchronously to **Elasticsearch / Loki**—never block app threads on log network calls.
-6. **Never log sensitive data**: exclude passwords, JWTs, API keys, CVVs, and full card numbers from logs and DTO `toString()` methods.
-7. Spring Boot 3.4+ adds built-in structured JSON logging (`logging.structured.format.console`), while earlier 3.x releases use `logstash-logback-encoder`.
+1. With many servers, collect all logs in **one place**.
+2. Use the right **level**. ERROR means that somebody should act.
+3. Write **structured logs** in JSON, so you can search by field.
+4. A **correlation ID** connects all the lines of one request.
+5. Pass the ID on in HTTP headers and Kafka headers.
+6. Print to the console, and let a collector send the lines.
+7. Never log passwords, tokens or card numbers.
+8. Logs cost money. Decide how long you keep them.
 
 ## Quick check
 
-### What is a correlation id?
-A unique identifier (`X-Request-Id` or trace ID) generated at the system entry point and attached to every log line, outgoing HTTP call, and Kafka event belonging to one user request.
+### Why is a log file on each server not enough?
+A request goes through several servers, and files are lost when a server is replaced.
 
-### Name three things that must NEVER appear in application logs.
-User passwords, authentication tokens (JWTs / API keys / session cookies), and payment card details (full card numbers or CVVs).
+### What is a correlation ID?
+One ID for the whole journey of a request. Every service writes it into its logs and passes it on.
 
-### Why use structured JSON logging instead of plain text lines?
-Structured JSON turns log attributes (`requestId`, `orderId`, `level`, `durationMs`) into indexed key-value fields and keeps multi-line Java stack traces grouped cleanly inside one searchable record.
+### A user types a wrong password. Which level fits?
+INFO, or perhaps WARN. It is not an ERROR, because nothing is broken.
 
-### Why should you always put `MDC.clear()` inside a `finally` block?
-Because Spring Boot Tomcat reuses worker threads across requests; skipping cleanup leaks the old `requestId` into subsequent users' requests (and causes memory/data confusion).
+### Why must you clear the MDC at the end?
+Threads are used again. The next request could otherwise have the wrong ID in its logs.
 
-### Why write logs to `stdout` instead of pushing directly from Java to Elasticsearch?
-Writing to `stdout` lets a separate host agent (Fluent Bit / Promtail) buffer and ship logs asynchronously so a slow Elasticsearch cluster never freezes your Java request threads.
-
-### Why shouldn't global `DEBUG` logging stay enabled in production?
-At high request rates, `DEBUG` prints huge volumes (terabytes per day) of low-value lines, driving up CPU/disk I/O and log-storage bills while burying critical errors.
+### Why is `log.info("Request: {}", request)` risky?
+The request may contain a password, a token or other private data.
 
 ## Next
 
-Next: **Monitoring and Alerting** — centralized logs tell us *why* one request failed after an incident happens, yet nobody stares at raw log lines 24/7. How do **metrics, Prometheus/Grafana dashboards, percentiles (p95/p99), and smart alerts** catch slowdowns and outages the second they begin?
+**Monitoring and Alerting.** Logs help you **after** a customer has complained. Next, you will learn how to notice a problem **before** anyone writes to you.

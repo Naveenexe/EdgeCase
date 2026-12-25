@@ -1,84 +1,159 @@
 ## What and why
 
-In our previous lesson on AWS Basics, we placed stateless app containers across multiple Availability Zones inside private VPC subnets. Now imagine running **8 microservices**, each scaled to **6 Docker containers** (`48` containers total) across **10 AWS EC2 worker servers**.
+In the last lesson, **AWS Basics**, we ran our app in containers on cloud servers. A **container** is a package with your app and everything it needs to run.
 
-Manual shell scripts and single-host `docker compose` fall apart immediately here:
-1. If Worker Server #4 crashes at 2:30 AM taking `5` `order-service` containers with it, who automatically schedules 5 replacements onto healthy servers?
-2. If you release `order-service:v2`, how do you swap containers one by one—waiting until each new JVM finishes booting Spring Boot *before* sending user traffic—and pause automatically if `v2` crashes on startup?
+A few containers are easy to look after by hand. Now imagine you have 8 services with 6 copies each. That is **48 containers on 10 servers**.
 
-**Kubernetes (K8s)** solves this by acting as a cluster-wide **container orchestrator**—treating 10 separate machines as one unified pool of CPU and RAM, maintaining your desired replica counts continuously, handling internal service discovery, and managing zero-downtime rolling updates. What new problem does Kubernetes create? Operating Kubernetes clusters (`control plane`, `etcd`, `Ingress`, `YAML` manifests, resource tuning) carries real complexity that slows down tiny 2-person teams unnecessarily!
+Two questions become hard:
 
-## Pods, Deployments, Services, and Ingress step by step
+1. A server crashes at 2:30 AM and takes 5 containers with it. Who starts them again somewhere else?
+2. You release a new version. Who replaces the old containers one by one, so that users never see an error?
 
-Think of an airport operations control tower: you state *"Keep 3 `order-service` planes flying safely,"* and the tower monitors live telemetry continuously—launching replacements whenever one plane lands for maintenance or breaks down.
+> **In one minute:** Kubernetes runs containers across many servers. You tell it what you want, such as "keep 3 copies of the order service running". It keeps checking, and fixes things when they do not match.
 
-Learn Kubernetes' four foundational building blocks:
+**What new problem does it bring?** Kubernetes has a lot to learn and look after. For a small app, it is often too much. We will come back to this.
 
-1. **Pod:** The smallest deployable unit in Kubernetes—wrapping your **1 running Docker container** (and occasionally a tiny sidecar helper like a log/proxy agent) with its own temporary Pod IP (`10.244.1.18`). Pods are **mortal**: when a Pod dies or updates, Kubernetes creates a brand-new Pod with a brand-new IP rather than repairing the old one!
-2. **Deployment:** The manager declaring **desired state** (for example: *"Keep `3` healthy replicas of `myorg/order-service:v1.4` running at all times"*). If Node 2 crashes killing 1 Pod, the Deployment notices `2 != 3` and immediately launches a replacement Pod on Node 5!
-3. **Service (`ClusterIP`):** Since Pod IPs change constantly, a **Service** provides **one stable virtual IP + internal DNS name** (e.g., `http://order-service:8080`) that load-balances automatically across *only* currently healthy, ready Pods—remember our Stage 3 **Service Discovery** lesson!
-4. **Ingress:** The cluster's Layer-7 HTTP/HTTPS front door (backed by NGINX/ALB/Envoy) mapping external URLs like `https://api.shop.com/orders/**` onto internal Services (`order-service:8080`).
+You will often see it written as **K8s**, because there are 8 letters between the K and the s.
+
+## The main idea: say what you want
+
+Think of the air conditioner in your room. You set it to 24°C. You do not switch it on and off yourself. It keeps checking the temperature and corrects it.
+
+Kubernetes works the same way:
+
+1. You write down what you want: "3 copies of the order service". This is the **desired state**.
+2. Kubernetes checks what is really running. This is the **actual state**.
+3. If they are different, it fixes the difference.
+4. It repeats this all the time.
+
+If one copy crashes, there are 2 running but you asked for 3. So Kubernetes starts another one, even at 2:30 AM.
+
+## The four building blocks
+
+You can understand most of Kubernetes with four words:
+
+| Word | What it is | Compare it to |
+| :--- | :--- | :--- |
+| **Pod** | One running copy of your app | A worker |
+| **Deployment** | Keeps the right number of Pods running | The manager who replaces workers |
+| **Service** | One fixed address for a group of Pods | The shop's phone number |
+| **Ingress** | Sends outside traffic to the right Service | The reception desk |
+
+The servers that Pods run on are called **nodes**. All the nodes together are called a **cluster**.
+
+### Pod
+
+A Pod usually holds one container. Each Pod gets its own IP address.
+
+Pods are temporary. Kubernetes does not repair a broken Pod. It throws it away and creates a new one, with a **new IP address**.
+
+### Deployment
+
+You rarely create Pods yourself. You create a Deployment and say which version to run and how many copies. The Deployment creates the Pods and replaces them when they are lost.
+
+### Service
+
+Pod addresses keep changing, so how can other apps find them? A Service gives them one name that stays the same, such as `http://order-service:8080`. It sends each request to a Pod that is ready.
+
+This solves the problem you met in **Service Discovery**, and Kubernetes gives it to you ready-made.
+
+### Ingress
+
+A normal Service can only be reached from inside the cluster. An Ingress holds the rules for outside traffic, such as "send `/orders` to `order-service`".
 
 ```mermaid
 flowchart TD
-    Ext["External Users"] --> Ing["Ingress Controller (api.shop.com)"]
-    Ing -->|"/orders/**"| Svc["Service: order-service (Stable DNS & VIP)"]
-    Svc --> P1["Pod 1 (v1.4)"]
-    Svc --> P2["Pod 2 (v1.4)"]
-    Svc --> P3["Pod 3 (v1.4)"]
-    Dep["Deployment (replicas: 3)"] -.->|"Maintains & updates"| P1
-    Dep -.->|"Maintains & updates"| P2
-    Dep -.->|"Maintains & updates"| P3
+    U["User"] --> I["Ingress: api.shop.com"]
+    I -->|"/orders"| S["Service: order-service"]
+    S -->|"picks one ready Pod"| P["3 Pods"]
+    D["Deployment"] -.->|"keeps 3 running"| P
 ```
 
-## Liveness vs Readiness probes and zero-downtime rollouts
+The solid arrows show the path of a user's request. The dotted arrow shows the Deployment looking after the Pods. User requests do not go through the Deployment.
 
-Notice two health questions every Spring Boot pod must answer inside Kubernetes (`Kubelet` probes):
+## Two health checks: ready and alive
 
-- **Readiness Probe (`/actuator/health/readiness`):** *"Is this Pod ready to receive live user requests right now?"*
-  - A Spring Boot JVM needs `8–15 seconds` to initialize Spring context and HikariCP DB pools. Until Readiness returns **`200 OK`**, Kubernetes **keeps the Pod's IP OUT of the Service load balancer** so users never see `Connection refused`! If a Pod temporarily gets overwhelmed or loses Redis, failing Readiness pauses traffic cleanly without killing the JVM!
-- **Liveness Probe (`/actuator/health/liveness`):** *"Is this container deadlocked or hopelessly stuck?"*
-  - If Liveness fails repeatedly (say, 3 consecutive timeouts), Kubelet **kills and restarts** the container completely! Never point Liveness at external DBs like MySQL—if MySQL blinks for 5 seconds, having Liveness restart all 20 Spring Boot pods simultaneously makes an outage much worse!
+Kubernetes needs to know how your app is doing. It asks two different questions, called **probes**:
 
-Watch how **Readiness probes power Zero-Downtime Rolling Deployments**:
+| | Readiness probe | Liveness probe |
+| :--- | :--- | :--- |
+| Question | Can you take requests now? | Are you stuck? |
+| If the answer is bad | Stop sending requests to this Pod | Restart the container |
+| Example | The app is still starting | The app is frozen and cannot recover |
+
+Think of a shop worker. If they are on a break, you send customers to someone else. That is readiness. If they have fainted, you call for help. That is liveness.
+
+**What breaks without a readiness probe?** Spring Boot may need 10 seconds or more to start. Kubernetes would send users to it too early, and they would see errors.
+
+### Do not check the database in the liveness probe
+
+Suppose liveness checks MySQL, and MySQL stops answering for a short time. Then:
+
+1. All 20 Pods fail the check together.
+2. Kubernetes restarts all 20.
+3. MySQL comes back, but now every copy of your app is still starting.
+
+A short problem has become a long one. Restarting your app does not fix MySQL. So use liveness only for problems that a restart can fix.
+
+## Releasing a new version without downtime
+
+You want to replace version 1.4 with version 1.5. If you stopped every old Pod first, the site would be down.
+
+Instead, Kubernetes does a **rolling update**. It replaces Pods a few at a time:
+
+1. Start one new Pod with version 1.5.
+2. Wait until its readiness probe passes.
+3. Start sending it requests.
+4. Stop one old Pod, and let it finish the requests it already has.
+5. Repeat until every Pod is new.
 
 ```mermaid
 sequenceDiagram
-    participant Dep as Deployment Controller
-    participant Svc as K8s Service Endpoints
-    participant V1 as Old Pod (v1.4)
-    participant V2 as New Pod (v1.5)
-    Note over Svc,V1: V1 serves 100% of live traffic cleanly
-    Dep->>V2: Start New Pod v1.5
-    Dep->>V2: Poll /actuator/health/readiness
-    V2-->>Dep: 503 Unavailable (still booting Spring...)
-    Note over Svc,V2: Service keeps V2 OUT of rotation!
-    V2-->>Dep: 200 OK (Spring ready!)
-    Dep->>Svc: Add V2 to Service & drain V1 gracefully (SIGTERM)
-    Note over V1: Finishes in-flight requests, then exits cleanly!
+    participant K as Kubernetes
+    participant N as New Pod (1.5)
+    participant O as Old Pod (1.4)
+    Note over O: Handling user requests
+    K->>N: Start
+    K->>N: Are you ready?
+    N-->>K: No, still starting
+    K->>N: Are you ready?
+    N-->>K: Yes
+    Note over N: Starts getting requests
+    K->>O: Please stop
+    Note over O: Finishes its work, then exits
 ```
 
-## Resource requests, limits, and HPA autoscaling
+**What if version 1.5 is broken?** If it never becomes ready, it never gets any users. The update stops there, and enough old Pods keep running. You can then go back with `kubectl rollout undo`. (`kubectl` is the command-line tool for Kubernetes.)
 
-Two CPU/RAM settings prevent noisy pods from crashing neighbors on shared worker nodes:
-- **`requests` (`cpu: 250m`, `memory: 512Mi`):** Guaranteed minimum resources Kubernetes uses when choosing which EC2 worker node can fit the Pod.
-- **`limits` (`memory: 1Gi`):** Hard ceiling! If a leaky Pod allocates past `1Gi`, the Linux kernel **OOMKills** only that Pod so sibling pods on the same VM survive! Always match JVM `-XX:MaxRAMPercentage=75.0` to the Pod memory `limit`.
+## Memory, CPU and scaling
 
-Pair Deployments with a **HorizontalPodAutoscaler (HPA)** (`minReplicas: 2`, `maxReplicas: 20`, `targetCPU: 70%`) to scale Pod counts automatically up and down with traffic—and note Kubernetes cannot fix a broken **stateful** singleton app storing sessions in local JVM RAM (`use Redis!`), because spinning up 10 pods breaks local session affinity!
+### Requests and limits
+
+Many Pods share one server. One greedy Pod could slow down all the others, so each Pod has two settings:
+
+- **Request:** what the Pod needs. Kubernetes uses it to choose a node with enough space.
+- **Limit:** the most it may use. If a container goes over its **memory** limit, it is stopped and restarted. If it reaches its **CPU** limit, it is only slowed down.
+
+### Adding copies automatically
+
+The **HorizontalPodAutoscaler** (HPA) changes the number of Pods as traffic changes. For example: "Keep CPU use near 70%, with 3 to 10 copies."
+
+Suppose 3 Pods are running at 140% of the CPU they requested. The target is 70%, so they have twice as much work as we want. The HPA goes from 3 to 6 Pods.
 
 ```mermaid
 flowchart TD
-    Probe{"Kubernetes Health Check"} -->|"Readiness fails"| Stop["Remove Pod from Service traffic (Wait to recover)"]
-    Probe -->|"Liveness fails"| Kill["Restart Pod Container cleanly"]
-    Load["CPU / Traffic spikes > 70%"] --> HPA["HPA scales Deployment: 3 -> 8 Pods"]
+    A["Traffic goes up"] --> B["3 Pods at 140% CPU"]
+    B --> C["HPA: target is 70%, so double the Pods"]
+    C --> D["6 Pods at about 70% CPU"]
+    D --> E["Traffic drops later"]
+    E --> F["HPA removes the extra Pods"]
 ```
 
 ## Spring Boot connection
 
-Spring Boot 2.3+ / 3.x natively understands Kubernetes probes and **graceful shutdown** right inside `application.yml`:
+First, add `spring-boot-starter-actuator`. It gives your app the health addresses that Kubernetes will call. Then add these settings:
 
 ```yaml
-# application.yml inside Spring Boot microservice
 server:
   shutdown: graceful
 spring:
@@ -89,14 +164,13 @@ management:
     health:
       probes:
         enabled: true
-  health:
-    livenessstate:
-      enabled: true
-    readinessstate:
-      enabled: true
 ```
 
-And the matching **Kubernetes `Deployment` + `Service` manifest (`k8s/order-deployment.yaml`)**:
+- `shutdown: graceful` means "finish current requests before stopping".
+- `20s` is the longest it will wait for them.
+- `probes.enabled` turns on `/actuator/health/readiness` and `/actuator/health/liveness`.
+
+Next, describe the Deployment and the Service. Read the comments from top to bottom:
 
 ```yaml
 apiVersion: apps/v1
@@ -104,10 +178,10 @@ kind: Deployment
 metadata:
   name: order-service
 spec:
-  replicas: 3
+  replicas: 3                      # keep 3 copies
   selector:
     matchLabels:
-      app: order-service
+      app: order-service           # manage Pods with this label
   template:
     metadata:
       labels:
@@ -115,97 +189,127 @@ spec:
     spec:
       containers:
         - name: order-service
-          image: myorg/order-service:v1.5
+          image: myorg/order-service:1.5
           ports:
             - containerPort: 8080
           resources:
             requests:
-              cpu: "250m"
+              cpu: "250m"          # a quarter of one CPU
               memory: "512Mi"
             limits:
-              memory: "1Gi"
+              memory: "1Gi"        # stopped if it uses more
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
               port: 8080
-            initialDelaySeconds: 10
-            periodSeconds: 5
+            periodSeconds: 5       # ask every 5 seconds
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
               port: 8080
-            initialDelaySeconds: 30
+            initialDelaySeconds: 30   # give it time to start
             periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service              # other apps use this name
+spec:
+  selector:
+    app: order-service             # send requests to these Pods
+  ports:
+    - port: 8080
 ```
 
-Line by line:
-- `server.shutdown: graceful` stops accepting *new* requests on `SIGTERM` during a rolling deploy while allowing in-flight checkouts up to `20s` to finish cleanly before JVM exits!
-- `management.endpoint.health.probes.enabled: true` activates dedicated `/actuator/health/liveness` and `/actuator/health/readiness` endpoints.
-- `initialDelaySeconds: 10` (readiness) and `30` (liveness) prevent Kubelet from killing slow-starting JVMs while Spring Boot initializes!
-- `resources.requests` (`512Mi`) and `limits` (`1Gi`) match JVM heap tuning cleanly so pods schedule safely and never get unpredictably evicted.
+The label `app: order-service` connects everything. The Deployment and the Service both use it to find their Pods.
+
+To apply the file, run:
+
+```bash
+kubectl apply -f order-service.yaml
+```
 
 ## Real-world example
 
-During a midday release on a production EKS/GKE cluster running `order-service` (`replicas: 6`), the Deployment spins up `v1.5` pods first; **none** receive live checkout traffic until `/actuator/health/readiness` turns `200 OK` after warming Tomcat and HikariCP. Only after `v1.5` proves healthy does Kubernetes remove `v1.4` pods from the Service, send `SIGTERM`, wait for active requests to drain cleanly, and retire `v1.4` with zero user-visible errors!
+This is an illustrative story. An online shop has a sale at 6 PM.
+
+1. At 5:55 PM, 3 order Pods are running.
+2. At 6:00 PM, traffic jumps. The HPA adds more Pods, up to 10.
+3. New Pods get requests only after they are ready.
+4. At 6:20 PM, one server fails, and its 3 Pods are lost. The other 7 keep working, while Kubernetes starts 3 new ones on other servers.
+5. At 9 PM, traffic drops and the extra Pods are removed.
+
+Nobody had to log in to a server. But notice that scaling takes time, because each new Pod must start first. For a sale you know about, it is wise to add Pods early.
 
 ## Trade-offs
 
-| Platform | Advantages | Disadvantages | When to choose |
-| :--- | :--- | :--- | :--- |
-| **Kubernetes (EKS / GKE / AKS)** | Portable across clouds; rich self-healing, rolling updates, Service DNS, HPA autoscaling, multi-team ecosystem | Steep learning curve (YAML, Ingress, RBAC, etcd/cluster upgrades); heavy overhead for small apps | 5+ microservices, multi-team orgs, custom GPU/batch workloads, multi-cloud portability |
-| **Managed Container PaaS (AWS ECS / Cloud Run / Render / Vercel)** | Zero cluster control-plane ops; deploys in minutes; built-in TLS & scaling | Less ecosystem flexibility; tied slightly more to host vendor | 1–5 services, startups, small teams prioritizing shipping features over ops |
+| | Kubernetes | Managed platform (AWS ECS, Google Cloud Run) |
+| :--- | :--- | :--- |
+| Good | Very flexible, works on any cloud, has many tools | Quick to start, much less to look after |
+| Bad | A lot to learn and maintain | Fewer options, more tied to one company |
+| Choose it when | You have many services and people to run it | You have a few services or a small team |
+
+**A simple rule:** if you cannot name the problem Kubernetes solves for you, you probably do not need it yet.
 
 ## Confusion trap
 
-### Mistake 1: Assuming Kubernetes magically scales stateful or poorly designed apps
-**Wrong idea:** "Let's deploy our monolith holding user login sessions in local JVM `HttpSession` maps onto Kubernetes with `replicas: 10` so it scales!"
-**Correct idea:** Kubernetes routes requests across all 10 pods—so User A logs into Pod 1 and hits Pod 4 on the next click (**401 logged out!**). Apps must still follow stateless design (sessions in Redis, uploads in S3, cron locks via ShedLock) before horizontal pod scaling works!
+### Mistake 1: "Kubernetes makes any app scale"
+**Wrong idea:** I will run 10 copies of my app and it will handle 10 times the users.
+**Correct idea:** If your app keeps logins in its own memory, a user who logs in on Pod 1 looks logged out on Pod 4. Keep shared data, such as sessions, in Redis or a database first.
 
-### Mistake 2: Making the Liveness probe fail when downstream MySQL/Redis blinks
-**Wrong idea:** "Make `/actuator/health/liveness` query MySQL so unhealthy DB pods restart automatically!"
-**Correct idea:** If MySQL blips for 6 seconds, failing **Liveness** causes Kubernetes to kill and reboot ALL 20 Spring Boot pods simultaneously—turning a 6-second glitch into a 5-minute cold-boot outage! Keep external dependency checks strictly on **Readiness** (or separate monitoring), reserving Liveness strictly for broken internal JVM state (`LivenessState.CORRECT`).
+### Mistake 2: "Readiness and liveness are the same"
+**Wrong idea:** Both just check whether the app is healthy.
+**Correct idea:** Failing readiness **pauses traffic**. Failing liveness **restarts the container**. Mixing them up can restart healthy apps.
 
-### Mistake 3: Using Kubernetes for a tiny 2-service MVP on Day 1
-**Wrong idea:** "Every modern backend must run on Kubernetes from the very first commit."
-**Correct idea:** Managing K8s clusters, Ingress controllers, Helm charts, and RBAC takes serious engineering time. For a small modular monolith or 2–3 services, managed platforms like Cloud Run, AWS ECS, Railway, or Vercel ship 5x faster!
+### Mistake 3: "Every serious project needs Kubernetes"
+**Wrong idea:** Good engineers use it from the first day.
+**Correct idea:** For one or two services, a managed platform is faster and easier. Move later if you outgrow it.
 
 ## Interview tip
 
-Demonstrate **pragmatic maturity** by pairing Kubernetes strengths with when to avoid overkill:
-> **Kubernetes** runs containerized microservices at scale using **Deployments** (maintaining replica counts and zero-downtime rolling updates), **Services** (stable DNS + load balancing across ephemeral Pods), **Ingress** (external HTTP routing), and **HPAs** (autoscaling). For Spring Boot, I configure `server.shutdown: graceful`, memory limits matching `-XX:MaxRAMPercentage`, and separate **`/actuator/health/readiness`** (gating live traffic until booted) from **`/actuator/health/liveness`** (restarting deadlocked JVMs without cascading on DB blips). And crucially—for a small 1–2 service team, I explicitly recommend simpler managed platforms like ECS or Cloud Run before taking on K8s operational complexity.
+**Question:** "How does Kubernetes release a new version without downtime?"
 
-Follow-up question to expect:
-- *"What happens during a rolling update if a Spring Boot pod takes 12 seconds to start?"* Readiness probe blocks Service traffic during those 12 seconds until `200 OK`, while `graceful` shutdown lets old pods finish in-flight requests!
+**A strong answer:**
+
+> It uses a rolling update. Kubernetes starts a new Pod and waits for its readiness probe to pass. Only then does the Service send it traffic. After that, it stops an old Pod, which finishes its current requests because we use graceful shutdown. It repeats this until all Pods are new. If the new version never becomes ready, the update stops and the old Pods keep serving users.
+
+**Follow-up questions:**
+
+- "Readiness or liveness: what is the difference?" Readiness controls traffic. Liveness controls restarts.
+- "Why do we need a Service?" Pod addresses change, and a Service gives them one fixed name.
+- "Would you use it for a new startup?" Usually not at first. Explain why, because this shows good judgement.
 
 ## Key takeaways
 
-1. A **Pod** runs container instances with ephemeral IPs; a **Deployment** guarantees desired replica counts and smooth rolling updates.
-2. A **Service** gives changing Pods one stable internal DNS name (`http://order-service:8080`) and load balances across healthy targets; **Ingress** exposes external HTTPS routes.
-3. **Readiness probes** control *when a Pod enters Service traffic* (holding traffic during JVM startup); **Liveness probes** decide *when Kubelet restarts a stuck container*.
-4. Never tie **Liveness** to external DB health, or minor DB blips will reboot your entire application fleet simultaneously.
-5. Configure Spring Boot **`server.shutdown: graceful`**, Actuator K8s health probes, and container memory `requests`/`limits` paired with `-XX:MaxRAMPercentage`.
-6. Kubernetes still requires **stateless app design** (externalize sessions to Redis and files to S3) and is often overkill for small early-stage apps compared to ECS/Cloud Run/PaaS.
+1. You tell Kubernetes **what you want**, and it keeps making that true.
+2. A **Pod** is one running copy. A **Deployment** keeps the right number of Pods.
+3. A **Service** gives Pods one fixed name. An **Ingress** brings in traffic from outside.
+4. **Readiness** decides who gets traffic. **Liveness** decides who gets restarted.
+5. Never check the database in the liveness probe.
+6. A **rolling update** replaces Pods a few at a time, so users see no downtime.
+7. The **HPA** adds and removes Pods as traffic changes.
+8. Kubernetes is powerful but heavy. Small teams can often use something easier.
 
 ## Quick check
 
-### What does a Kubernetes Deployment do?
-It declares the desired state (container image version and replica count), automatically launches replacement Pods whenever nodes or containers crash, and orchestrates controlled zero-downtime rolling updates.
+### You asked for 3 copies and one crashes. What happens?
+The Deployment sees 2 running instead of 3 and creates a new Pod. You do not have to do anything.
 
-### What does a Readiness probe control vs a Liveness probe?
-**Readiness** controls whether a Pod is added to the Service's load-balancing pool to receive user traffic (blocking calls until Spring finishes booting); **Liveness** detects frozen/broken containers so Kubelet kills and restarts them.
+### Why not call a Pod directly by its IP address?
+Pods are temporary, and a new Pod gets a new address. A Service gives you a name that does not change.
 
-### Why shouldn't Liveness probes fail when an external database temporarily disconnects?
-Failing Liveness restarts every application Pod at once; a brief 5-second database hiccup triggers a massive simultaneous JVM restart storm across the cluster.
+### An app is still starting. Which probe protects users from it?
+The readiness probe. Until it passes, the Service does not send requests to that Pod.
 
-### What role does a Kubernetes Service play for ephemeral Pods?
-Because Pods are replaced with new IP addresses on every crash or deploy, a Service exposes one stable virtual IP and DNS hostname (`order-service:8080`) tracking ready Pods automatically.
+### Why is it risky to check MySQL in the liveness probe?
+If MySQL has a short problem, every Pod fails the check and gets restarted together. That makes the problem bigger, and it does not fix MySQL.
 
-### Why is `server.shutdown: graceful` important during Kubernetes rolling updates?
-When Kubernetes sends `SIGTERM` to retire an old Pod, graceful shutdown stops accepting *new* connections while letting in-flight HTTP checkouts finish cleanly instead of cutting TCP sockets mid-request.
+### A container uses more memory than its limit. What happens?
+It is stopped and restarted. The other Pods on the same server are protected.
 
-### Can Kubernetes make a stateful monolith using in-memory `HttpSession` scale horizontally by itself?
-No. Without externalizing state (like moving sessions to Redis and uploads to S3), load-balancing requests across multiple Pods logs users out whenever they hit a different Pod.
+### Users keep getting logged out after you go from 1 Pod to 5. Why?
+Logins are probably stored in each Pod's own memory. Move the sessions to a shared place such as Redis.
 
 ## Next
 
-Next: **CI/CD** — the final module in our entire 51-lesson System Design course! Kubernetes orchestrates containers reliably once built and pushed, so how does **CI/CD** automate compiling, testing, building immutable tagged images, running preview deployments, rolling out canary releases, and keeping database migrations safe to roll back?
+**CI/CD.** Kubernetes can release a new version safely, but someone still has to build it, test it and start the release. In the final lesson, you will learn how to make all of that automatic.

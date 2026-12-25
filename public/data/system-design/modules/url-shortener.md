@@ -1,322 +1,435 @@
 ## What and why
 
-Stages 1 through 4 gave us every core building block: load balancers, caches, read replicas, sharding, unique IDs, message queues, rate limiters, monitoring, and security. Now we enter **Stage 5: Case Studies**, where we assemble those pieces to design complete production systems from scratch.
+This is your first complete design. You already know all the parts, and now you will put them together.
 
-Our first case study is a **URL Shortener** (like `tinyurl.com` or `bit.ly`). A user pastes a long link such as `https://shop.example.com/electronics/laptops?utm_source=newsletter&campaign=winter2026` and receives a compact 7-character link `https://sho.rt/a9Km2Qp`. Whenever anyone clicks `sho.rt/a9Km2Qp`, the browser redirects almost instantly to the original page.
+A URL shortener turns a long link into a short one:
 
-Why is this a classic interview design problem? Even though shortening a string sounds tiny, at scale it tests **read-heavy caching (`100:1` ratio)**, **collision-free short code generation**, **cache penetration defense**, and **asynchronous click analytics** without slowing down redirects. All numbers below are **illustrative design assumptions**, not any specific company's internal figures.
+- Long: `https://myshop.com/products/phones?id=981&ref=summer-sale&color=blue`
+- Short: `https://sho.rt/a9Km2Qp`
 
-## Functional and non-functional requirements
+When someone opens the short link, they are sent to the long one. People use this in text messages, on posters and on social media, where space is limited.
 
-Before drawing boxes, narrow the problem scope in the first 3 minutes:
+> **In one minute:** Save each long link with a short code. When someone opens the code, look up the long link and send the browser there. Links are opened far more often than they are created, so a cache does most of the work.
+
+Think of a cloakroom again. You hand over a coat and get a small numbered ticket. Later, the number is enough to find the coat.
+
+**How to read a case study:** we go through the same steps as in an interview. First we ask what is needed, then we do the maths, then we draw a simple design. Only then do we improve it.
+
+## What must it do?
 
 ### Functional requirements
-1. **Shorten a URL:** Given a valid `http`/`https` long URL, return a unique short link (with optional custom alias such as `sho.rt/spring-guide` and optional expiration date).
-2. **Redirect visitors:** When someone visits `GET /{code}`, redirect them to the stored `long_url` (or return `404 Not Found` if missing or expired).
-3. **Click analytics (basic):** Track total click count and recent daily clicks per short link without slowing down redirects.
-4. **Delete or expire links:** Allow creators to delete links and automatically reject expired links.
+
+These are the things that users can do:
+
+1. Create a short link from a long one.
+2. Open a short link and arrive at the long one.
+3. Choose an own code, such as `sho.rt/summer`.
+4. Set a date after which the link stops working.
+5. See how often a link was opened.
 
 ### Non-functional requirements
-- **Read-heavy workload:** Assume **100 reads for every 1 write** (`100:1`).
-- **Ultra-low redirect latency:** `p99 < 20 ms` at the application/cache tier so links feel instant on mobile networks.
-- **High availability (AP for redirects):** Redirects must stay up even during partial DB failovers (a brief 1-second delay showing a newly created link across replicas is fine; failing clicks on popular links is not).
-- **Short & non-guessable codes:** `7` alphanumeric characters, hard to iterate (`1, 2, 3`) so competitors cannot scrape every customer URL.
 
-## Estimation with arithmetic
+These describe how well it must work:
 
-Let's walk through capacity math explicitly using our **assumed baseline**:
-- **New links created:** Assume **10 million new links per month**.
-  - `10,000,000 / (30 × 86,400) ≈ 10,000,000 / 2,592,000 ≈ 3.86` -> roughly **4 writes/sec** average.
-  - Assume `5x` peak bursts -> **20 writes/sec** peak.
-- **Redirect traffic (100:1 read-to-write ratio):**
-  - `4 writes/sec × 100 =` **400 redirects/sec** average.
-  - During viral campaigns or `5x` bursts -> **2,000+ redirects/sec** peak (and easily `20,000/sec` if designing for a giant provider at `100M` links/month).
-- **Storage over 5 years:**
-  - Total records = `10M/month × 12 months × 5 years =` **600 million URLs**.
-  - Assume each row (`short_code`, `long_url`, `user_id`, timestamps) takes **`500 bytes`**: `600,000,000 × 500 bytes =` **300 GB** raw data (+ ~`100 GB` for indexes = **`400 GB`** over 5 years—fits comfortably on a modest sharded MySQL setup or single beefy NVMe shard, though sharding prevents single-host I/O limits).
-- **Cache memory (80/20 hot-set assumption):**
-  - Assume daily traffic generates `~35M` redirects (`400 × 86,400`), and the **20% hottest active URLs** (say, `5 million` active links × `500 bytes`) take **`2.5 GB` of Redis RAM**—tiny and super cheap to keep 95%+ reads in memory!
+- **Fast:** opening a link should add less than about 50 ms on our side.
+- **Always available:** if we are down, every link on every poster is dead.
+- **Unique:** two long links must never share a code.
+- **Not easy to guess:** people should not find other links by counting up.
+
+Now look at the CAP question from Stage 2. If something breaks, is an old answer better than an error? For opening links, yes. A link almost never changes, so we prefer availability.
+
+## Estimation
+
+These are assumptions. In an interview, say them aloud.
+
+- 10 million new links per month.
+- Each link is opened 100 times on average.
+
+| What | Calculation | Result |
+| :--- | :--- | :--- |
+| New links | 10 million / 2.5 million seconds | **4 per second** |
+| Opened links | 4 × 100 | **400 per second** |
+| At the busiest time | 400 × 5 | **2,000 per second** |
+| Links after 5 years | 10 million × 60 months | **600 million** |
+| Storage | 600 million × 500 bytes | **300 GB** |
+
+**So we need:**
+
+- Very few writes. One MySQL primary can easily handle 4 per second.
+- Many reads. This calls for a cache.
+- 300 GB fits on one machine. We do not need sharding.
+
+That last point surprises many people. They hear "600 million rows" and shout "sharding". The maths says no.
 
 ## API design
 
-Keep endpoints clean, RESTful, and versioned (except the public short redirect root path `/{code}`):
+**Create a link:**
 
-1. **Create short link:** `POST /api/v1/links` (requires auth or API key, rate-limited)
+```http
+POST /api/v1/links
+Content-Type: application/json
 
-```json
-// Request
 {
-  "longUrl": "https://docs.spring.io/spring-boot/reference/web/servlet.html",
-  "customAlias": "boot-web",
-  "expiresAt": "2027-12-31T23:59:59Z"
-}
-
-// Response (201 Created)
-{
-  "shortCode": "boot-web",
-  "shortUrl": "https://sho.rt/boot-web",
-  "longUrl": "https://docs.spring.io/spring-boot/reference/web/servlet.html",
-  "expiresAt": "2027-12-31T23:59:59Z"
+  "longUrl": "https://myshop.com/products/phones?id=981",
+  "customCode": null,
+  "expiresAt": "2027-01-01T00:00:00Z"
 }
 ```
 
-2. **Redirect visitor:** `GET /{code}`
-   - Response: **`302 Found`** with header `Location: https://docs.spring.io/...` (or `404 Not Found` / `410 Gone` if expired).
-3. **Fetch link analytics:** `GET /api/v1/links/{code}/stats` -> returns `{ "shortCode": "a9Km2Qp", "totalClicks": 14820 }`.
+```http
+HTTP/1.1 201 Created
+
+{
+  "code": "a9Km2Qp",
+  "shortUrl": "https://sho.rt/a9Km2Qp"
+}
+```
+
+If someone wants a code that is already taken, we answer 409 Conflict.
+
+**Open a link:**
+
+```http
+GET /a9Km2Qp
+
+HTTP/1.1 302 Found
+Location: https://myshop.com/products/phones?id=981
+```
+
+A code that begins with 3 tells the browser to go somewhere else. The `Location` header says where.
+
+**See the numbers:** `GET /api/v1/links/a9Km2Qp/stats`
 
 ## Data model
 
-Every shortened URL needs fast primary lookup by `short_code`:
+One table is enough for the links:
 
 ```sql
-CREATE TABLE short_links (
-    id BIGINT PRIMARY KEY,              -- Unique numeric ID (Snowflake or Ticket Range)
-    short_code VARCHAR(16) NOT NULL,    -- Base62 encoded code OR custom alias
-    long_url VARCHAR(2048) NOT NULL,
-    user_id BIGINT NULL,
+CREATE TABLE links (
+    id         BIGINT PRIMARY KEY,
+    code       VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    long_url   VARCHAR(2048) NOT NULL,
+    user_id    BIGINT NOT NULL,
     expires_at TIMESTAMP NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY uk_short_code (short_code)
+    created_at TIMESTAMP NOT NULL,
+    UNIQUE KEY uk_code (code)
 );
 ```
 
-And in **Redis Cluster** (for `< 2 ms` lookups):
-- Key: `link:{shortCode}` -> JSON or compact pipe-delimited string `https://...|epochExpiry` (TTL = e.g. `24 hours` or until `expires_at`).
-- Negative cache key for nonexistent codes: `link:{badCode}` -> `"__NULL__"` with short `60-second` TTL.
+Two details matter here:
+
+- `UNIQUE` on the code. The database itself makes sure that no code exists twice.
+- `ascii_bin` makes MySQL see `a9K` and `A9k` as different. By default, MySQL often ignores the difference between capital and small letters. Our codes would then clash.
 
 ## Simple design
 
-On Day 1, one Spring Boot container plus one MySQL instance handles `4 writes/sec` and `400 reads/sec` easily:
-
 ```mermaid
 flowchart TD
-    U["Visitor / Creator"] --> App["Spring Boot App"]
-    App --> DB[("Single MySQL DB")]
+    U["User"] --> A["Spring Boot"]
+    A --> D[("MySQL")]
 ```
 
-Step by step: `POST /api/v1/links` inserts a row into `short_links`, and `GET /{code}` runs `SELECT long_url FROM short_links WHERE short_code = ?` and returns `HTTP 302`.
+- **Create:** make a code, save the row and return the short link.
+- **Open:** find the row by its code and answer 302.
+
+With an index on `code`, this takes a few milliseconds. For a small project, this design is **finished**. Always say that in an interview, and then ask what breaks when it grows.
 
 ## What breaks as traffic grows
 
-At `20,000+ redirects/sec` during viral social launches or attacker probes, four cracks appear inside the simple design:
-
-1. **MySQL read saturation:** A single hot link shared by a celebrity hits MySQL thousands of times per second on the exact same row, burning disk/CPU while clicks lock rows if we run `UPDATE short_links SET clicks = clicks + 1` synchronously!
-2. **Random short code collision race:** Generating random 7-char strings and running `SELECT` before `INSERT` wastes DB round trips and breaks under concurrency when two servers pick the same code between `SELECT` and `INSERT`.
-3. **Sequential IDs leak volume:** Using auto-increment `1, 2, 3 -> b, c, d` lets anyone guess every link ever shortened and count your exact daily creation volume!
-4. **Cache penetration attack:** Bots requesting millions of random non-existent codes (`/zzz991x`) miss Redis every single time and hammer MySQL with `404` queries!
+1. **Popular links hit MySQL again and again.** A famous person shares one link, and the database answers the same question thousands of times.
+2. **One server is a single point of failure.** When it stops, every link is dead.
+3. **Counting clicks is slow.** If every visit runs `UPDATE links SET clicks = clicks + 1`, all visitors of a popular link wait for the same row.
+4. **People try codes that do not exist.** These are never in the cache, so each one reaches MySQL.
 
 ## Final architecture
 
-To absorb high read bursts cleanly and protect the database, layer **API Gateway rate limiting**, **Redis Cluster caching**, **sharded MySQL**, and **asynchronous Kafka click tracking**:
-
 ```mermaid
 flowchart TD
-    V["Visitors & Creators"] --> GW["API Gateway (Rate Limit + TLS)"]
-    GW --> App["Stateless Spring Boot Pods"]
-    App -->|"1. Fast lookup (< 2ms)"| RC[("Redis Cluster")]
-    App -->|"2. Miss / Write"| DB[("Sharded MySQL (by short_code)")]
-    App -->|"3. Async click event"| K[("Kafka Topic: clicks")]
-    K --> Worker["Analytics Worker"] --> ADB[("Click / Analytics Store")]
+    U["User"] --> LB["Load balancer"]
+    LB --> A["Spring Boot: several copies"]
+    A --> R["Redis: popular links"]
+    R -.->|"Not found"| D[("MySQL and a replica")]
+    A --> K["Kafka: clicks"]
+    K --> W["Click worker"]
+    W --> S[("Click statistics")]
 ```
 
-Notice how reads and writes stay separated cleanly: `95%+` of `GET /{code}` hits never touch MySQL or wait on analytics writes!
+- Several **stateless** servers stand behind the load balancer.
+- **Redis** answers most requests. MySQL is asked only when Redis does not know the code.
+- A **replica** takes over if the primary fails.
+- Clicks go to **Kafka**, and a worker counts them later.
 
-## Deep dive 1: Collision-free 7-character Base62 code generation
-
-Why **7 characters of Base62** (`0–9`, `a–z`, `A–Z`)? Let's do the math:
-- `62` characters per slot.
-- `62^7 = 3,521,614,606,208` (**~3.52 trillion** unique codes!). Even at `1,000` new links/sec non-stop, 3.52 trillion lasts over **110 years**!
-
-How do we turn a unique number into a Base62 code with **zero DB collision checks**?
-Compare three strategies:
-
-1. **Hash (`MD5`/`SHA-256`) + take first 7 Base62 chars:** Two URLs *can* collide on the first 42 bits, forcing DB retries and failing when the same user wants two distinct links for one URL.
-2. **Pre-generated Key Service (KGS) or Range Allocation:** A central Ticket DB hands each Spring Boot pod non-overlapping blocks of `10,000` numbers (`1,000,000..1,009,999`) into JVM memory! Zero collisions, zero DB checks per short link!
-3. **Scrambling sequential IDs (non-guessable):** Before Base62 encoding `id = 1000042`, scramble its bits with a fixed reversible permutation (a small **Feistel network** / XOR-multiply bijection) OR append `2` random Base62 salt characters. Example Base62 walk-through for `id = 125`:
-   - `125 / 62 = 2` remainder `1` (`alphabet[1] = 'b'`)
-   - `2 / 62 = 0` remainder `2` (`alphabet[2] = 'c'`) -> Base62 = `"cb"` (pad or offset starting ID at `100,000,000,000` so every generated code starts cleanly at 7 characters!).
-
-```mermaid
-flowchart TD
-    TDB[("Ticket DB / Range Allocator")] -->|"Lease block [100B..100B+9999]"| Pod["App Pod RAM Counter"]
-    Pod -->|"Next unique ID -> Scramble bits"| Enc["Base62 Encode -> 7 chars (e.g. a9Km2Qp)"]
-    Enc -->|"Zero collision check needed!"| DB[("Save to Sharded MySQL")]
-```
-
-## Deep dive 2: Redirect caching (`301` vs `302`) and async click analytics
-
-Why does the redirect HTTP status code matter so much?
-
-- **`301 Moved Permanently`:** Tells Chrome/Safari *"Cache this redirect forever locally!"* Next time the user clicks `sho.rt/a9Km2Qp`, the browser goes straight to the destination URL **without hitting your servers**. Great for cutting server bills, **bad if you need accurate click analytics or fast link updates**!
-- **`302 Found` (Temporary Redirect):** Tells the browser to ask your server every visit so you count **every single click** and honor link deletions/expirations immediately!
-
-And never run `UPDATE short_links SET clicks = clicks + 1` during the `GET /{code}` HTTP request—row locks on one viral link would freeze thousands of concurrent redirects! Instead, check Redis (`< 2 ms`), emit a tiny `ClickEvent` onto **Kafka** asynchronously (or in-memory micro-batch), and return `302` right away:
+Here is what happens when somebody opens a link:
 
 ```mermaid
 sequenceDiagram
-    participant B as Visitor Browser
-    participant App as Spring Boot App
-    participant R as Redis Cluster
-    participant K as Kafka Click Topic
-    B->>App: GET /a9Km2Qp
-    App->>R: GET link:a9Km2Qp
-    R-->>App: Cache HIT (long_url) in 1ms
-    App--)K: Async send ClickEvent(a9Km2Qp, userAgent, ipHash)
-    App-->>B: HTTP 302 Found (Location: https://...)
+    participant U as User
+    participant A as Spring Boot
+    participant R as Redis
+    participant D as MySQL
+    participant K as Kafka
+    U->>A: GET /a9Km2Qp
+    A->>R: Do you know a9Km2Qp?
+    alt Yes
+        R-->>A: Long link
+    else No
+        A->>D: Find a9Km2Qp
+        D-->>A: Long link
+        A->>R: Remember it for a day
+    end
+    A->>K: One click (do not wait)
+    A-->>U: 302, go to the long link
 ```
 
-## Failure handling
+## Deep dive 1: creating the code
 
-Let's examine four production failure modes cleanly:
+This is the part that interviewers like most.
+
+### Which characters?
+
+We use `0-9`, `a-z` and `A-Z`. That is `10 + 26 + 26 = 62` characters, so it is called **Base62**. All of them are safe in a link.
+
+### How long?
+
+Each extra character multiplies the number of codes by 62:
+
+| Length | Possible codes |
+| :--- | :--- |
+| 5 | 916 million |
+| 6 | 57 billion |
+| 7 | 3.5 trillion |
+
+We need 600 million in 5 years. Six would be enough, and seven leaves a lot of room.
+
+### Three ways to make a code
+
+**Way 1: hash the long link and take 7 characters.**
+
+- **Good:** easy.
+- **Bad:** two different links can give the same 7 characters. This is called a **collision**. You must check for it and try again.
+
+**Way 2: a random code.**
+
+- **Good:** hard to guess.
+- **Bad:** collisions are possible here too, but rare. The `UNIQUE` rule catches them, and you try again.
+
+**Way 3: a number, written in Base62.**
+
+Give each link a unique number and write it with 62 characters instead of 10. For example, 125 is `2 × 62 + 1`, so its code is `21`.
+
+- **Good:** there are never collisions, because each number is used once.
+- **Bad:** codes follow each other. After `21` comes `22`, so anybody can look through all links.
+
+Several servers can create numbers without asking each other all the time. Each one takes a block of 1,000 numbers, as you learned in the ID lesson.
+
+To hide the order, we mix the number before we write it. The mixing must be reversible, so that two numbers never give the same result:
 
 ```mermaid
 flowchart TD
-    Req["GET /unknown1"] --> L1["L1 Local Caffeine Cache (hot keys)"]
-    L1 -->|"Miss"| Redis["Redis Cluster"]
-    Redis -->|"Cached __NULL__ (60s)"| E404["Return 404 Fast (Protects MySQL!)"]
-    Redis -->|"Miss"| DB[("MySQL Shard")]
-    DB -->|"Not found"| SaveNull["Write __NULL__ TTL 60s to Redis -> 404"]
+    A["Number: 1000042"] --> B["Mix it"]
+    B --> C["A number that looks random"]
+    C --> D["Write it in Base62"]
+    D --> E["Fill up to 7 characters"]
 ```
 
-1. **Cache penetration (malicious random 404 floods):** Store a `"__NULL__"` marker in Redis for `60 seconds` (or keep an in-memory **Bloom Filter** front guard) so repeated scans of `/bad999` never hit MySQL!
-2. **Viral hot key overwhelming one Redis shard:** Mirror ultra-hot short links for `5 seconds` inside each Spring Boot pod's local **Caffeine L1 cache**, shielding Redis primaries completely during celebrity shares.
-3. **Database shard scaling:** Shard `short_links` cleanly by `hash(short_code)` so every redirect knows the exact shard in one step.
-4. **Malicious/phishing destinations:** Validate URL schemes (`http`/`https` only—block `javascript:` XSS payloads!), enforce rate limits on `POST /api/v1/links`, and asynchronously screen newly shortened URLs against blocklists (such as Google Safe Browsing).
+**Be honest about this:** mixing stops people from counting up, but it is not real protection. A clever person could find the pattern. If a link must be secret, use a long random code, or ask for a login.
+
+**Which one would I choose?** Way 3 for large systems. For a smaller one, way 2 is easier and works very well.
+
+## Deep dive 2: 301 or 302?
+
+Both send the browser to another address. The difference is what the browser remembers:
+
+| | 301: moved forever | 302: moved for now |
+| :--- | :--- | :--- |
+| Browser | May remember it and skip us next time | Asks us each time |
+| Load on us | Lower | Higher |
+| Counting clicks | We miss some | We see almost all |
+| Changing or stopping a link | Hard, browsers have the old one | Works at once |
+
+```mermaid
+flowchart TD
+    A["A visitor opens the link again"] --> B{"What did we answer last time?"}
+    B -->|"301"| C["The browser goes straight there"]
+    C --> D["We do not see this click"]
+    B -->|"302"| E["The browser asks us again"]
+    E --> F["We count it and check the expiry"]
+```
+
+We want to count clicks and stop expired links, so we choose **302**. If neither mattered to you, 301 would save a lot of traffic.
+
+### Counting without slowing anyone down
+
+The user should not wait for our statistics. So we send a small message, "a9Km2Qp was opened", and answer immediately.
+
+A worker collects many clicks and writes them together. Instead of 5,000 updates, it writes one: "add 5,000".
+
+If Kafka has a problem, we may lose some clicks. That is acceptable. A lost click is much better than a link that does not work.
+
+## Failure handling
+
+| What happens | What we do |
+| :--- | :--- |
+| Redis is down | Read from MySQL, with a limit so that it is not overloaded |
+| MySQL primary fails | The replica takes over. Links in Redis work all the time |
+| Kafka is down | Open links anyway. Some clicks are lost |
+| Someone tries millions of wrong codes | Remember "does not exist" in Redis for 1 minute. Limit requests per IP |
+| One link is extremely popular | Keep it in each server's own memory for some seconds |
+| Someone creates links to dangerous sites | Check links against a list of known bad sites, and allow only `http` and `https` |
+
+The last one is often forgotten. Criminals like short links, because they hide where a link leads.
 
 ## How to present it in a 45-minute interview
 
-- **0–5 min:** Clarify requirements (custom alias? expiry? click analytics? `100:1` read-heavy? `301` vs `302` choice!).
-- **5–10 min:** Quick math (`4 writes/s`, `400 reads/s`, `600M` rows ≈ `300 GB` in 5 years, `2.5 GB` hot cache).
-- **10–25 min:** API + Schema (`UK` on `short_code`), simple design -> final scaled diagram (`Gateway -> App -> Redis -> Sharded MySQL` + `Kafka` analytics).
-- **25–38 min:** Deep dive into **Base62 Range Allocation + bit scrambling** (no `SELECT` collision loop!) and **`302` + async Kafka click aggregation**.
-- **38–45 min:** Walk through **cache penetration (`__NULL__` / Bloom filter)**, **hot-key L1 caching**, rate limiting link creation, and security (`javascript:` rejection).
+| Time | What to do |
+| :--- | :--- |
+| 0 to 5 min | Ask questions: own codes? Expiry? Statistics? |
+| 5 to 10 min | Maths: 4 writes and 400 reads per second, 300 GB |
+| 10 to 20 min | API, table and the simple design |
+| 20 to 35 min | Cache and Kafka, then explain how codes are made |
+| 35 to 45 min | Failures, and what you would improve next |
+
+**Say this early:** "It has 100 times more reads than writes, so I will focus on making reads fast." It shows that you use the numbers.
 
 ## Spring Boot connection
 
-Implementing fast `302` redirect lookup with Redis caching and safe URL scheme validation:
+Making the code:
+
+```java
+@Component
+public class CodeMaker {
+
+    private static final String CHARS =
+            "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    private static final long MAX = 3_521_614_606_208L;   // 62 to the power of 7
+    private static final long MIX = 1_000_003L;           // shares no factor with 62
+
+    public String make(long id) {
+        long number = (id * MIX) % MAX;
+        char[] code = new char[7];
+        for (int i = 6; i >= 0; i--) {
+            code[i] = CHARS.charAt((int) (number % 62));
+            number /= 62;
+        }
+        return new String(code);
+    }
+}
+```
+
+- `id` must be smaller than `MAX`. With 600 million links, we are far below it.
+- Because `MIX` and 62 share no common factor, two different IDs never give the same result.
+- The loop takes one character at a time, from right to left.
+
+Opening a link:
 
 ```java
 @RestController
 public class RedirectController {
 
-    private final LinkLookupService lookupService;
-    private final KafkaTemplate<String, ClickEvent> kafkaTemplate;
+    private final LinkService links;
+    private final ClickPublisher clicks;
 
-    public RedirectController(
-            LinkLookupService lookupService,
-            KafkaTemplate<String, ClickEvent> kafkaTemplate) {
-        this.lookupService = lookupService;
-        this.kafkaTemplate = kafkaTemplate;
+    public RedirectController(LinkService links, ClickPublisher clicks) {
+        this.links = links;
+        this.clicks = clicks;
     }
 
-    @GetMapping("/{code:[a-zA-Z0-9_-]{4,16}}")
-    public ResponseEntity<Void> redirect(
-            @PathVariable String code,
-            HttpServletRequest req) {
-        String longUrl = lookupService.resolveActiveUrl(code);
-        if (longUrl == null) {
-            return ResponseEntity.notFound().build();
-        }
-        // Asynchronous fire-and-forget click event; never block redirect on DB writes.
-        kafkaTemplate.send("link-clicks", code, new ClickEvent(code, Instant.now(), req.getRemoteAddr()));
-        return ResponseEntity.status(HttpStatus.FOUND)
-            .location(URI.create(longUrl))
-            .build();
+    @GetMapping("/{code:[a-zA-Z0-9-]{4,16}}")
+    public ResponseEntity<Void> open(@PathVariable String code) {
+        return links.findActive(code)
+                .map(longUrl -> {
+                    clicks.publish(code);
+                    return ResponseEntity.status(HttpStatus.FOUND)
+                            .location(URI.create(longUrl))
+                            .<Void>build();
+                })
+                .orElse(ResponseEntity.notFound().build());
     }
 }
 ```
 
-```java
-@Service
-public class LinkLookupService {
+- The pattern in `@GetMapping` accepts only normal codes. Strange requests never reach our service.
+- `findActive` looks in Redis first and then in MySQL. It returns nothing if the link has expired.
+- `clicks.publish` must catch its own errors, so that a problem with Kafka never stops a visitor.
 
-    private final ShortLinkRepository repo;
-
-    public LinkLookupService(ShortLinkRepository repo) {
-        this.repo = repo;
-    }
-
-    @Cacheable(value = "shortLinks", key = "#code")
-    public String resolveActiveUrl(String code) {
-        // Note: configure RedisCacheManager with a short TTL for null/missing entries or return an Optional wrapper.
-        return repo.findByShortCode(code)
-            .filter(link -> link.getExpiresAt() == null || link.getExpiresAt().isAfter(Instant.now()))
-            .map(ShortLink::getLongUrl)
-            .orElse(null);
-    }
-}
-```
-
-Line by line:
-- Path regex `{code:[a-zA-Z0-9_-]{4,16}}` prevents short-link route conflicts with `/api/...` or `/actuator/...`.
-- `HttpStatus.FOUND` (`302`) ensures browsers revisit your service so analytics capture clicks cleanly (swap to `MOVED_PERMANENTLY` `301` only when zero analytics and maximum CDN/browser offloading are desired).
-- `@Cacheable(value = "shortLinks", key = "#code")` checks Redis automatically before falling back to MySQL; pair `RedisCacheConfiguration` with null-value caching or explicit `"__NULL__"` sentinels to prevent penetration floods.
+**A detail with expiry:** suppose a link expires in 10 minutes. If Redis keeps it for a day, it works too long. So use the shorter of the two times, or save the expiry date with the link and check it every time.
 
 ## Real-world example
 
-Services like **Bitly** and **TinyURL** shorten long marketing, SMS, and social links into compact 7-character domains while serving massive read-to-write ratios (`50:1` to `100:1+`) and real-time click dashboards. The architecture above is an **illustrative design** built from standard distributed systems primitives (Redis caching, range-allocated Base62 IDs, sharded relational storage, and Kafka event pipelines), rather than claiming proprietary internals of any single vendor.
+**Bitly** and **TinyURL** are well-known services of this kind. Our design is an illustration built from standard parts. It is not a description of how these companies do it.
+
+You will find the same idea inside other products. Text messages from delivery companies, for example, often use short links of their own.
 
 ## Trade-offs
 
-| Decision | Chosen Approach | Alternative | Trade-off |
-| :--- | :--- | :--- | :--- |
-| Redirect code | **`302 Found`** | `301 Moved Permanently` | `302` tracks clicks accurately & honors deletes immediately; `301` saves server hits via browser cache |
-| Short code generation | **Range IDs + scramble + Base62** | Random string + DB retry | Range+Base62 guarantees zero collisions in RAM; random retry needs DB round trips |
-| Missing codes | **Short-TTL `"__NULL__"` cache / Bloom filter** | Direct DB query on miss | Stops bots from flooding MySQL on fake codes; adds tiny memory/false-positive check |
-| Storage | **MySQL sharded by `short_code`** | NoSQL KV (DynamoDB / Cassandra) | Sharded MySQL gives clean SQL/ACID custom aliases; DynamoDB scales writes effortlessly with simple key-value model |
+| Decision | We chose | We gave up |
+| :--- | :--- | :--- |
+| 302 instead of 301 | Exact numbers, control over links | More traffic for us |
+| Counting through Kafka | Fast answers | Numbers are a few seconds late |
+| Numbers in Base62 | No collisions | We need unique IDs |
+| MySQL without sharding | A simple system | We must check again if we grow 50 times |
+
+Would a key-value database such as DynamoDB also work? Yes, very well. We always search by one key. MySQL is fine at this size, and you already know it.
 
 ## Confusion trap
 
-### Mistake 1: Checking code uniqueness with `SELECT` then `INSERT` without a UNIQUE constraint
-**Wrong idea:** "Generate a random 7-char code, run `existsByCode`, and if false, `save()`!"
-**Correct idea:** Two pods generating the same code 1 ms apart both pass `existsByCode == false`, then collide on insert! Either enforce `UNIQUE KEY uk_short_code` with retry handling, or better, use pre-allocated **range counters + Base62** so duplicates are impossible.
+### Mistake 1: "Check whether the code is free, then save it"
+**Wrong idea:** First `SELECT`, then `INSERT`.
+**Correct idea:** Two servers can check at the same moment, and both see "free". Let the `UNIQUE` rule decide, and try again if it fails.
 
-### Mistake 2: Updating click counts synchronously inside the MySQL `short_links` row
-**Wrong idea:** "Run `UPDATE short_links SET clicks = clicks + 1` inside `GET /{code}` so counts stay 100% live."
-**Correct idea:** A viral link getting `5,000` clicks/sec will serialize on one InnoDB row lock and freeze redirects! Push click events onto **Kafka** and batch-aggregate counts asynchronously.
+### Mistake 2: "600 million rows need sharding"
+**Wrong idea:** Big numbers always need many databases.
+**Correct idea:** 300 GB and 4 writes per second fit on one server. Look at the maths first.
 
-### Mistake 3: Forgetting `301` browser caching breaks click tracking and link edits
-**Wrong idea:** "Always return `301` because it means permanent redirect."
-**Correct idea:** Browsers cache `301` aggressively on disk; once cached, neither your click analytics nor destination-URL updates will run on repeat clicks from that browser. Use `302` whenever analytics or link mutability matters.
+### Mistake 3: "301 is the correct code, because the link never changes"
+**Wrong idea:** Permanent sounds right.
+**Correct idea:** Browsers remember a 301. You could not count all clicks, and stopping a link would not work for everyone.
 
 ## Interview tip
 
-Lead right away with the **read-heavy ratio (`100:1`)** and **redirect latency goal**:
-> Because URL shorteners are dramatically read-heavy (`100:1`), I optimize `GET /{code}` for `< 20 ms` redirects using **Redis Cluster + L1 hot-key caching**, `"__NULL__"` cache-penetration guards, **`302 Found`** for accurate tracking, and asynchronous **Kafka** click events so redirects never touch SQL locks. For writes (`POST /links`), I lease non-overlapping numeric ranges per app pod, scramble IDs to avoid predictable sequential links, and **Base62 encode** into 7 characters (`~3.52 trillion` unique codes) with zero collision retries.
+**Question:** "How do you create short codes that are unique?"
 
-Follow-up question to expect:
-- *"What if someone passes `javascript:alert(1)` as `longUrl`?"* Always validate scheme (`http` or `https` only) before storing or redirecting!
+**A strong answer:**
+
+> I would give each link a unique number and write it in Base62. Seven characters give about 3.5 trillion codes, far more than we need. Each server takes a block of numbers, so they do not have to ask a central place every time. There are no collisions, because no number is used twice. To stop people from counting through the links, I mix the number with a reversible step first. The database also has a unique rule as a safety net.
+
+**Follow-up questions:**
+
+- "What if two people shorten the same link?" Give each their own code. They may want separate statistics and expiry dates.
+- "What if a server crashes with unused numbers?" They are lost, and that is fine.
+- "How would you handle 100 times more traffic?" 40,000 reads per second is work for a Redis Cluster. 400 writes per second is still fine for one primary, but the storage would then need sharding by code.
 
 ## Key takeaways
 
-1. A URL Shortener is an **extremely read-heavy (`~100:1`)** key-value system prioritizing ultra-fast `< 20 ms` redirect reads.
-2. **7 characters of Base62** (`0–9`, `a–z`, `A–Z`) yield `~3.52 trillion` unique URLs (`62^7`).
-3. Lease numeric **ID ranges per pod + scramble bits + Base62** so short codes generate in RAM with zero DB collision checks and aren't trivially guessable.
-4. Keep `95%+` of redirects in **Redis Cluster** (plus short L1 Caffeine cache for viral hot links) and shard MySQL by `short_code` hash for hundreds of millions of rows.
-5. Defend against **cache penetration** (fake `/random` 404 scans) using short-TTL `"__NULL__"` cache entries or a Bloom filter.
-6. Choose **`302 Found`** when you need click analytics and fast link expiration, or **`301`** only when maximizing browser caching and offloading traffic.
-7. Record clicks asynchronously over **Kafka** so `UPDATE clicks = clicks + 1` never creates MySQL row-lock bottlenecks on redirects.
+1. Start with requirements and maths. They decide the design.
+2. This system has about 100 reads for every write, so a **cache** is the key part.
+3. Seven **Base62** characters give 3.5 trillion codes.
+4. A unique number in Base62 never collides. Mix it to hide the order.
+5. A **unique rule** in the database is always your safety net.
+6. **302** lets you count clicks and stop links. **301** saves traffic.
+7. Count clicks through a queue, so that nobody has to wait.
+8. Do not shard before the numbers demand it.
 
 ## Quick check
 
-### Why encode IDs in Base62?
-Base62 uses `62` URL-safe characters (`0–9`, `a–z`, `A–Z`), packing huge numbers into ultra-short `7`-character strings (`62^7 ≈ 3.52 trillion` unique combinations).
+### Why do we need a cache but no sharding?
+There are many reads, up to 2,000 per second, but only 4 writes per second and 300 GB of data.
 
-### Should you return `301` or `302` for click analytics?
-Return **`302 Found`**, because browsers cache `301` permanently and skip hitting your server on repeat clicks, breaking analytics and immediate deletions.
+### What is Base62?
+A way to write numbers with 62 characters: digits, small letters and capital letters.
 
-### Why is generating random codes and checking `SELECT` before `INSERT` flawed?
-Even with a `SELECT` check, concurrent pods can pick the same code milliseconds apart and fail—plus DB round trips slow down link creation. Range-allocated counters + Base62 eliminate collisions in RAM.
+### Why do we choose 302 and not 301?
+With 302, the browser asks us each time. So we can count clicks and stop expired links.
 
-### How do you stop fake random 404 URLs from overwhelming MySQL?
-Cache missing keys as short-TTL `"__NULL__"` entries in Redis (or guard lookups with an in-memory Bloom filter) so invalid probes return `404` without hitting the database.
+### What is wrong with adding 1 to a counter in MySQL on every visit?
+All visitors of a popular link would wait for the same row. A queue and a worker avoid that.
 
-### Why shouldn't `GET /{code}` run `UPDATE short_links SET clicks = clicks + 1` directly?
-Simultaneous clicks on a viral short link contend on the exact same database row lock, stalling redirects; emitting click events asynchronously to Kafka keeps redirects fast.
+### Why do we mix the number before making the code?
+Otherwise the codes would follow each other, and anyone could look through all links by counting.
 
-### Why scramble sequential range IDs before Base62 encoding?
-Purely sequential Base62 codes (`1, 2, 3 -> b, c, d`) let outsiders iterate all stored links and inspect your exact daily creation rate.
+### Someone asks for millions of codes that do not exist. How do you protect MySQL?
+Remember "does not exist" in Redis for a short time, and limit requests from each address.
 
 ## Next
 
-Next: **Rate Limiter** — in our URL Shortener, we placed a rate limiter in front of `POST /links` so bots cannot exhaust our short-code space or spam phishing links. Now let's open up that box and design a **Distributed Rate Limiter** handling tens of thousands of checks per second across multiple gateway nodes!
+**Rate Limiter.** We said several times, "limit the number of requests". Next, you will design the system that does exactly that, and does it for every request without slowing anyone down.

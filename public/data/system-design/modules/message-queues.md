@@ -1,267 +1,291 @@
 ## What and why
 
-In our previous lesson on Back-of-the-Envelope Estimation, we calculated how many requests per second our servers, caches, read replicas, and shards must handle during normal hours and 3x to 5x peak spikes. Our architecture now has a load balancer, stateless Spring Boot app servers, Redis caches, read replicas, and sharded databases.
+In Stage 1, we built a system that answers requests quickly. But some work is slow, and the user does not need to wait for it.
 
-Now imagine a user clicks **Place Order** on your e-commerce app. In a basic CRUD design, one `@PostMapping("/orders")` controller method runs five steps back-to-back on the same HTTP thread:
+Look at what happens when someone places an order:
 
-1. Save the order row in MySQL (`30 ms`).
-2. Deduct stock in the inventory service (`50 ms`).
-3. Send a confirmation email through an external SMTP provider (`800 ms`).
-4. Generate a PDF invoice (`400 ms`).
-5. Record an event in the analytics database (`120 ms`).
+| Step | Time |
+| :--- | :--- |
+| Save the order | 20 ms |
+| Send a confirmation email | 800 ms |
+| Update the sales report | 300 ms |
+| **The user waits** | **1,120 ms** |
 
-The user waits `1,400 ms` just to see a confirmation page. Worse, if the email provider stalls for `10 seconds` during a sale, Tomcat request threads fill up waiting on email, and customers cannot place orders at all.
+The user only cares about the first line. It gets worse: if the email company has a problem, the whole order fails. The customer could not buy a phone because an **email** could not be sent.
 
-What breaks if we do not fix this? A non-critical task (sending email or logging analytics) crashes your core revenue path (taking orders), and a 3x flash-sale spike overwhelms slow workers.
+> **In one minute:** A message queue is a waiting line for work. Your app writes a short message, such as "order 42 was created", and replies to the user at once. Other programs read the messages and do the slow work later.
 
-A **message queue** (such as Apache Kafka or RabbitMQ) solves this by letting the order service drop follow-up work into a durable buffer and reply right away. What new problem does this create? Follow-up tasks finish later (eventually), messages can arrive twice or fail repeatedly, and your team must run and monitor a broker cluster.
+Think of a restaurant. The waiter does not stand in the kitchen until your food is ready. They pin your order on a board and go to the next table. The cooks take orders from the board when they are ready.
 
-## How a message queue works step by step
+## How it works
 
-Think of a busy restaurant counter. When you pay, the cashier does not stop taking orders to cook your burger. Instead, the cashier prints an order ticket, clips it onto the kitchen rail, and hands you a receipt in `5 seconds`. Cooks pull tickets at their own steady pace.
+Three words you need:
 
-In software, the **producer** is the cashier (your Order service), the **broker** is the ticket rail (Kafka or RabbitMQ), and the **consumer** is a cook (Email, Inventory, or Analytics workers).
-
-```mermaid
-flowchart TD
-    User["Customer Browser"] -->|"1. POST /orders"| OrderSvc["Order Service (Producer)"]
-    OrderSvc -->|"2. Save order in MySQL"| OrderDB[("MySQL Orders Shard")]
-    OrderSvc -->|"3. Publish OrderCreated event"| Topic[("Broker Topic: orders")]
-    OrderSvc -->|"4. Return 201 Created (40 ms)"| User
-    Topic --> Email["Email Consumers"]
-    Topic --> Inv["Inventory Consumers"]
-    Topic --> Ana["Analytics Consumers"]
-```
-
-Notice the two phases here. The synchronous path (steps 1 to 4) finishes in roughly `40 ms` because a MySQL insert and a broker append are both fast operations. The asynchronous workers fan out afterwards, so slow SMTP servers never block checkout.
-
-Assume a flash sale pushes **3,000 orders/sec** into your Order service for 60 seconds, while your Email worker can only send **500 emails/sec**:
-
-1. In second 1, the Order service appends `3,000` `OrderCreated` events to the broker and returns `201 Created` to all `3,000` buyers.
-2. The Email workers send `500` emails in second 1. The remaining `2,500` events stay safely stored on disk inside the broker.
-3. After 60 seconds, `180,000` orders arrived and `30,000` emails went out. The unread backlog (**consumer lag**) is `150,000` messages.
-4. Once the burst ends, Email workers drain those `150,000` queued messages over the next 5 minutes without dropping one email.
-
-Smoothing sudden bursts like this is called **load leveling**.
-
-## Topics, partitions, offsets, and consumer groups in Kafka
-
-Not all brokers store messages alike. Traditional queues like **RabbitMQ** push tasks to workers and delete each message once acknowledged (**ack**). Event streaming logs like **Apache Kafka** append messages to an immutable disk log and keep them for a retention window (such as 7 days), even after consumers read them.
-
-Let's define Kafka's four key terms with small numbers:
-
-1. **Topic:** A named stream of events, such as `orders`.
-2. **Partition:** Each topic splits into ordered, append-only logs (`Partition 0`, `Partition 1`, `Partition 2`) across broker nodes so one machine never limits writes. Ordering is guaranteed **only within one partition**, never across different partitions.
-3. **Message key:** Passing `orderId = 42` as the key lets Kafka compute `hash("42") % 3 = 1`, so `OrderCreated`, `OrderPaid`, and `OrderShipped` for order `42` all land inside `Partition 1` in strict order.
-4. **Offset:** Each record inside a partition receives a sequential position (`0`, `1`, `2`, `3`). Each consumer group saves its **offset** (bookmark) per partition.
-
-```mermaid
-flowchart TD
-    Prod["Producer writes key=order-42"] -->|"hash(key) % 3 = 1"| P1
-    subgraph TopicOrders["Topic: orders (3 Partitions)"]
-        P0["Partition 0: [0, 1, 2]"]
-        P1["Partition 1: [0: Created, 1: Paid, 2: Shipped]"]
-        P2["Partition 2: [0, 1]"]
-    end
-    subgraph EmailGroup["Consumer Group: email-workers"]
-        C1["Email Worker 1 (P0, P1)"]
-        C2["Email Worker 2 (P2)"]
-    end
-    subgraph AnalyticsGroup["Consumer Group: analytics-workers"]
-        A1["Analytics Worker 1 (P0, P1, P2)"]
-    end
-    P0 --> C1
-    P1 --> C1
-    P2 --> C2
-    P0 --> A1
-    P1 --> A1
-    P2 --> A1
-```
-
-Two core Kafka rules appear right in this diagram. First, **within one consumer group** (`email-workers`), each partition belongs to only one worker at a time so two workers never email the same customer twice. Second, **independent consumer groups** (`email-workers` and `analytics-workers`) track separate offsets, so both groups read the full stream without deleting each other's events.
-
-What happens if you add a 4th pod to `email-workers` while `orders` has only 3 partitions? Workers 1, 2, and 3 handle one partition each, and Worker 4 sits **idle** doing zero work. To run more parallel workers in one group, you must increase the partition count.
-
-## Comparing Kafka and RabbitMQ
-
-Kafka and RabbitMQ solve different primary workloads:
-
-| Feature | Apache Kafka (Event Log) | RabbitMQ (Task Queue) |
+| Word | Meaning | In the restaurant |
 | :--- | :--- | :--- |
-| Delivery model | Consumers **pull** batches by offset | Broker **pushes** messages to workers |
-| After read | Kept on disk for retention window (replayable) | Removed from queue after `ack` |
-| Parallel scaling | Capped by topic partition count | Add competing workers on one queue anytime |
-| Routing | Topic + key hash to partition | Rich exchanges (`direct`, `topic`, `headers`) |
-| Best fit | High-throughput streams, audit logs, multi-group fan-out | Background jobs, per-message routing, priority/delay queues |
-
-Pick **RabbitMQ** for classic background tasks (such as resizing photos) needing flexible routing, priority queues, or dynamic worker scaling without partition limits. Pick **Kafka** when several independent services consume the same business events, when strict per-key order at high throughput matters, or when you want to replay older events to populate a new database or search index.
-
-## Failure cases and dead-letter topics
-
-Queues absorb spikes, yet they introduce four failure scenarios you must design for.
-
-First, **a poison message traps a worker in a crash loop**. Suppose offset `500` holds malformed JSON that throws an unhandled exception before committing offset `500`. Kafka re-delivers offset `500` after restart, crashing forever and stalling `501` and `502` behind it. Fix this with bounded retries (say, 3 attempts with backoff) followed by routing the broken record into a **Dead-Letter Topic (DLT)** such as `orders-dlt`, then committing offset `500` so the main partition moves on.
+| **Producer** | The program that sends messages | The waiter |
+| **Broker** | The server that stores messages | The board |
+| **Consumer** | The program that reads and handles them | The cook |
 
 ```mermaid
-stateDiagram-v2
-    [*] --> Consuming: Read offset 500
-    Consuming --> Acked: Processing succeeds
-    Acked --> [*]: Commit offset 500
-    Consuming --> Retrying: Exception thrown (attempt 1..3)
-    Retrying --> Consuming: Backoff elapsed
-    Retrying --> DeadLetterTopic: Retries exhausted
-    DeadLetterTopic --> [*]: Send alert and advance to 501
+flowchart TD
+    U["User places an order"] --> O["Order service"]
+    O --> D[("Save the order")]
+    O --> B["Broker: order 42 created"]
+    B --> E["Email service"]
+    B --> R["Report service"]
+    B --> S["Stock service"]
 ```
 
-Second, **consumer lag climbs silently**. If producers emit `2,000` events/sec while workers handle `1,200` events/sec, backlog grows by `800` events every second. If lag exceeds the retention period (say, 7 days), old unprocessed events vanish. Monitor lag metrics continuously and scale partitions and workers early.
+The user now waits about 25 ms: 20 ms to save the order and a few more to write the message. Emails and reports happen a moment later.
 
-Third, **duplicate delivery occurs after a crash**. A worker reads offset `500`, sends an email, and crashes just before saving offset `500`. Its replacement receives offset `500` again. Consumers must therefore be safe to re-run (we cover **idempotent consumers** in detail soon).
+This is called **asynchronous** work. The producer does not wait for the result.
 
-Fourth, **dual-write mismatch between MySQL and Kafka**. If MySQL commits order `42` and the network drops right before `kafkaTemplate.send(...)`, your database has an order with no Kafka event. Writing the event to an `outbox` table inside the **same MySQL transaction** and forwarding rows to Kafka (**Transactional Outbox**) closes that gap.
+### Benefit 1: a problem in one place stays there
+
+If the email service is down for ten minutes, orders still work. The messages wait in the broker. When the email service comes back, it continues where it stopped.
+
+### Benefit 2: it absorbs sudden traffic
+
+Suppose a sale begins, and 3,000 orders arrive per second for one minute. Your email service can send only 500 per second.
+
+- Orders created: `3,000 × 60 = 180,000`
+- Emails sent in that minute: `500 × 60 = 30,000`
+- Still waiting: **150,000**
+
+Nothing is lost. After the rush, the email service needs `150,000 / 500 = 300` seconds, or 5 minutes, to finish, if few new orders arrive. Some emails are a little late, and nobody minds.
+
+The number of waiting messages is called **lag**. If it keeps growing even on a normal day, you need more consumers.
+
+## Inside Kafka
+
+**Apache Kafka** is one of the most popular brokers. It has a few ideas of its own.
+
+### Topics and partitions
+
+A **topic** is a named stream of messages, such as `orders`.
+
+A topic is split into **partitions**. Think of them as several checkout lanes in a supermarket. More lanes means more work at the same time.
+
+```mermaid
+flowchart TD
+    P["Order service"] --> T["Topic: orders"]
+    T --> P0["Partition 0"]
+    T --> P1["Partition 1"]
+    T --> P2["Partition 2"]
+    P0 --> C1["Email worker 1"]
+    P1 --> C2["Email worker 2"]
+    P2 --> C2
+```
+
+### Order is kept only inside one partition
+
+Suppose order 42 is created, paid and then shipped. These three messages must be handled in this order. If they were in different partitions, "shipped" might be read before "paid".
+
+The solution is a **key**. Kafka sends all messages with the same key to the same partition. So we use the order ID as the key, and all the messages about order 42 stay in the right order.
+
+Between different orders there is no fixed order, and we do not need one.
+
+### Consumer groups
+
+A **consumer group** is a team that shares the work. Each partition is read by only **one** member of the team.
+
+- With 3 partitions and 2 workers, one worker reads two partitions.
+- With 3 partitions and 3 workers, each reads one.
+- With 3 partitions and 5 workers, **two have nothing to do**.
+
+Different teams do not disturb each other. The email team and the report team each get every message.
+
+### Offsets
+
+Each message in a partition has a number: 0, 1, 2 and so on. This is its **offset**. A group remembers the last offset it finished, like a bookmark. After a restart, it continues from there.
+
+Kafka does **not** delete a message after it is read. It keeps messages for a set time, such as 7 days. So you can add a new service next week and let it read the old messages.
+
+## When a message fails
+
+Suppose one message contains a broken email address. The consumer fails and tries again, and again, forever. Behind it, thousands of good messages wait. This is called a **poison message**.
+
+The solution is to give up after a few tries, and move the bad message to a separate place:
+
+```mermaid
+flowchart TD
+    A["Read a message"] --> B{"Did it work?"}
+    B -->|"Yes"| C["Go to the next one"]
+    B -->|"No"| D{"Tried 3 times?"}
+    D -->|"No"| W["Wait a little"] --> B
+    D -->|"Yes"| E["Move it to the dead-letter topic"]
+    E --> C
+```
+
+That separate place is called a **dead-letter topic** or **dead-letter queue**. A person can look at it later. Set an alert on it, or nobody will notice.
+
+## Kafka or RabbitMQ?
+
+**RabbitMQ** is another popular broker. The two work differently:
+
+| | Kafka | RabbitMQ |
+| :--- | :--- | :--- |
+| Compare it to | A diary that many people can read | A to-do list. Finished items are removed |
+| After reading | The message stays for some time | The message is normally deleted |
+| Can you read old messages again? | Yes | Not with a normal queue |
+| Best for | Streams of events for many services | Jobs that one worker should do |
+| Strong point | Very high volume | Flexible rules for sending messages |
+
+For "tell many services that an order was created", choose Kafka. For "resize this image once", RabbitMQ is often simpler.
 
 ## Spring Boot connection
 
-Spring Boot connects via **Spring for Apache Kafka** (`spring-kafka`).
+Add `spring-kafka`, then set it up:
 
-In `pom.xml` (check your Spring Boot parent POM for managed versions):
+```properties
+spring.kafka.bootstrap-servers=localhost:9092
+spring.kafka.producer.acks=all
+spring.kafka.producer.value-serializer=org.springframework.kafka.support.serializer.JsonSerializer
 
-```xml
-<dependency>
-    <groupId>org.springframework.kafka</groupId>
-    <artifactId>spring-kafka</artifactId>
-</dependency>
+spring.kafka.consumer.group-id=email-workers
+spring.kafka.consumer.auto-offset-reset=earliest
+spring.kafka.consumer.value-deserializer=org.springframework.kafka.support.serializer.JsonDeserializer
+spring.kafka.consumer.properties.spring.json.trusted.packages=com.myshop.events
 ```
 
-Configuration in `application.yml`:
+- `acks=all` means a message counts as sent only when the up-to-date copies in Kafka have it too.
+- `group-id` is the name of the team.
+- The `serializer` settings turn Java objects into JSON and back.
 
-```yaml
-spring:
-  kafka:
-    bootstrap-servers: kafka-1:9092,kafka-2:9092
-    producer:
-      acks: all
-      retries: 3
-      key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
-    consumer:
-      group-id: email-workers
-      auto-offset-reset: earliest
-      enable-auto-commit: false
-```
-
-Line by line:
-- `bootstrap-servers`: seed broker addresses so clients discover every partition leader in the cluster.
-- `acks: all`: wait until the leader and all in-sync replicas write the event before confirming.
-- `auto-offset-reset: earliest`: start from offset `0` if a brand-new group has no saved offset yet.
-- `enable-auto-commit: false`: commit offsets only after the listener succeeds, never on a blind timer.
-
-Producer and consumer code:
+The producer:
 
 ```java
 @Service
 public class OrderEventPublisher {
 
-    private final KafkaTemplate<String, OrderCreatedEvent> kafkaTemplate;
+    private final KafkaTemplate<String, OrderCreated> kafka;
 
-    public OrderEventPublisher(KafkaTemplate<String, OrderCreatedEvent> kafkaTemplate) {
-        this.kafkaTemplate = kafkaTemplate;
+    public OrderEventPublisher(KafkaTemplate<String, OrderCreated> kafka) {
+        this.kafka = kafka;
     }
 
-    public void publish(OrderCreatedEvent event) {
-        // Key = orderId keeps all events for this order in one partition.
-        kafkaTemplate.send("orders", String.valueOf(event.orderId()), event);
+    public void publish(OrderCreated event) {
+        // The key keeps all messages of one order in the same partition
+        kafka.send("orders", String.valueOf(event.orderId()), event);
     }
 }
 ```
+
+The consumer:
 
 ```java
 @Component
-public class EmailNotificationListener {
+public class EmailListener {
 
-    @RetryableTopic(attempts = "3", dltStrategy = DltStrategy.FAIL_ON_ERROR)
+    private final EmailService emailService;
+
+    public EmailListener(EmailService emailService) {
+        this.emailService = emailService;
+    }
+
+    @RetryableTopic(attempts = "3")
     @KafkaListener(topics = "orders", groupId = "email-workers")
-    public void onOrderCreated(OrderCreatedEvent event) {
-        sendReceipt(event.customerEmail(), event.orderId());
+    public void onOrderCreated(OrderCreated event) {
+        emailService.sendReceipt(event.orderId(), event.email());
+    }
+
+    @DltHandler
+    public void onFailure(OrderCreated event) {
+        // All 3 attempts failed. Save it and alert someone.
     }
 }
 ```
 
-Line by line:
-- `kafkaTemplate.send(topic, key, event)` hashes `event.orderId()` to pick a deterministic partition and serializes the payload.
-- `@KafkaListener` subscribes `email-workers` to `orders`.
-- `@RetryableTopic` runs 3 attempts before sending failing payloads to `orders-dlt`, keeping healthy orders moving.
+- `@KafkaListener` runs the method for each new message.
+- `@RetryableTopic` tries 3 times in total, then sends the message to a dead-letter topic.
+- Retried messages move to a separate topic, so they can be handled later than newer ones. Do not use this where strict order matters.
 
 ## Real-world example
 
-Apache Kafka was built at **LinkedIn** (as documented by LinkedIn's engineering team) to move massive streams of user activity—profile views, job clicks, and feed updates—plus system metrics into search indexes, caches, and analytics pipelines without brittle point-to-point scripts.
+Kafka was created at **LinkedIn**. The company has explained publicly that it needed one reliable way to move large streams of user activity, such as page views, to many different systems.
 
-In an **illustrative design** for an online checkout system, card payment runs synchronously over HTTP because the shopper needs an immediate approval or decline. Once payment settles, checkout publishes `OrderPaid` to Kafka. Independent consumer groups—email receipts, warehouse dispatch, PDF invoices, and analytics—process events at their own speed. If the PDF service restarts for 60 seconds, customers still check out cleanly and PDFs catch up right after.
+An illustrative online shop could use one `orders` topic like this:
+
+- The **email** service sends a receipt.
+- The **stock** service reduces the stock.
+- The **report** service counts sales.
+- Next month, a new **rewards** service starts reading the same topic. The order service does not change at all.
 
 ## Trade-offs
 
-| Aspect | Impact |
+| Good | Bad |
 | :--- | :--- |
-| Advantages | Decouples slow tasks from API latency; smooths traffic spikes; enables multi-group fan-out and Kafka replay |
-| Disadvantages | Results arrive asynchronously; cluster operations and lag monitoring add overhead; must handle duplicates and poison pills |
-| Alternatives | Direct HTTP/gRPC calls (when immediate confirmation is required); DB job tables (fine below ~50 jobs/sec) |
-| When to choose | Use a queue whenever downstream work takes > 50 ms and does not block the user's immediate response, or when spikes threaten downstream DBs |
+| The user gets a fast answer | The result is not ready immediately |
+| One broken service does not stop the others | One more system to run |
+| Sudden traffic is absorbed | The same message can arrive twice |
+| New services can join easily | Problems are harder to trace |
+
+**When to use it:** slow work that can happen later, or news that several services need.
+
+**When not to:** when the user needs the answer now. "Is this password correct?" cannot wait in a queue.
+
+For a small app, start with `@Async` or a simple jobs table in your database.
 
 ## Confusion trap
 
-### Mistake 1: Scaling consumers past the partition count
-**Wrong idea:** "Our 4-partition topic is lagging, so scaling consumers from 4 pods to 10 pods will more than double throughput."
-**Correct idea:** One partition maps to at most one consumer per group. Pods 5 through 10 sit completely idle unless you also increase partitions.
+### Mistake 1: "Add more consumers to go faster"
+**Wrong idea:** 10 workers are always faster than 3.
+**Correct idea:** In one group, each partition has only one reader. With 3 partitions, workers 4 to 10 do nothing.
 
-### Mistake 2: Expecting global topic-wide ordering
-**Wrong idea:** "Kafka delivers messages across the entire `orders` topic in exact send order."
-**Correct idea:** Order is guaranteed **only inside a single partition**. Always set a partition key (such as `orderId`) when related events must stay ordered.
+### Mistake 2: "Kafka keeps everything in order"
+**Wrong idea:** Messages are always read in the order they were sent.
+**Correct idea:** Only inside one partition. Use a key to keep related messages together.
 
-### Mistake 3: Believing queues prevent duplicates automatically
-**Wrong idea:** "Once a message enters Kafka, my worker runs it once and never again."
-**Correct idea:** Crashes before offset commits cause **at-least-once** redelivery. Consumers still need idempotent writes.
+### Mistake 3: "Each message arrives exactly once"
+**Wrong idea:** The queue takes care of duplicates.
+**Correct idea:** A message can arrive twice, for example after a crash. Your consumer must handle that. You will learn how in a later lesson of this stage.
 
 ## Interview tip
 
-If asked: **"Checkout takes 2 seconds because it calls inventory, email, PDF generation, and analytics. How do you fix it?"**
+**Question:** "Placing an order is slow because we also send an email. How do you fix it?"
 
-A strong, crisp answer:
-> Keep inventory locking and payment capture synchronous because the buyer needs an instant yes or no. Right after the order commits (using a transactional outbox so DB write and event publish stay atomic), emit an `OrderCreated` event to Kafka and return `201 Created` in under 100 ms. Email, PDF generation, and analytics subscribe as independent consumer groups with retries and a dead-letter topic.
+**A strong answer:**
 
-Common follow-ups:
-- *"How do you keep `OrderPaid` from running ahead of `OrderCreated`?"* Key both by `orderId` so both share one partition.
-- *"What if the email worker crashes for 2 hours?"* Kafka keeps events on disk across the retention window; monitor consumer lag and drain once healthy.
+> The user does not need to wait for the email. I would save the order, publish an "order created" message to Kafka and reply at once. An email service reads the message and sends the email. If it is down, the messages wait. I would use the order ID as the key, so all events for one order stay in order. After a few failed tries, a message goes to a dead-letter topic. Since a message can arrive twice, I would make the consumer safe to repeat.
+
+**Follow-up questions:**
+
+- "What if the app crashes after saving the order, but before sending the message?" That is a real risk. The outbox pattern fixes it, and you will meet it in the Distributed Transactions lesson.
+- "What is consumer lag?" The number of messages that are still waiting.
+- "Kafka or RabbitMQ?" Kafka for streams that many services read. RabbitMQ for simple jobs.
 
 ## Key takeaways
 
-1. Message queues decouple producers from slow downstream work so traffic bursts or third-party outages do not stall user APIs.
-2. **Load leveling** buffers excess events on broker disk so workers drain bursts at a sustainable rate.
-3. Kafka appends events to **topics** split into **partitions**, keeping data for a retention period so multiple **consumer groups** can read and replay independently.
-4. Kafka guarantees ordering **only within a single partition**, controlled by the message key (such as `orderId`).
-5. Within one consumer group, extra consumers beyond the partition count sit idle.
-6. RabbitMQ deletes tasks on `ack` and excels at per-message routing; Kafka excels at replayable high-throughput event streams.
-7. Poison messages must route to a **Dead-Letter Topic (DLT)** after bounded retries so one bad payload does not block a partition.
-8. Spring Boot uses `KafkaTemplate`, `@KafkaListener`, and `@RetryableTopic` to build resilient producers and consumers.
+1. A **message queue** lets you do slow work later, so the user gets a fast answer.
+2. A **producer** sends, the **broker** stores and a **consumer** handles messages.
+3. Queues absorb sudden traffic and keep a failure in one place.
+4. Kafka splits a **topic** into **partitions**. Order is kept only inside one partition.
+5. Use a **key**, such as the order ID, to keep related messages together.
+6. In one group, extra consumers beyond the number of partitions do nothing.
+7. Move messages that keep failing to a **dead-letter topic**.
+8. A message can arrive twice, so consumers must be safe to repeat.
 
 ## Quick check
 
-### Where is ordering guaranteed in Kafka?
-Ordering is guaranteed only within a single partition. Pass a consistent key such as `orderId` so related events always map to the same partition.
+### Why should the order service not send the email itself?
+The user would have to wait for it, and a problem with email would make the order fail.
 
-### What is a consumer group?
-A consumer group is a set of consumers sharing a topic's partitions so each partition goes to one worker in the group while each group keeps its own independent offsets.
+### 180,000 orders arrive, and 30,000 emails are sent in the same minute. What is the lag?
+150,000 messages are still waiting. At 500 per second, they take about 5 more minutes.
 
-### What happens if a topic has 4 partitions and a group starts 6 consumers?
-Four consumers receive one partition each, and two sit completely idle because two instances in the same group cannot read the same partition simultaneously.
+### A topic has 4 partitions, and a group has 6 consumers. How many are working?
+Four. Each partition has one reader in the group, so two consumers have nothing to do.
 
-### Why use a Dead-Letter Topic (DLT)?
-Without a DLT, a failing poison message crashes the worker and re-delivers the same offset forever, blocking every message behind it in that partition.
+### How do you keep all messages about one order in the right order?
+Use the order ID as the key. Kafka then puts them all in the same partition.
 
-### When should work stay synchronous instead of using a message queue?
-Keep work synchronous when the caller must see the result immediately before moving on—such as checking stock or charging a credit card at checkout.
+### What is a dead-letter topic?
+A separate place for messages that failed several times, so they do not block the others.
 
-### What is the Transactional Outbox problem and fix?
-Writing to MySQL and publishing to Kafka separately can fail halfway, creating missing events; writing the event into a MySQL `outbox` table inside the same ACID transaction solves it.
+### Does Kafka delete a message after it is read?
+No. It keeps it for a set time, so other groups can read it, even later.
 
 ## Next
 
-Next: **Distributed Caching and Redis Cluster** — our message queues absorb write bursts, and remember our single Redis cache from Stage 1? What happens when one Redis machine runs out of RAM or CPU and we must split the cache across multiple nodes?
+**Distributed Caching and Redis Cluster.** We have many app servers and a queue, but still one Redis. What happens when it runs out of memory? Next, you will learn how to spread a cache over several machines.

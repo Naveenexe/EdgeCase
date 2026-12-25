@@ -1,87 +1,136 @@
 ## What and why
 
-In our previous lesson on Service Communication and Feign Client, we tuned explicit timeouts (`readTimeout: 3000`) alongside database pools, Redis cluster hosts, and Kafka topics. Now imagine maintaining **10 separate Spring Boot microservices** across **4 environments** (`local`, `dev`, `staging`, `prod`).
+In the last lesson, we set timeouts and addresses in `application.yml`. That was one file in one service.
 
-That gives `40` separate `application.yml` setups! Suppose security rotates a token endpoint, or you need to raise `Order Service`'s Feign read timeout from `3000 ms` to `4500 ms` in `prod` without changing Java code.
+Now we have 20 services. Each runs in three places: on a developer's laptop, in testing and in production. The production database has a different address from the test database. That makes a lot of settings.
 
-What breaks if every service bundles static settings inside its own JAR?
-1. Changing a simple timeout or feature toggle forces **rebuilding and redeploying** services (and updating 10 Git repos if shared settings change).
-2. Different environments drift accidentally (`staging` tests with pool size `50` while `prod` silently runs `10`).
-3. Worst of all: developers accidentally commit database passwords or API keys straight into `application-prod.yml` in plain Git!
+**First idea:** write the production settings inside the app. Then one day, the database address changes:
 
-A **Config Server** (or platform-native config/secret stores) centralizes non-secret settings per application and environment profile so the **exact same JAR/container image** runs safely everywhere. What new problem does this create? The Config Server itself becomes startup-critical infrastructure, and changing a Git file still leaves running JVMs using old in-memory values unless refreshed explicitly!
+- You must change 20 projects, build them all again and release them all.
+- Someone forgets one of them, and that service still uses the old database.
+- The password is in the code, so everyone who can read the code can read the password.
 
-## How centralized configuration works step by step
+> **In one minute:** Settings should live outside your code. Build your app once, and give it different settings in each place. A config server keeps the settings of all your services together. Passwords belong in a separate, safer place.
 
-Think of a chain of coffee shops across India. Instead of baking prices onto every metal wall sign when coffee beans get pricier, every branch downloads its daily price list (`menu-prod.json`) from one central headquarters board when opening in the morning—while keeping the store safe combination locked inside a separate **physical safe** (a Secret Manager), never pinned on the public board!
+Think of a rental car. The car is the same everywhere. The driver adjusts the seat and the mirrors. You do not build a new car for every driver.
+
+## Build once, run anywhere
+
+You test version 1.4 of your app in the test environment. It works. Now you want **exactly this** version in production.
+
+If you had to build it again with other settings, it would be a new build. It might be slightly different, and nobody has tested it.
+
+So the rule is: **one build, many settings.**
 
 ```mermaid
 flowchart TD
-    Git[("Git Config Repo (non-secret YAML)")] --> CS["Config Server (HA)"]
-    CS -->|"Config on boot / refresh"| A["User Service"]
-    CS -->|"Config on boot / refresh"| B["Order Service"]
-    SM[("Secret Manager (Vault / AWS Secrets)")] -->|"Encrypted passwords & keys"| A
-    SM -->|"Encrypted passwords & keys"| B
+    B["One build: order-service 1.4"] --> D["Laptop: laptop settings"]
+    B --> T["Testing: test settings"]
+    B --> P["Production: production settings"]
 ```
 
-Trace the precedence and loading steps when `order-service` starts with `--spring.profiles.active=prod`:
+## What is a setting, and what is a secret?
 
-1. `order-service` starts up and contacts `Config Server` (`http://config-server:8888/order-service/prod`).
-2. `Config Server` reads a central **Git config repository** (versioned, code-reviewed, auditable history!) and merges files cleanly from general to specific:
-   - `application.yml` (shared defaults across all services: Kafka brokers, metrics prefix)
-   - `order-service.yml` (Order-specific defaults across all environments)
-   - `order-service-prod.yml` (**highest priority** production overrides: larger DB pool, `prod` Redis hosts)
-3. Separately, sensitive credentials (MySQL passwords, Stripe secret keys, JWT signing keys) come from a **Secret Manager** (HashiCorp Vault, AWS Secrets Manager, or Kubernetes Secrets backed by KMS encryption), **never** plaintext Git!
-4. Notice why keeping the JAR environment-free matters: the **exact same build artifact** promoted from `staging` runs in `prod` with zero code recompile—only the profile and external secrets change!
+| Kind | Examples | Where |
+| :--- | :--- | :--- |
+| **Setting** | Timeouts, addresses, page size | Config server or files |
+| **Secret** | Passwords, API keys, signing keys | A secret manager |
 
-## Refreshing live settings without restarting pods
+The difference: what happens if a stranger sees it? A timeout of 3 seconds is boring. A database password is a disaster.
 
-A classic surprise awaits newcomers: **editing a YAML value in Git does NOT automatically update running Spring Boot apps!** Spring reads `application.yml` once at startup and injects `@Value` strings into singleton beans sitting in RAM.
+**A secret manager** is a program that stores secrets encrypted. It controls who may read them and writes down who did. Examples are **HashiCorp Vault** and **AWS Secrets Manager**.
 
-To update a running Spring Boot service dynamically without restarting pods:
+**Never put secrets in Git.** Git remembers everything. Even if you delete the password later, it is still in the history. If it happens, change the password at once. Deleting the line is not enough.
+
+## How a config server works
+
+A config server is a small service with one job: it gives other services their settings. The settings are often stored as files in a Git repository.
 
 ```mermaid
 sequenceDiagram
-    participant Dev as Operator / CI
-    participant Git as Git Config Repo
-    participant CS as Config Server
-    participant Ord as Order Service (@RefreshScope)
-    Dev->>Git: 1. Commit readTimeout = 4500ms
-    Dev->>Ord: 2. POST /actuator/refresh (or Spring Cloud Bus event)
-    Ord->>CS: 3. Fetch latest order-service/prod config
-    CS-->>Ord: 4. Return updated properties
-    Note over Ord: Re-initialize only @RefreshScope beans cleanly
+    participant O as Order service
+    participant C as Config server
+    participant G as Git
+    participant V as Secret manager
+    O->>C: I am order-service, in production
+    C->>G: Read the files
+    G-->>C: Settings
+    C-->>O: Your settings
+    O->>V: May I have the DB password?
+    V-->>O: Here it is
+    Note over O: Now the app starts
 ```
 
-Step by step:
-1. Operator commits `app.checkout.max-retries=5` in Git.
-2. Either a webhook/operator calls `POST /actuator/refresh` on `Order Service` (for 1 pod) **or** sends one `POST /actuator/busrefresh` (**Spring Cloud Bus** over Kafka/RabbitMQ) so **all 20 pods** refresh simultaneously!
-3. Spring compares old vs new properties and destroys + lazily recreates beans annotated with **`@RefreshScope`** (or binds mutable `@ConfigurationProperties`).
-4. Crucial catch: core infrastructure beans like `HikariDataSource` connection pools or `static` constants rarely rewire safely mid-flight—for pool sizes or datasource URLs, a clean rolling pod restart is safer than hot refresh!
+Why Git? Because you can see **who** changed **what** and **when**. A colleague can check a change before it is used. And if something goes wrong, you can go back.
 
-## Failure modes and Kubernetes alternatives
+### How are the files combined?
 
-Centralizing configuration solves config drift, yet introduces two operational questions:
+There are several files, from general to specific:
 
-1. **What if Config Server is down when `Order Pod 5` boots during a traffic spike?** If Config Server goes offline or restarts, a brand-new autoscaled pod fails startup (`fail-fast`) or boots with missing settings! Mitigation: deploy **2+ stateless Config Server replicas** behind a service VIP/load balancer, configure client boot retries (`fail-fast=true` with backoff retries so pods never boot silently with half-loaded defaults!), and ensure Git host outages don't block Config Server (`clone-on-start` local cache).
-2. **Do you even need a custom Config Server on Kubernetes?** On **Kubernetes**, the platform already includes **`ConfigMap`** (for non-secret YAML/env vars) and **`Secret`** (paired with External Secrets Operator syncing from AWS Secrets Manager / Vault). Using Kubernetes native `ConfigMap`s eliminates maintaining a separate Java Config Server—and Spring Boot 3+ natively supports `spring.config.import=configtree:/etc/config/`!
+| File | Used by |
+| :--- | :--- |
+| `application.yml` | All services |
+| `order-service.yml` | The order service, everywhere |
+| `order-service-prod.yml` | The order service, in production |
+
+If the same setting is in more than one file, the **most specific** one wins. Suppose the general timeout is 3 seconds, and `order-service-prod.yml` says 2 seconds. In production, the order service uses 2 seconds.
+
+It is like house rules. "Bedtime is 9 PM" is for everyone. "On holidays, it is 10 PM" is more specific, so it wins on holidays.
+
+## Changing a setting while the app runs
+
+You change a value in Git. Does the running app use it at once?
+
+**No.** The app read its settings when it started. They are in its memory now. There are two ways to get the new value in:
+
+### Way 1: restart the services one by one
+
+You start new copies with the new settings, then stop the old ones. This is called a **rolling restart**, and users do not notice it.
+
+- **Good:** easy, and safe for **every** kind of setting.
+- **Bad:** takes a few minutes.
+
+### Way 2: refresh while running
+
+Spring can load some values again without a restart. You mark a class with `@RefreshScope`, and then call `POST /actuator/refresh`.
+
+- **Good:** takes seconds.
+- **Bad:** you must call it on **every** copy of the service. If you forget one, the copies behave differently. **Spring Cloud Bus** can tell all copies at once, but needs a message broker.
+- **Bad:** it does not suit everything. A database connection pool is better changed with a restart.
 
 ```mermaid
 flowchart TD
-    Choice{"Where are services deployed?"} -->|"Kubernetes Platform"| K8s["K8s ConfigMap + External Secrets Operator"]
-    Choice -->|"Self-managed VMs / Multi-platform Java"| SCC["Spring Cloud Config Server + Vault"]
+    A["You changed a setting in Git"] --> B{"Must it work within seconds?"}
+    B -->|"No"| C["Rolling restart"]
+    B -->|"Yes"| D{"Is it a simple value?"}
+    D -->|"No, such as a database address"| C
+    D -->|"Yes, such as a limit"| E["Refresh all copies"]
 ```
+
+Choose the restart if you are not sure.
+
+## What if the config server is down?
+
+Services that are already running have their settings in memory, so they continue.
+
+But **new** copies cannot start. Imagine a sale: traffic rises, and you want 10 more servers. All of them ask the config server for settings, and nobody answers.
+
+So run at least two copies of it. And decide what a service should do without settings:
+
+- **Stop with a clear error.** This is safer in production. A service with wrong settings can do real damage.
+- **Continue with built-in values.** This is handy on a laptop.
 
 ## Spring Boot connection
 
-If running **Spring Cloud Config**, you set up one small Config Server app and point every microservice client at it.
+### The config server
 
-**1. Config Server (`spring-cloud-config-server`):**
+It is a small Spring Boot app with `spring-cloud-config-server`:
 
 ```java
 @SpringBootApplication
 @EnableConfigServer
 public class ConfigServerApplication {
+
     public static void main(String[] args) {
         SpringApplication.run(ConfigServerApplication.class, args);
     }
@@ -89,7 +138,6 @@ public class ConfigServerApplication {
 ```
 
 ```yaml
-# Config Server's application.yml
 server:
   port: 8888
 spring:
@@ -97,115 +145,144 @@ spring:
     config:
       server:
         git:
-          uri: https://github.com/myorg/platform-config.git
+          uri: https://github.com/myshop/settings.git
           default-label: main
-          clone-on-start: true
 ```
 
-**2. Microservice Client (`spring-cloud-starter-config`):**
+### A service that uses it
+
+The order service needs `spring-cloud-starter-config`:
 
 ```yaml
-# Order Service's application.yml
 spring:
   application:
     name: order-service
   profiles:
     active: prod
   config:
-    import: "optional:configserver:http://config-server:8888"
-management:
-  endpoints:
-    web:
-      exposure:
-        include: refresh,health
+    import: "configserver:http://config-server:8888"
 ```
+
+- `name` and `profiles` decide which files it gets.
+- If the config server cannot be reached, the app does not start. On a laptop, you can write `optional:configserver:` instead, and it starts anyway.
+- In real projects, set the profile from outside, with the environment variable `SPRING_PROFILES_ACTIVE`. Otherwise "prod" is fixed inside your build.
+
+A value that can be refreshed:
 
 ```java
 @RestController
 @RefreshScope
-public class CheckoutLimitsController {
+public class CartLimitController {
 
-    // Re-injected cleanly whenever /actuator/refresh runs!
-    @Value("${app.checkout.max-items:10}")
-    private int maxItems;
+    private final int maxItems;
 
-    @GetMapping("/limits")
-    public int currentMaxItems() {
+    public CartLimitController(@Value("${cart.max-items:10}") int maxItems) {
+        this.maxItems = maxItems;
+    }
+
+    @GetMapping("/cart/limit")
+    public int limit() {
         return maxItems;
     }
 }
 ```
 
-Line by line:
-- `spring.config.import: "optional:configserver:..."` replaces the older Spring Boot 2 `bootstrap.yml` style cleanly in Spring Boot 3+ (drop `optional:` in production when you want missing Config Server connectivity to fail fast rather than silently ignoring central settings!).
-- `spring.application.name: order-service` + `profiles.active: prod` tells Config Server to serve `order-service-prod.yml` merged on top of `order-service.yml` and `application.yml`.
-- `@RefreshScope` wraps the bean in a proxy so `POST /actuator/refresh` swaps in the new `maxItems` value without restarting the JVM (protect `/actuator/refresh` internally—never expose actuator endpoints publicly through the API Gateway!).
+- `:10` is the value to use when the setting is missing.
+- After a refresh, Spring creates this object again with the new value.
+
+**Protect `/actuator/refresh`.** It must not be open to the internet.
+
+## Do you need a config server at all?
+
+Often you do not. Spring Boot can read settings from **environment variables**, without any library. `SPRING_DATASOURCE_URL` sets `spring.datasource.url`.
+
+| Your situation | A good choice |
+| :--- | :--- |
+| One app | Environment variables |
+| Kubernetes | Its own **ConfigMap** and **Secret** |
+| Many Spring services without Kubernetes | Spring Cloud Config |
+
+**About Kubernetes Secrets:** by default, they are only encoded, not encrypted. Encoding is like writing a word backwards. Anyone can read it. Limit who can see them, and turn on encryption or use a secret manager.
 
 ## Real-world example
 
-Think of any growing multi-environment engineering team following the **Twelve-Factor App ("Store config in the environment")** methodology: developers build **one immutable Docker container image** (`order-service:v1.4.2`) in CI. That exact same image boots in `qa`, `staging`, and `prod`—reading `staging` Kafka brokers and test flags in staging, and `prod` Redis/MySQL settings plus AWS Secrets Manager passwords in production—eliminating *"works in staging, failed because of a manual prod config edit"* incidents.
+This is an illustrative story. On a sale day, the payment company becomes slow. Orders pile up. The team wants to lower the timeout from 5 seconds to 2.
+
+**With settings inside the code:** change, build, test and release. 40 minutes.
+
+**With settings outside:**
+
+1. An engineer changes one line in Git.
+2. A colleague checks and approves it. 2 minutes.
+3. A rolling restart brings the new value to all copies. 3 minutes.
+4. The next day, everybody can see in Git what was changed, and why.
 
 ## Trade-offs
 
-| Approach | Advantages | Disadvantages | When to choose |
-| :--- | :--- | :--- | :--- |
-| **Spring Cloud Config Server (+ Git + Vault)** | Git PR audit trail, rollback history, Spring `@RefreshScope` integration, works on raw VMs | Another server/cluster to deploy, monitor, and make HA; `/actuator/refresh` requires care | Spring Cloud ecosystems outside Kubernetes or multi-VM fleets needing centralized Spring Boot profiles |
-| **Kubernetes ConfigMap + Secret / Vault** | Built into Kubernetes; zero extra Java server to run; works cleanly across Java, Go, Node, Python | Less dynamic live `@RefreshScope` without restart/reloader (`Reloader` or `configtree` reload); K8s Secrets need encryption-at-rest / External Secrets | Default choice whenever deploying microservices onto Kubernetes |
+| Good | Bad |
+| :--- | :--- |
+| All settings in one place | One more service to run |
+| Every change is recorded | New copies need it to start |
+| The same build everywhere | One wrong line can hurt many services |
+
+Look at the last point. A setting can break your system just as badly as code. So check changes to settings with the same care.
 
 ## Confusion trap
 
-### Mistake 1: Storing database passwords and API keys in the Git config repo
-**Wrong idea:** "Our Git config repository is private, so putting `spring.datasource.password=ProdSecret123` in `order-prod.yml` is fine."
-**Correct idea:** Anyone with repo clone rights—or a single leaked CI log or laptop backup—gains production database access forever inside Git commit history! Always store passwords and private keys inside a dedicated **Secret Manager** (Vault, AWS Secrets Manager, GCP Secret Manager), never plaintext Git.
+### Mistake 1: "Our Git repository is private, so passwords are fine there"
+**Wrong idea:** Private means safe.
+**Correct idea:** Every developer, every laptop and every copy has them. Use a secret manager.
 
-### Mistake 2: Assuming a `git push` updates running microservices instantly
-**Wrong idea:** "I updated `max-items: 20` in Git config, so every live server now uses `20`."
-**Correct idea:** Config Server reads the new Git value, yet running Spring Boot pods still hold `10` in memory until either `/actuator/refresh` (with `@RefreshScope`), Spring Cloud Bus, or a rolling pod restart picks it up.
+### Mistake 2: "I changed Git, so production has the new value"
+**Wrong idea:** Services watch the file.
+**Correct idea:** They read it when they start. You need a refresh or a restart.
 
-### Mistake 3: Leaving `/actuator/refresh` exposed to the public internet
-**Wrong idea:** "Enabled `management.endpoints.web.exposure.include=refresh` in YAML, all done!"
-**Correct idea:** Any external caller hitting `POST /actuator/refresh` repeatedly could trigger config reloads and CPU spikes—always block `/actuator/**` at the API Gateway or bind actuator to an internal-only management port.
+### Mistake 3: "Every microservice project needs Spring Cloud Config"
+**Wrong idea:** It is a must.
+**Correct idea:** Environment variables or a ConfigMap are often enough, and there is less to run.
 
 ## Interview tip
 
-If asked: **"How do you manage configuration and secrets across 15 microservices and multiple environments?"**
+**Question:** "How do you manage settings for many services and environments?"
 
-Give a practical, platform-aware answer:
-> Keep configuration strictly **outside** the application JAR so one immutable build promotes identically from dev to staging to production. Store **non-secret settings** (timeouts, feature toggles, hosts) per service and profile in **Kubernetes `ConfigMaps`** (or **Spring Cloud Config Server** backed by a code-reviewed Git repo with `@RefreshScope`), and store **passwords, tokens, and keys** in a **Secret Manager** (like HashiCorp Vault or AWS Secrets Manager)—never plaintext Git. Also remember to restrict refresh endpoints internally and know when a clean rolling pod restart is safer than hot reload.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"What happens if Config Server crashes while a service is autoscaling up?"* Run multiple HA Config Server replicas with retry/backoff on client startup—or lean on Kubernetes `ConfigMap`s already hosted reliably by the cluster control plane.
+> I keep settings outside the code, so the same build runs in testing and production. On Kubernetes, I would use ConfigMaps for normal settings. Without it, a config server that reads from Git works well, because every change is recorded and reviewed. Passwords and keys go into a secret manager such as Vault, never into Git. To use a new value, I prefer a rolling restart, because it is safe for every kind of setting.
+
+**Follow-up questions:**
+
+- "A password was committed to Git. What now?" Change the password at once. Then clean the history.
+- "What if the config server is down?" Running services continue, but new ones cannot start. So we run several copies.
+- "Which file wins?" The most specific one, such as `order-service-prod.yml`.
 
 ## Key takeaways
 
-1. Hardcoding configs per environment inside JARs forces slow rebuilds and causes dangerous environment drift.
-2. A **Config Server** merges shared defaults (`application.yml`), service configs (`order-service.yml`), and environment profile overrides (`order-service-prod.yml`) from one central source.
-3. One immutable container/JAR artifact runs identically across `dev`, `staging`, and `prod` by changing only external profile configs and secrets.
-4. **Never commit plaintext secrets** (DB passwords, JWT keys, API keys) to Git; always isolate them in a **Secret Manager** such as Vault or AWS Secrets Manager.
-5. Git edits do not update live JVM RAM automatically—Spring Cloud requires `@RefreshScope` + `/actuator/refresh` (or Spring Cloud Bus), while deep pool changes warrant a rolling restart.
-6. Keep Config Server highly available so newly autoscaled pods never fail startup.
-7. On Kubernetes, native **`ConfigMap` + `Secret`** (plus External Secrets Operator) are often simpler and language-agnostic compared to operating a separate Spring Cloud Config Server.
+1. Keep settings **outside** the code.
+2. **Build once**, and use the same build everywhere.
+3. A **config server** gives all services their settings, often from Git.
+4. The most specific file wins.
+5. **Secrets** belong in a secret manager, never in Git.
+6. A running app does not notice changes by itself. Restart or refresh it.
+7. Run more than one config server, or new copies cannot start.
+8. For small projects, environment variables are enough.
 
 ## Quick check
 
-### Where should passwords, database credentials, and API keys be stored?
-Inside a dedicated **Secret Manager** (such as HashiCorp Vault, AWS Secrets Manager, or encrypted Kubernetes Secrets via External Secrets), never inside a Git config repository.
+### Why should you not build the app again for production?
+It would be a new build that nobody has tested. Use the same one with other settings.
 
-### What does a Spring profile (such as `prod` or `staging`) do?
-A profile selects environment-specific configuration overrides (like `order-service-prod.yml` over `order-service.yml`) so the exact same compiled build runs in test, staging, and production.
+### `application.yml` says 3 seconds, and `order-service-prod.yml` says 2. Which one is used in production?
+2 seconds, because the more specific file wins.
 
-### Does committing a YAML change to Git automatically update running microservices?
-No. Running Spring Boot instances keep startup values in memory until triggered via `/actuator/refresh` (with `@RefreshScope`), Spring Cloud Bus, or a rolling pod restart.
+### Someone put a password into Git and deleted it a minute later. Is it safe now?
+No. It is still in the history. The password must be changed.
 
-### What is a modern cloud-native alternative to Spring Cloud Config Server on Kubernetes?
-Kubernetes **`ConfigMap`** for non-secret settings and **`Secret`** (ideally synced from Vault or cloud secret managers), which work identically across Java, Go, Python, and Node without running a separate config server.
+### You changed a timeout in Git. Why does the app still use the old one?
+It read the settings when it started. It needs a restart or a refresh.
 
-### Why should the Config Server itself be deployed with high availability (2+ replicas)?
-Because newly booting or autoscaling microservice pods fetch configuration at startup; if a single Config Server crashes, new pods cannot boot cleanly.
-
-### Why should `/actuator/refresh` never be exposed through the public API Gateway?
-Exposing `/actuator/**` publicly allows untrusted internet callers to trigger configuration reloads or inspect internal runtime state; keep actuator endpoints restricted to internal management networks.
+### Which changes are better done with a restart than with a refresh?
+Larger ones, such as the database address or the size of the connection pool.
 
 ## Next
 
-Next: **Timeouts and Retries** — we have completed Stage 3 Microservices! Entering **Stage 4 (Reliability and Security)**: even with clean config, gateways, and service discovery, microservices fail in subtle ways when one dependency stalls silently. How do strict timeouts, exponential backoff, jitter, and retry budgets keep one slow service from taking down everything else?
+**Timeouts and Retries.** You have finished Stage 3, and your system now has many parts. In Stage 4, you will learn how to keep it running when some of them fail, beginning with the two most important tools.

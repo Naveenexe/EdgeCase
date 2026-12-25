@@ -1,212 +1,287 @@
 ## What and why
 
-In our previous lessons across Stage 4, we guarded our microservices with timeouts, circuit breakers, structured logging, Prometheus monitoring, and distributed tracing. Now look at the harsh reality of running an app on the public internet: **attackers probe every public endpoint within minutes of launch.**
+In this stage, we made our system survive failures, and learned to see inside it. But so far, we assumed that everybody is friendly. They are not.
 
-They try three common attacks right away:
-1. Hammering `POST /login` `5,000 times/sec` with leaked passwords (**credential stuffing**).
-2. Logging in cleanly as `User 5`, then changing the URL from `GET /orders/50` to `GET /orders/60` to read another shopper's home address (**Broken Object Level Authorization / IDOR**).
-3. Stealing a database backup and cracking fast `MD5`/`SHA-256` password hashes on a GPU in minutes.
+A user logs in and opens `/orders/100`. They see their order. Then they change the address to `/orders/101`, and see the name, address and phone number of a **stranger**.
 
-What breaks if we only add login checks hastily? Attackers steal accounts, leak customer data across users, and bring down databases with brute-force floods. **Security at Scale** relies on **Defense in Depth**: stacking HTTPS, edge rate limiting, strong password hashing, short-lived tokens, strict input validation, and **per-object authorization checks** so no single gap exposes your data.
+Nobody "hacked" anything. The code checked whether the user was logged in, but not whether the order was theirs. This is one of the most common security holes in real apps.
 
-## Authentication vs Authorization (and the IDOR trap)
+> **In one minute:** Security means asking two questions for every request: "Who are you?" and "Are you allowed to do this?" Protect passwords with a slow hash, encrypt all traffic, never trust input, and use several layers of protection.
 
-Every API security review begins with two distinct questions:
+## Two questions, two words
 
-- **Authentication (AuthN — *"Who are you?"*):** Verifying identity via password + MFA, an OAuth/OIDC token, or a passkey. Failing AuthN returns **`401 Unauthorized`**.
-- **Authorization (AuthZ — *"Are you allowed to touch THIS resource?"*):** Verifying roles (`ADMIN` vs `USER`) **AND object ownership** (`does order #60 actually belong to user #5?`). Failing AuthZ returns **`403 Forbidden`**.
+| | Authentication | Authorization |
+| :--- | :--- | :--- |
+| Question | Who are you? | May you do this? |
+| In a hotel | Showing your passport at the desk | Your key opens only **your** room |
+| If it fails | 401 | 403 |
 
-Look closely at the **#1 real-world API vulnerability (OWASP API1 — BOLA / IDOR)**:
+Our example above is a hotel where every key opens every room.
+
+This bug has a name: **IDOR**, or "insecure direct object reference". Newer lists call it **broken object level authorization**. The name is not important. The check is:
 
 ```mermaid
 flowchart TD
-    Req["User 5 calls GET /orders/60 with valid JWT"] --> AuthN{"1. Is JWT signature valid?"}
-    AuthN -->|"Yes: userId = 5"| Fetch["2. Fetch Order #60 (ownerId = 6)"]
-    Fetch --> AuthZ{"3. Does ownerId == 5?"}
-    AuthZ -->|"No! (5 != 6)"| Deny["403 Forbidden (IDOR blocked!)"]
-    AuthZ -->|"Yes"| Allow["200 OK Order JSON"]
+    A["GET /orders/101"] --> B{"Logged in?"}
+    B -->|"No"| C["401"]
+    B -->|"Yes, user 42"| D{"Does order 101 belong to user 42?"}
+    D -->|"No"| E["404 or 403"]
+    D -->|"Yes"| F["Show the order"]
 ```
 
-Notice what failed when teams skip Step 3: `API Gateway` already validated User 5's JWT (`AuthN` passed!), so a naive controller calling `orderRepository.findById(60)` hands User 6's private order straight to User 5! **Always verify ownership in every single endpoint (`findByIdAndUserId(orderId, currentUserId)`).**
+Many teams answer 404 here. A 403 would tell a stranger that the order exists.
 
-## Password hashing, HTTPS, and Least Privilege
+## How to store passwords
 
-Four baseline safeguards protect data both in transit and at rest:
+**Never save the password itself.** If someone steals your database, they have the passwords of all your users. Many people use the same one for their email and their bank.
 
-1. **Always enforce HTTPS (`TLS 1.2+` / `TLS 1.3`):** Encrypt all browser-to-gateway traffic (and ideally **mTLS** between internal sensitive services) so public Wi-Fi eavesdroppers cannot read passwords or Bearer tokens. Redirect HTTP `80` to HTTPS `443` and enable **HSTS**.
-2. **Hash passwords SLOWLY with salted bcrypt or Argon2id:** Never store plaintext passwords, and never use fast cryptographic hashes like `SHA-256` or `MD5`! A modern GPU computes **billions** of `SHA-256` hashes per second—if your database leaks, weak passwords crack instantly. Algorithms like **Argon2id** and **bcrypt** include a unique random **salt** (blocking rainbow tables) and deliberately burn CPU/memory work factors (`50–150 ms` per check), making brute-forcing leaked hashes brutally expensive!
-3. **Principle of Least Privilege:** Never connect `Catalog Service` (which only reads products) to MySQL as the `root` superuser able to `DROP TABLE payments`! Give each microservice its own minimal DB credentials and narrow cloud IAM permissions (`S3 GetObject` on `avatars/*`, not `s3:*` across all buckets).
-4. **Prevent SQL Injection:** Always use parameterized JPA/JDBC queries (`WHERE id = ?1`), never string concatenation (`"WHERE id = " + userInput`), and enforce strict length/type checks with Bean Validation (`@Valid`, `@NotBlank`, `@Max`).
+### Hashing
 
-## Stateless JWTs vs Stateful Sessions (and revocation)
+A **hash** turns a password into a long, strange text. It works in one direction only. You cannot calculate the password from the hash.
 
-How do microservices remember that User `5` logged in across `10` servers without asking for a password on every click? Compare the two main approaches:
+When the user logs in, you hash what they typed and compare the two hashes.
 
-- **Stateful Opaque Session (Redis):** On login, store `session_id = "rnd_91f2" -> {userId: 5, role: USER}` in Redis and return an **`HttpOnly`, `Secure`, `SameSite=Lax` cookie**. Every API call checks Redis (`0.5 ms`). *Huge benefit:* clicking **"Log out everywhere"** deletes that key in Redis and revokes access **immediately**!
-- **Stateless Signed JWT:** Server signs a JSON payload `{sub: "5", role: "USER", exp: ...}` with a private key (`RS256`/`ES256`). Any microservice verifies the signature locally using the public key with **zero Redis/DB lookup**! *Catch:* once handed out, a stateless JWT stays valid until `exp` expires—if a user's laptop is stolen or account is banned at minute `1`, a `24-hour` JWT keeps working for `23 hours and 59 minutes`!
+### Fast hashes are the wrong ones
+
+SHA-256 is a well-known hash, and it is very **fast**. That sounds good, but it is bad here. An attacker with a strong graphics card can try **billions** of passwords per second.
+
+So we use hashes that are **slow on purpose**, such as **bcrypt** or **Argon2**. One attempt takes about 100 to 250 ms.
+
+- For one user who logs in, this is nothing.
+- For an attacker who wants to try a billion passwords, it takes years.
+
+These hashes also add a random text to each password, called a **salt**. So two users with the same password have different hashes.
+
+**Does this create a new problem?** Yes. Slow hashes use a lot of CPU. If someone sends thousands of login requests per second, your servers are busy only with hashing. So limit the number of login attempts.
+
+## Staying logged in
+
+After the login, how does the server remember the user? You saw both ways briefly in the Load Balancers lesson.
+
+### Session: a number and a list
+
+The server creates a random number, saves "this number belongs to user 42" in Redis, and gives the number to the browser.
+
+It is like a cloakroom ticket. The ticket itself says nothing. The staff must look it up.
+
+- **Good:** delete the entry, and the user is logged out **immediately**.
+- **Bad:** every request needs a look into Redis.
+
+### JWT: a signed card
+
+A **JWT** (JSON Web Token) contains the information itself: "user 42, valid until 15:00". The server signs it, so nobody can change it without being noticed.
+
+It is like a concert wristband. The staff look at it and know that you paid. They do not need a list.
+
+- **Good:** any service can check it without asking anyone.
+- **Bad:** you cannot easily take it back. It is valid until it expires.
+
+### The usual combination
+
+Suppose somebody's phone is stolen. With a JWT that is valid for 30 days, the thief has 30 days. So most systems use two tokens:
+
+| Token | Valid for | Used for |
+| :--- | :--- | :--- |
+| **Access token** (JWT) | 5 to 15 minutes | Every request |
+| **Refresh token** | Days or weeks | Only to get a new access token |
 
 ```mermaid
 sequenceDiagram
-    participant C as Client App
-    participant Auth as Auth Service
-    participant API as Gateway / Order API
-    C->>Auth: POST /login (email + password)
-    Auth-->>C: Short Access JWT (10 min) + Refresh Token (stored in DB/Redis)
-    C->>API: GET /orders (Bearer Access JWT)
-    Note over API: Verify JWT signature & expiry locally (0 DB hops!)
-    API-->>C: 200 OK
-    Note over C,Auth: After 10 min, client exchanges Refresh Token (checked in DB for revocation!)
+    participant A as App
+    participant L as Login service
+    participant O as Order service
+    A->>L: Email and password
+    L-->>A: Access token and refresh token
+    A->>O: Request with the access token
+    O-->>A: Data
+    Note over A: 10 minutes later: expired
+    A->>L: Refresh token
+    Note over L: Still allowed? Check the list
+    L-->>A: New access token
 ```
 
-How do production architectures get fast stateless JWT validation **AND** safe revocation?
-1. Keep **Access JWTs short-lived (`5 to 15 minutes`)**.
-2. Pair them with an opaque **Refresh Token** stored server-side in Redis/MySQL (rotated on use!). When a user logs out or resets their password, you revoke the Refresh Token instantly so attackers cannot mint new Access Tokens past the next few minutes!
+The refresh token is saved in a list on the server. If you delete it, the thief can stay logged in for only a few more minutes.
 
-## Edge protection and rate limiting
+### A JWT is not secret
 
-Look at the whole multi-layer path from client to database:
+Its content is only **encoded**, not encrypted. Anyone who has it can read it. So never put a password or private data inside. The signature protects it from being **changed**, not from being **read**.
+
+## Never trust input
+
+Imagine this code:
+
+```java
+// WRONG
+String sql = "SELECT * FROM users WHERE email = '" + email + "'";
+```
+
+A normal person enters `asha@mail.com`. An attacker enters `' OR '1'='1`. The query then becomes:
+
+```sql
+SELECT * FROM users WHERE email = '' OR '1'='1'
+```
+
+`'1'='1'` is always true, so it returns **all** users. This is called **SQL injection**.
+
+**The fix:** never build SQL by joining text. With Spring Data JPA, parameters are sent separately from the query, so the database treats them as plain text and never as commands.
+
+The general rule: check everything that comes from outside. Check on the **server**, because anyone can call your API without your app.
+
+## Several layers
+
+No single protection is perfect. So use several, like a castle with a moat, a wall and guards:
 
 ```mermaid
 flowchart TD
-    C["Client"] -->|"HTTPS / TLS 1.3"| GW["API Gateway (Rate Limit /login & WAF)"]
-    GW -->|"Valid JWT / Session"| Svc["Microservice (AuthZ Ownership + @Valid)"]
-    Svc -->|"Parameterized SQL + Least Privilege"| DB[("Encrypted DB & Secret Manager")]
+    A["Request"] --> B["CDN and firewall: block attacks"]
+    B --> C["Gateway: HTTPS, request limits, token check"]
+    C --> D["Service: check input and ownership"]
+    D --> E["Database: only the rights it needs"]
 ```
 
-Notice how **each layer defends a different threat**:
-- **Edge WAF & Gateway Rate Limiting:** Blocks DDoS bursts and caps `POST /login` at e.g. `5 attempts per IP/account per minute` before password hashing burns all your CPU (`remember bcrypt takes ~100 ms per attempt!`).
-- **Gateway Token Verification:** Rejects forged or expired JWTs before requests reach business pods.
-- **Microservice `@Valid` + AuthZ Ownership:** Sanitizes inputs and checks `order.ownerId == currentUserId` before returning a single row.
-- **Database & Secrets:** Uses TLS connections, parameterized queries, and KMS/Vault-managed credentials (never hardcoded in Git or printed in logs!).
+This is called **defence in depth**. A few more rules belong to it:
+
+- **HTTPS everywhere.** Without it, anyone in the same café network could read the traffic.
+- **Least privilege.** Every program gets only the rights it needs. A service that only reads products must not be able to delete tables. Then a bug there does less damage.
+- **Secrets in a secret manager**, as you learned in the Config Server lesson.
+- **Update your libraries.** Many attacks use holes that were fixed long ago.
 
 ## Spring Boot connection
 
-In Spring Boot 3.x, **Spring Security 6+** (`spring-boot-starter-security` and `spring-boot-starter-oauth2-resource-server`) handles password hashing, stateless JWT validation, and method-level authorization cleanly.
-
-First, password encoder bean (using **`BCryptPasswordEncoder`**—or `Argon2PasswordEncoder` for modern memory-hard protection):
+The basic setup:
 
 ```java
 @Configuration
 @EnableWebSecurity
-@EnableMethodSecurity
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain security(HttpSecurity http) throws Exception {
         return http
-            // Stateless Bearer JWT APIs disable cookie CSRF (re-enable if using browser cookies!).
-            .csrf(csrf -> csrf.disable())
-            .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/auth/login", "/actuator/health").permitAll()
-                .anyRequest().authenticated()
-            )
-            .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))
-            .build();
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(s ->
+                        s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(a -> a
+                        .requestMatchers("/auth/login", "/actuator/health").permitAll()
+                        .anyRequest().authenticated())
+                .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))
+                .build();
     }
 
     @Bean
-    public PasswordEncoder passwordEncoder() {
-        // Strength 12 tunes bcrypt work factor (~100-250ms per hash depending on CPU).
+    PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder(12);
     }
 }
 ```
 
-Second, stopping **IDOR / BOLA** cleanly inside the service/repository layer:
+- `anyRequest().authenticated()` means that everything needs a login, except what you allow. This is safer than the other way round. If you forget something, it is locked and not open.
+- `12` is how slow bcrypt should be. Each step up doubles the time.
+- **`csrf.disable()` is only correct here** because the token is sent in a header. If you keep the login in a **cookie**, the browser sends it automatically, even when another website starts the request. This attack is called **CSRF**, and then you must leave the protection on.
+
+And the check that prevents our example:
 
 ```java
-@Service
-public class SecureOrderService {
+@GetMapping("/orders/{id}")
+public OrderDto getOrder(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+    Long userId = Long.valueOf(jwt.getSubject());
 
-    private final OrderRepository orderRepo;
-
-    public SecureOrderService(OrderRepository orderRepo) {
-        this.orderRepo = orderRepo;
-    }
-
-    public OrderDto getMyOrder(long orderId, Jwt principal) {
-        long currentUserId = Long.parseLong(principal.getSubject());
-        // Query enforces BOTH orderId AND ownerId in SQL—impossible to leak User 6's order!
-        return orderRepo.findByIdAndUserId(orderId, currentUserId)
+    return orderRepository.findByIdAndUserId(id, userId)
             .map(OrderDto::from)
-            .orElseThrow(() -> new AccessDeniedException("Order not found or forbidden"));
-    }
+            .orElseThrow(OrderNotFoundException::new);
 }
 ```
 
-Line by line:
-- `SessionCreationPolicy.STATELESS` prevents Spring from allocating unused HTTP sessions per JWT call.
-- `.oauth2ResourceServer(oauth -> oauth.jwt(...))` verifies JWT signatures using configured public keys (JWKS URI) and populates `Jwt` principal automatically.
-- **Critical warning on CSRF:** Notice `csrf.disable()` above is ONLY safe for pure `Authorization: Bearer` header APIs! If your frontend uses **cookies** (including stateful sessions or refresh tokens stored in `HttpOnly` cookies), keep CSRF protection enabled!
-- `orderRepo.findByIdAndUserId(orderId, currentUserId)` binds the authenticated `sub` claim directly into the SQL `WHERE` clause so User `5` can **never** inspect User `6`'s order.
+`findByIdAndUserId` searches for the order **and** the owner in one query. If the order belongs to someone else, nothing is found. You cannot forget the check, because it is part of the query.
+
+**Never take the user ID from the request**, such as `?userId=42`. Anyone can change it. Take it from the token.
 
 ## Real-world example
 
-- **"Sign in with Google / GitHub" (OpenID Connect over OAuth 2.0):** When you click *Continue with Google*, your app delegates password storage and MFA completely to Google's hardened login servers via **OAuth 2.0 + OpenID Connect (OIDC)**. Google hands your backend a short-lived signed ID/authorization token proving `sub` and `email` without your app ever touching the user's Google password!
-- **Illustrative payment/checkout defense:** A storefront places `5 req/min` rate limits on `/auth/login` and `/auth/otp` at the API Gateway, validates `10-minute` signed JWTs across services, rotates `HttpOnly` refresh tokens in Redis, connects each microservice using read/write-scoped MySQL accounts, and checks `userId` ownership on every order, invoice, and saved address endpoint.
+"Continue with Google" is a good example of not doing everything yourself:
+
+1. Your app sends the user to Google.
+2. The user logs in **there**. Your app never sees the password.
+3. Google sends your app a signed answer: "This is asha@gmail.com."
+
+This uses a standard called **OpenID Connect**, which is built on **OAuth 2.0**. You have less to protect, because you store no passwords for these users.
+
+You still have to check yourself what the user may do in **your** app.
 
 ## Trade-offs
 
-| Auth Choice | Advantages | Disadvantages | When to choose |
-| :--- | :--- | :--- | :--- |
-| **Opaque Session Cookie + Redis** | Instant logout/ban revocation; keeps token internals hidden from JS (`HttpOnly`); tiny session ID cookie | Every request hits Redis (`+0.5 ms`); requires CSRF defense on browser state changes | Traditional web apps, security-sensitive banking dashboards needing instant session kill |
-| **Short Access JWT (`10m`) + Refresh Token** | Zero Redis hit during normal API verification; great for mobile + multi-service APIs | Compromised access token stays valid up to `10m` unless using deny-list; refresh endpoint needs secure storage | Microservices, mobile apps, third-party API resource servers |
+| | Session in Redis | JWT |
+| :--- | :--- | :--- |
+| Log out immediately | Yes | Not easily |
+| Check without asking anyone | No | Yes |
+| Size | Small | Larger |
+| Good for | One website | Many services and mobile apps |
+
+Security always costs something: time, comfort or money. A bank asks for a second code, and a news site does not. Ask what could happen in the worst case, and protect that first.
 
 ## Confusion trap
 
-### Mistake 1: Thinking a signed JWT is encrypted and secret
-**Wrong idea:** "JWTs are signed with RSA256, so putting `userSsn` or an internal DB secret inside the JWT payload hides it from users."
-**Correct idea:** Standard **JWS** signed JWTs are just **Base64Url-encoded JSON**! Anyone holding the token can decode header and payload in one second with zero key! Signing guarantees nobody *tampered* with it—**never** put passwords, secrets, or sensitive PII inside JWT claims.
+### Mistake 1: "The user is logged in, so they may see this"
+**Wrong idea:** The login is the only check.
+**Correct idea:** Also check that this order, file or message belongs to them.
 
-### Mistake 2: Skipping ownership checks because "the user is already logged in"
-**Wrong idea:** "`@PreAuthorize("isAuthenticated()")` on `GET /invoices/{id}` secures the endpoint."
-**Correct idea:** `isAuthenticated()` only checks *AuthN* ("is this caller logged in?"), allowing logged-in Hacker Bob to download Alice's invoices (`IDOR` / `BOLA`). Always verify **AuthZ ownership** (`invoice.ownerId == currentUserId`).
+### Mistake 2: "Nobody can read a JWT, because it is signed"
+**Wrong idea:** Signed means secret.
+**Correct idea:** Anyone can read it. The signature only shows whether it was changed.
 
-### Mistake 3: Hashing passwords with `SHA-256` or forgetting rate limits on `/login`
-**Wrong idea:** "`SHA-256` with a salt is cryptographically secure for user passwords!"
-**Correct idea:** `SHA-256` is designed to be **ultra-fast** (great for file checksums, awful for passwords—attackers crack billions per second on GPUs). Always use intentionally slow, salted **`Argon2id` or `bcrypt`**, and **rate limit `/login`** so attackers cannot flood bcrypt verification and starve your CPUs!
+### Mistake 3: "SHA-256 is secure, so I use it for passwords"
+**Wrong idea:** A strong hash is good for everything.
+**Correct idea:** It is too fast. Use bcrypt or Argon2, which are slow on purpose.
+
+### Mistake 4: "The app checks the input, so the server does not have to"
+**Wrong idea:** Bad data cannot arrive.
+**Correct idea:** Attackers do not use your app. They call your API directly.
 
 ## Interview tip
 
-If asked: **"How do you secure this architecture end-to-end?"** — **or even better, bring up security proactively before the interviewer asks!**
+**Question:** "How do you secure this API?"
 
-Present **Defense in Depth** in 4 clear layers:
-> I apply **Defense in Depth** across every layer: First, enforce **HTTPS/TLS 1.3** externally and **rate-limit auth endpoints** (`/login`, `/otp`) at the API Gateway. Second, store passwords with slow salted **`bcrypt` or `Argon2id`**, never `SHA-256`, and use **short-lived JWT access tokens (`10m`) + revocable refresh tokens** (or Redis-backed `HttpOnly` sessions when instant logout matters), remembering JWT payloads are Base64-readable so zero secrets live inside claims. Third, prevent **IDOR** by enforcing per-object ownership (`WHERE id = ? AND user_id = ?`) inside every service alongside `@Valid` input validation. Fourth, lock databases behind **least-privilege credentials**, parameterized SQL, Secret Managers, and PII-scrubbed logs.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"A user changes their password or gets hacked—how do you kick out their active JWT right away?"* Mention keeping access JWTs short (`5–10m`), revoking the server-side refresh token immediately, or checking a tiny Redis `jti` / `revokedBefore` cache for high-sensitivity endpoints!
+> All traffic uses HTTPS. The gateway checks tokens and limits requests, especially logins. Passwords are hashed with bcrypt or Argon2. After the login, the client gets a short access token and a refresh token that we can cancel. Each service checks that the data belongs to the user, for example with a query for both the order ID and the user ID. I would use parameterised queries, check all input on the server, give each service only the database rights it needs and keep secrets in a secret manager.
+
+**Follow-up questions:**
+
+- "How do you log out a user with a JWT?" Delete the refresh token. The access token expires after a few minutes. If it must be immediate, keep a list of blocked tokens.
+- "What is the difference between 401 and 403?" 401: we do not know who you are. 403: we know, but you may not do this.
+- "Why is bcrypt slow?" So that attackers can try only a few passwords per second.
 
 ## Key takeaways
 
-1. **Authentication (AuthN)** proves *who you are* (`401`); **Authorization (AuthZ)** checks *what you can access* (`403`).
-2. Always check **object-level ownership** (`findByIdAndUserId`) inside services to block **IDOR / BOLA** bugs—login alone is never enough.
-3. Enforce **HTTPS / TLS** everywhere, parameterize SQL queries against injection, and follow **Least Privilege** for DB and cloud IAM roles.
-4. Hash passwords with slow, salted **Argon2id** or **bcrypt**—never fast `MD5` or `SHA-256`—and **rate-limit `/login`** so bcrypt hashing does not turn into a CPU DoS vector.
-5. Signed **JWTs** are integrity-checked, **not encrypted**—anyone can read Base64 claims, so never store secrets inside a JWT.
-6. Pair **short-lived Access JWTs (`5–15 min`)** with server-stored **Refresh Tokens** (or use **Redis opaque sessions**) so compromised accounts can be revoked cleanly.
-7. Spring Boot uses `SecurityFilterChain`, `BCryptPasswordEncoder`, `oauth2ResourceServer().jwt()`, and ownership-scoped repository queries.
+1. **Authentication** asks who you are. **Authorization** asks what you may do.
+2. Always check that the data **belongs** to the user.
+3. Store passwords only as **bcrypt** or **Argon2** hashes.
+4. A **JWT** is signed, not secret. Never put private data in it.
+5. Use short access tokens, and refresh tokens that you can cancel.
+6. Never build SQL by joining text.
+7. Give every program only the rights it needs.
+8. Use several layers, because each one can fail.
 
 ## Quick check
 
-### Authentication or authorisation: "Can User 5 delete Order 6?"
-**Authorisation** (specifically object-level authorization / ownership check, returning `403 Forbidden` if denied).
+### A logged-in user opens another user's order by changing the number in the address. What is missing?
+The check that the order belongs to them. Being logged in is not enough.
 
-### Why must passwords be hashed slowly with bcrypt or Argon2id instead of SHA-256?
-`SHA-256` runs billions of times per second on GPUs, letting attackers crack stolen password tables rapidly; slow memory/CPU-hard salted hashes (`Argon2id` / `bcrypt`) make brute-force guessing massively expensive.
+### Why is SHA-256 a bad choice for passwords?
+It is very fast, so attackers can try billions of passwords per second.
 
-### Why is putting an internal secret or password inside a signed JWT dangerous?
-A signed JWT (`JWS`) is only Base64Url-encoded JSON plus a tamper-proof signature—**not encrypted**—so anyone holding the token can decode and read every claim immediately.
+### Can you read the content of a JWT without the key?
+Yes. It is only encoded. The key is needed to create or check the signature.
 
-### How can an application revoke a user's stateless JWT access on password reset or theft?
-Keep access JWTs short-lived (`5–15 minutes`), store refresh tokens in Redis/DB and delete them immediately on reset/logout, or maintain a compact Redis `revokedBefore` timestamp / `jti` denylist for ultra-sensitive endpoints.
+### Why is an access token valid for only a few minutes?
+If it is stolen, the thief can use it only for a short time.
 
-### What is IDOR (Broken Object Level Authorization), and how do you stop it?
-IDOR happens when an authenticated user accesses another user's data just by guessing an ID in `/orders/60`. Stop it by validating resource ownership in the service/SQL query (`WHERE id = :orderId AND user_id = :currentUserId`).
+### What makes `"... WHERE email = '" + email + "'"` dangerous?
+The input can contain SQL and change the query. This is SQL injection.
 
-### Why should `POST /login` always have tight rate limiting at the API Gateway?
-Rate limiting blocks brute-force password guessing *and* stops attackers from flooding your auth server with expensive `100 ms` bcrypt hash computations.
+### Why does the server have to check input that the app has already checked?
+Anyone can call the API directly, without using the app.
 
 ## Next
 
-Next: **URL Shortener** — Stage 4 Reliability and Security is complete! We now enter **Stage 5: Case Studies**, where we combine every tool we have built—estimates, APIs, unique IDs, caches, shards, rate limiters, monitoring, and security—to design real systems from end to end, starting with a **URL Shortener** (`tinyurl` / `bit.ly` scale).
+**URL Shortener.** You have finished Stage 4, and you now know all the building blocks. In Stage 5, you will put them together and design complete systems, as in a real interview.

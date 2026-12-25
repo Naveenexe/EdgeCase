@@ -1,187 +1,288 @@
 ## What and why
 
-In Modules 5 (**Caching and Redis**) and 10 (**Sharding**), we spread data across multiple machines using **Modulo Hashing**:
+In the last lesson, **Sharding**, we split our data across several servers. To choose a server for each key, we used this rule:
 
-`server_index = hash(key) % N`.
+`server = hash(key) % N`
 
-Suppose we run **`N = 3`** distributed Redis cache servers (`S0`, `S1`, `S2`) storing `1,000,000` user profiles. Look at small numeric hashes `10` through `15`:
+Here, `N` is the number of servers. A **hash** is a function that turns any text into a number. The same text always gives the same number.
 
-- `10 % 3 = 1` -> Server `S1`
-- `11 % 3 = 2` -> Server `S2`
-- `12 % 3 = 0` -> Server `S0`
-- `13 % 3 = 1` -> Server `S1`
-- `14 % 3 = 2` -> Server `S2`
-- `15 % 3 = 0` -> Server `S0`
+This rule works well until the number of servers changes. Then almost every key gets a new server.
 
-Everything spreads evenly! Now traffic grows and you add **1 new cache server** (`N` changes from **`3` to `4`**), OR `S2` crashes (`N` changes from **`3` to `2`**). Check what happens to the exact same keys under `% 4`:
+> **In one minute:** Consistent hashing places servers and keys on a circle. Each key belongs to the next server clockwise. When you add or remove a server, only a small part of the keys move.
 
-- `10 % 4 = 2` (**MOVED** from `S1` -> `S2`)
-- `11 % 4 = 3` (**MOVED** from `S2` -> `S3`)
-- `12 % 4 = 0` (stayed on `S0`)
-- `13 % 4 = 1` (stayed on `S1`)
-- `14 % 4 = 2` (stayed on `S2`)
-- `15 % 4 = 3` (**MOVED** from `S0` -> `S3`)
+**Our system so far:** a load balancer, several Spring Boot servers, a cache, and a database split into shards. **The unsolved problem:** how do we add one more cache server or shard without disturbing everything?
 
-Across thousands of hashes, changing `N` from `3` to `4` (or `10` to `11`) remaps **75% to 90%+ of ALL keys** at the exact same instant!
+## The problem: one new server moves almost everything
 
-```mermaid
-flowchart TD
-    CHG["Add 1 Server (N=3 -> N=4) with hash(k) % N"] --> REM["~75-90% of Keys Change Owners"]
-    REM --> MISS["Sudden Mass Cache Misses in Redis"]
-    MISS --> DB["Stampede Slams MySQL -> System Crash!"]
-```
+Suppose we have 3 cache servers: S0, S1 and S2. Let's look at 12 keys. To keep the maths easy, their hashes are 0 to 11.
 
-Why is that catastrophic? Adding a server to *reduce* load accidentally triggers a massive wave of cache misses (on caches) or forces moving 90% of terabytes across the network (on sharded stores)!
+Now traffic grows, so we add a fourth server. The rule changes from `% 3` to `% 4`:
 
-Think of guests seated around a circular clock table numbered `0` to `359` degrees, with 3 waiters standing at `0`, `120`, and `240`. Every guest is served by the next waiter clockwise. If a 4th waiter joins at `60` degrees, *only* guests sitting between `0` and `60` switch waiters—everyone else stays untouched!
+| Hash | With 3 servers | With 4 servers | Moved? |
+| :--- | :--- | :--- | :--- |
+| 0, 1, 2 | S0, S1, S2 | S0, S1, S2 | No |
+| 3 | S0 | S3 | Yes |
+| 4 | S1 | S0 | Yes |
+| 5 | S2 | S1 | Yes |
+| 6 | S0 | S2 | Yes |
+| 7 | S1 | S3 | Yes |
+| 8 | S2 | S0 | Yes |
+| 9 | S0 | S1 | Yes |
+| 10 | S1 | S2 | Yes |
+| 11 | S2 | S3 | Yes |
 
-**Consistent Hashing** applies that exact circle idea so adding or removing a node moves only **`~1/N`** of the keys (e.g., ~25% when scaling from 3 to 4 nodes) instead of 75–90%.
+Nine of the 12 keys moved. That is **75%**. It gets worse with more servers: going from 10 to 11 moves about 91% of the keys.
 
-## How the Consistent Hashing Ring works step by step
+### Why is that so bad?
 
-Instead of taking modulo `% N`, Consistent Hashing uses a fixed giant number circle—the **Hash Ring**—from `0` to `2^32 - 1` (wrapping back around to `0` after `2^32 - 1`):
+Think about what happens in a cache:
 
-1. **Hash the servers onto the ring:** Hash each server's name or IP (`hash("ServerA")`, `hash("ServerB")`, `hash("ServerC")`) to place them at spots around the `0..2^32-1` ring.
-2. **Hash each data key onto the same ring:** Hash `"user:42"` to get its position on the circle.
-3. **Walk clockwise to find the owner:** Starting from the key's position, walk clockwise until you land on the first server. That server owns the key! (If you pass `2^32 - 1`, wrap past `0` to the lowest-positioned server.)
+1. We add a server because the system is busy.
+2. 75% of the keys now point to a different server.
+3. That server does not have the data yet. This is called a **cache miss**.
+4. Every miss goes to MySQL.
+5. MySQL suddenly gets far more queries than normal, and may crash.
 
 ```mermaid
 flowchart TD
-    R["Hash Ring (0 .. 2^32 - 1 Clockwise)"] --> A["Server A (pos 100)"]
-    A --> K1["Key 1 (pos 140) -> Next clockwise: Server B"]
-    K1 --> B["Server B (pos 250)"]
-    B --> K2["Key 2 (pos 310) -> Next clockwise: Server C"]
-    K2 --> C["Server C (pos 400)"]
-    C -->|"Wraps back to 0"| K3["Key 3 (pos 20) -> Next clockwise: Server A"]
+    A["Add 1 cache server"] --> B["75% of keys point to a new server"]
+    B --> C["Those servers do not have the data"]
+    C --> D["Requests go to MySQL instead"]
+    D --> E["MySQL is overloaded"]
 ```
 
-Now trace what happens when **Server B crashes** (or we add **Server D** between A and B):
-- **If Server B crashes:** Only `Key 1` (which sat between `A` and `B`) walks clockwise past the gap and lands on `Server C`! `Key 2` stays on `Server C` and `Key 3` stays on `Server A`—untouched!
-- **If Server D joins at pos 180:** Only keys between `A (100)` and `D (180)` move to `Server D` (`~1/N` of total keys!). Neither `Key 2` nor `Key 3` moves!
+We added a server to help, and it made things worse. With database shards, it is just as painful: most of the data has to be copied between servers.
 
-## The uneven ring problem and Virtual Nodes (vnodes)
+## The idea: put everything on a circle
 
-Basic consistent hashing works neatly in theory—until you test **3 physical servers** with a real hash function!
+Imagine a big round table with seats numbered 0 to 359. Three waiters stand around it, at 0, 120 and 240. Each guest is served by the **next waiter clockwise**.
 
-Because hash outputs are pseudorandom, 3 servers might accidentally cluster close together on the circle:
-- `Server A` lands at degree `10`
-- `Server B` lands at degree `35`
-- `Server C` lands at degree `55`
+Now a fourth waiter comes and stands at 60. Who gets a new waiter? Only the guests between 0 and 60. Everyone else keeps the same one.
 
-Look what breaks: `Server B` owns only `25` degrees, `Server C` owns `20` degrees, and **`Server A` ends up owning `315` degrees (87% of the entire cluster's traffic!)**. Even worse, if `Server B` crashes, **100% of `Server B`'s traffic** dumps onto its single clockwise neighbor (`Server C`), potentially knocking `Server C` down in a domino cascade!
+That is consistent hashing. The table is called the **hash ring**, the waiters are servers, and the guests are keys.
 
-### Solution: Virtual Nodes (vnodes)
-Instead of placing `Server A` on the ring **once**, place it **100 to 200 times** at different hash labels: `hash("ServerA#1")`, `hash("ServerA#2")`, ..., `hash("ServerA#200")`. Each virtual label still maps to physical `Server A`, just scattered everywhere around the ring!
+### How it works, step by step
+
+1. Take a circle of numbers. Real systems use a huge range, such as 0 to 4,294,967,295. We will use 0 to 359.
+2. Hash each server's name. That gives its place on the circle.
+3. Hash each key. That gives its place on the same circle.
+4. From the key, walk clockwise. The first server you reach owns the key.
+5. If you pass the end, continue from 0. It is a circle.
+
+### A small example
+
+| Server | Position |
+| :--- | :--- |
+| A | 100 |
+| B | 220 |
+| C | 340 |
+
+| Key | Position | Next server clockwise |
+| :--- | :--- | :--- |
+| user:1 | 50 | A (100) |
+| user:2 | 150 | B (220) |
+| user:3 | 300 | C (340) |
+| user:4 | 350 | A (we pass the end and start again) |
 
 ```mermaid
 flowchart TD
-    S1["Physical Server A (Strong 16-CPU -> 200 vnodes)"] --> VN1["A#1, A#2 ... interleaved around ring"]
-    S2["Physical Server B (Small 8-CPU -> 100 vnodes)"] --> VN2["B#1, B#2 ... interleaved around ring"]
-    VN1 --> BAL["Balanced Key Distribution + Spread Failover"]
-    VN2 --> BAL
+    A["Server A at 100"] -->|"keys 101 to 220"| B["Server B at 220"]
+    B -->|"keys 221 to 340"| C["Server C at 340"]
+    C -->|"past 0, up to 100"| A
 ```
 
-Walk through the two huge benefits of **Virtual Nodes**:
-1. **Even load distribution:** With 150 points per server interleaved randomly around the ring, every physical node owns ~`33%` of keys within a tight margin—and if `Server A` has twice as much RAM/CPU, you give `Server A` `300` vnodes and `Server B` `150` vnodes!
-2. **Smooth crash recovery:** When `Server B` fails, its `150` tiny key slices scatter across *both* `Server A` and `Server C` (and every surviving node in a 20-node cluster) rather than crushing one neighbor!
+Each arrow shows the keys owned by the server it points to.
+
+### What if we add a server?
+
+Server D joins at position 160. It takes the keys from 101 to 160, which used to belong to B. So `user:2` at 150 moves to D. All the other keys stay where they are.
+
+### What if a server crashes?
+
+Server B stops working. Its keys walk on to the next server, which is C. Keys on A and C do not move.
+
+**The rule to remember:** with `N` servers after the change, adding one moves only about `1/N` of the keys. Going from 3 to 4 servers moves about 25%, not 75%.
+
+## A new problem: the servers get unequal work
+
+The hash decides where a server lands, so the gaps will not be equal. Suppose we get this:
+
+| Server | Position | Share of the circle |
+| :--- | :--- | :--- |
+| A | 10 | 315 of 360 (about 87%) |
+| B | 35 | 25 of 360 (about 7%) |
+| C | 55 | 20 of 360 (about 6%) |
+
+Server A does almost all the work. There is a second problem too: when a server crashes, **all** of its keys go to one neighbour. That neighbour may then crash as well.
+
+### The fix: virtual nodes
+
+Instead of placing each server on the circle once, we place it many times, often 100 or more. Each place is called a **virtual node**, or vnode. They all point back to the same real server.
+
+```mermaid
+flowchart TD
+    A["Real server A"] --> A1["A1"]
+    A --> A2["A2"]
+    A --> A3["A3"]
+    B["Real server B"] --> B1["B1"]
+    B --> B2["B2"]
+    B --> B3["B3"]
+    A1 --> R["All mixed together around the ring"]
+    A2 --> R
+    A3 --> R
+    B1 --> R
+    B2 --> R
+    B3 --> R
+```
+
+Think of dealing cards. If each player gets one card, one player may get lucky. If each player gets 100 cards, the totals come out nearly equal.
+
+Virtual nodes help in three ways:
+
+- **Fair work:** each server gets many small parts of the circle, so the shares even out.
+- **Safer crashes:** a failed server's keys are spread across many servers, not just one.
+- **Different sizes:** a server that is twice as powerful can get twice as many vnodes.
+
+**What does it cost?** A longer list of positions to store and search. That is usually a small price.
+
+## How is Redis Cluster different?
+
+Many people think Redis Cluster uses a hash ring. It does not. It uses **hash slots**, which is a similar idea.
+
+1. There are always exactly **16,384 slots**.
+2. Each key goes to a slot: `slot = CRC16(key) % 16384`. CRC16 is a hash function.
+3. Each server owns some of the slots.
+4. When you add a server, you move some slots to it.
+
+The number of slots never changes, so a key's slot never changes. Only the owner of the slot can change.
+
+| | Hash ring | Redis hash slots |
+| :--- | :--- | :--- |
+| How a key finds its server | Next server clockwise | Slot number, then the owner of that slot |
+| Who decides who owns what | The hash | You or a tool assign the slots |
+| Used by | Cassandra, many Memcached clients | Redis Cluster |
 
 ## Spring Boot connection
 
-In Spring Boot projects, you almost never implement a consistent hash ring by hand inside your controllers—your distributed cache or database client handles partitioning automatically. However, knowing **how your stack actually partitions keys** prevents surprises in production!
-
-### Important: How Redis Cluster vs Memcached clients partition
-- **Memcached / Client-Side Consistent Hashing (Ketama):** Libraries keep a sorted `TreeMap<Long, String>` of virtual nodes in JVM memory (`ring.ceilingEntry(keyHash)` finds the next clockwise server in `O(log V)` time, wrapping to `ring.firstEntry()` at the end).
-- **Redis Cluster (used by Spring Boot `Lettuce` / `Jedis`):** Redis Cluster uses a related—but fixed—scheme called **Hash Slots**. Instead of a `2^32` continuous ring, Redis divides the entire keyspace into **16,384 fixed hash slots** (`slot = CRC16(key) % 16384`), and each Redis Primary node owns a subset of slots (e.g., Node 1 holds `0..5460`, Node 2 holds `5461..10922`, Node 3 holds `10923..16383`). When Node 4 joins, you migrate specific slot numbers rather than hashing everything over again!
-
-For reference, if a custom Spring routing service ever uses a ring (say routing to custom stateful shard workers), a tiny Java `TreeMap` shows how simple the lookup data structure really is:
+You will rarely write a hash ring yourself. Your cache or database client does it for you. But a small version shows how little code the idea needs:
 
 ```java
-TreeMap<Long, String> ring = new TreeMap<>();
+public class HashRing {
 
-public String getServer(String key) {
-    long hash = hashFn(key);
-    Map.Entry<Long, String> entry = ring.ceilingEntry(hash);
-    if (entry == null) {
-        entry = ring.firstEntry(); // Wrap clockwise past end of ring
+    private static final int VNODES = 100;
+    private final TreeMap<Long, String> ring = new TreeMap<>();
+
+    public void addServer(String server) {
+        for (int i = 0; i < VNODES; i++) {
+            ring.put(hash(server + "#" + i), server);
+        }
     }
-    return entry.getValue();
+
+    public String findServer(String key) {
+        Map.Entry<Long, String> next = ring.ceilingEntry(hash(key));
+        return next != null ? next.getValue() : ring.firstEntry().getValue();
+    }
+
+    private long hash(String text) {
+        CRC32 crc = new CRC32();
+        crc.update(text.getBytes(StandardCharsets.UTF_8));
+        return crc.getValue();
+    }
 }
 ```
 
-- `ring.ceilingEntry(hash)`: Finds the smallest virtual node hash `>= keyHash` in `O(log V)` time (walking clockwise!).
-- `if (entry == null) entry = ring.firstEntry();`: Wraps around `0` when the key's hash sits past the largest server hash on the circle.
+What each part does:
 
-*(And in Spring Boot with Redis Cluster, setting `spring.data.redis.cluster.nodes=...` in `application.properties` lets Lettuce track slot ownership and cluster topology refreshes automatically!)*
+- `TreeMap` keeps the positions sorted, so finding the next one is fast.
+- `addServer` places the server on the ring 100 times, as `A#0`, `A#1` and so on.
+- `ceilingEntry` finds the first position at or after the key. This is the walk clockwise.
+- If nothing comes after the key, `firstEntry` goes back to the start of the circle.
+- `CRC32` keeps the example short. Real libraries use a hash that spreads values more evenly.
+
+With Redis Cluster, you only list some of the servers. The client learns which one owns each slot:
+
+```properties
+spring.data.redis.cluster.nodes=redis1:6379,redis2:6379,redis3:6379
+```
 
 ## Real-world example
 
-- **Amazon Dynamo (2007 paper) & Apache Cassandra:** Both publicly documented using consistent hashing with virtual nodes (`tokens` / `num_tokens`) so adding or replacing storage nodes in large clusters streams only minimal adjacent key ranges without stalling the cluster.
-- **Content Delivery Networks (CDNs):** Large CDN PoPs use consistent hashing across edge machines inside a city so requests for `/assets/video-chunk-7.ts` always land on the same edge disk even when one cache machine restarts for maintenance—keeping edge hit rates high!
+- **Amazon Dynamo:** Amazon published a paper about this database in 2007. It describes consistent hashing with virtual nodes, so machines can join and leave without moving most of the data.
+- **Apache Cassandra:** it places data on a ring. The setting `num_tokens` controls how many vnodes each server has.
+- **Memcached clients:** many use a ring method called Ketama. The Memcached servers do not know about each other, so the client chooses the server.
 
 ## Trade-offs
 
-- **Advantages:** Adding or removing a node moves only `~1/N` of keys (preventing global cache stampedes); virtual nodes smooth data skew and support heterogeneous hardware weights; lookup is fast (`O(log V)`) with zero central coordinator.
-- **Disadvantages:** Slightly more complex client/router state (`TreeMap` + vnode refresh when membership changes); **hot keys** (one viral celebrity key receiving 50% of all traffic) still overwhelm whichever single node owns that slot; rebalancing across shards still involves moving data over the network.
-- **Alternative:** **Fixed Hash Slots** (like Redis Cluster's 16,384 slots) or a **Central Directory Service** (Zookeeper/etcd metadata table storing exact range-to-node ownership, giving deterministic rebalancing control at the cost of a coordinator).
-- **When to choose:** Use Consistent Hashing (or Hash Slots) whenever partitioning **distributed caches, CDNs, or horizontally scaled key-value/storage nodes** that grow or shrink over time.
+| Good | Bad |
+| :--- | :--- |
+| Few keys move when servers change | Harder to understand than `% N` |
+| Work is shared fairly when you use vnodes | Every client must know the same list of servers |
+| Finding a server is fast | One very popular key still goes to one server |
+
+**When to use it:** for caches and databases spread over servers that may be added, removed or crash.
+
+**When not to:** if the number of servers never changes, `% N` is fine and easier.
+
+**Alternative:** fixed hash slots, as in Redis Cluster. They give you more control over who owns what, but something has to keep track of the owners.
 
 ## Confusion trap
 
-### Mistake 1: "Consistent hashing means zero keys move when you add a server."
-- **Wrong idea:** Adding `Server 4` leaves 100% of existing keys untouched.
-- **Correct idea:** Consistent hashing **minimizes** key movement to `~1/N` (`~25%` when adding a 4th node) instead of `75–90%` under modulo hashing. Keys inside the new node's ring slice still must migrate (or warm up as misses in a cache).
+### Mistake 1: "No keys move when I add a server"
+**Wrong idea:** Consistent hashing means nothing moves.
+**Correct idea:** A few keys must move, or the new server would have no work. The point is that only about `1/N` of them move.
 
-### Mistake 2: "Consistent hashing stops one super-popular key from overloading a server."
-- **Wrong idea:** Virtual nodes automatically spread traffic for a single hot key across all servers.
-- **Correct idea:** Every request for `product:iphone_launch` hashes to **the exact same point** on the ring and hits **the same one server**! Handling a viral single key requires **replication, local short-TTL L1 caching, or read replicas/split keys**, not consistent hashing alone.
+### Mistake 2: "It fixes the problem of one very popular key"
+**Wrong idea:** Virtual nodes spread the traffic of a viral post across all the servers.
+**Correct idea:** One key always has one position, so it always goes to one server. To fix a popular key, keep copies of it on several servers or in each app's memory.
 
-### Mistake 3: "Redis Cluster uses a `2^32` Consistent Hashing Ring."
-- **Wrong idea:** Every distributed cache works identically via Ketama rings.
-- **Correct idea:** Redis Cluster uses **16,384 fixed hash slots** (`CRC16(key) % 16384`) assigned to nodes—achieving minimal key movement cleanly while making multi-key `{hash_tag}` co-location explicit.
+### Mistake 3: "Redis Cluster uses a hash ring"
+**Wrong idea:** Every distributed cache works the same way.
+**Correct idea:** Redis Cluster uses 16,384 fixed slots. The goal is the same, but the method is different.
 
 ## Interview tip
 
-**Interviewer question:** *"We are scaling our distributed Redis/Memcached tier from 4 nodes to 5 nodes. Why shouldn't we use `hash(key) % N`, and what do you use instead?"*
+**Question:** "We are going from 4 cache servers to 5. Why not use `hash(key) % N`?"
 
-**Strong answer:**
-*"With `hash(key) % N`, changing `N` from 4 to 5 remaps roughly 80% of all keys, causing a massive wave of cache misses that can overload MySQL. Instead, use **Consistent Hashing with Virtual Nodes** (or **Hash Slots** in Redis Cluster)."*
+**A strong answer:**
 
-Quickly clarify three points:
-1. Only `~1/N` (`~20%`) of keys relocate to the new node.
-2. **Virtual nodes** (`100–200` per physical server) prevent non-uniform data slices and spread failover load evenly when a node dies.
-3. Hot single keys still need per-key replication or local short caching because one key still maps to one primary owner.
+> With `% N`, going from 4 to 5 servers moves about 80% of the keys. Those requests would miss the cache and hit the database all at once. With consistent hashing, servers and keys sit on a ring, and each key belongs to the next server clockwise. Only about 20% of the keys move. I would add virtual nodes so the work is shared evenly, and so a failed server's keys are spread across the others.
+
+**Follow-up questions:**
+
+- "Why virtual nodes?" With only one position each, some servers get much more work than others.
+- "What about a very popular key?" Consistent hashing does not help. Keep extra copies of that key.
+- "How do you find the server quickly?" Store the positions in sorted order and use binary search. In Java, a `TreeMap` does this.
 
 ## Key takeaways
 
-1. Simple modulo hashing (`hash(key) % N`) remaps **most keys** whenever `N` changes, triggering mass cache misses or painful shard migrations.
-2. **Consistent hashing** maps both servers and keys onto a circular **hash ring** (`0..2^32 - 1`); each key belongs to the **next server clockwise**.
-3. Adding or removing one node in a cluster of `N` nodes relocates only **`~1/N`** of keys, leaving the rest untouched.
-4. Without **Virtual Nodes (vnodes)**, a small cluster suffers **uneven load** and concentrates crash traffic onto one neighbor.
-5. Assigning `100–200` **virtual nodes** per physical machine balances storage/traffic evenly and supports unequal machine sizes via weights.
-6. A ring lookup runs in **`O(log V)`** using a sorted map (`TreeMap.ceilingEntry` in Java) with wrap-around to `firstEntry()`.
-7. **Redis Cluster** uses **16,384 fixed hash slots** (`CRC16(key) % 16384`) instead of a continuous ring to achieve clean node scaling.
-8. Consistent hashing balances *key counts across servers*—it does **not** split traffic for a single viral hot key.
+1. With `hash(key) % N`, changing the number of servers moves most of the keys.
+2. In a cache, that causes a wave of misses that can overload the database.
+3. Consistent hashing puts servers and keys on a circle. Each key belongs to the **next server clockwise**.
+4. Adding a server moves only about `1/N` of the keys.
+5. **Virtual nodes** share the work fairly and spread out the keys of a failed server.
+6. Redis Cluster uses **16,384 hash slots** instead of a ring.
+7. A single popular key still goes to a single server.
 
 ## Quick check
 
-### Why does `hash(key) % N` cause trouble when adding or removing a cache server?
-Changing `N` (for example from 3 to 4) changes the remainder for the vast majority of integers—remapping 75–90%+ of keys to different servers at once and triggering a storm of cache misses against the database.
+### Why is `hash(key) % N` a problem when N changes?
+The result of `% N` changes for most keys, so they point to different servers. Going from 3 to 4 servers moves about 75% of them.
 
-### How does a Consistent Hashing Ring decide which server owns a given key?
-Both server names and keys are hashed onto the same numeric circle (`0` to `2^32 - 1`). Starting at the key's position, you walk **clockwise** until reaching the first server node (wrapping around `0` if needed).
+### On the ring, how do you find the server for a key?
+Hash the key to get its position, then walk clockwise. The first server you reach owns the key. If you pass the end, continue from 0.
 
-### Why do production consistent hashing rings always add Virtual Nodes instead of 1 position per server?
-With only 1 position per server, random hashing creates wide uneven gaps (one server might own 70% of keys) and dumps 100% of a crashed node's keys onto a single neighbor. Giving each server 100–200 virtual positions evens out key spread and scatters failover load.
+### Servers are at 100, 220 and 340. Which one owns a key at 230?
+The server at 340, because it is the first one clockwise from 230.
 
-### Does Consistent Hashing mean zero keys move when scaling up from 4 servers to 5?
-No. Roughly `1/N` (~20%) of keys falling immediately before the new server's position(s) still move to the new server; the other ~80% stay put.
+### And which one owns a key at 345?
+The server at 100. There is no server after 345, so you go past the end and start again from 0.
 
-### How does Redis Cluster partition keys across nodes compared to classic Consistent Hashing?
-Redis Cluster splits keys into **16,384 fixed hash slots** (`CRC16(key) % 16384`) and assigns slot ranges to each Primary node, allowing specific slots to move cleanly when nodes join or leave without re-hashing everything.
+### Why do we use virtual nodes?
+They give each server many small parts of the circle. The work is shared more evenly, and a failed server's keys go to many servers instead of one.
 
-### If one viral celebrity key gets 50,000 reads/sec, does Consistent Hashing with Virtual Nodes split those reads across servers?
-No. Every request for that exact key still produces the exact same hash and lands on the exact same virtual node/owner server—solving hot keys requires caching/replicas/read-copies of that key.
+### A single post gets 50,000 reads per second. Will consistent hashing spread them out?
+No. The post is one key, so every read goes to the same server. You need extra copies of that key.
 
 ## Next
 
-**Module 12: Back-of-the-Envelope Estimation** — You now have all Stage 1 building blocks (Load Balancers, Redis, CDNs, SQL/NoSQL, Indexes, Replicas, Sharding, Consistent Hashing). Next, let's learn 2-minute rounded mental math so you know **when** a feature actually needs 1 server vs 10 shards—and enter Stage 2 (Distributed Systems) ready to design at scale.
+**Back-of-the-Envelope Estimation.** You now know how to split data across servers. But how many servers do you need? Next, you will learn quick maths to answer that in a few minutes.

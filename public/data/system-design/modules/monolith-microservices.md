@@ -1,169 +1,268 @@
 ## What and why
 
-Welcome to **Stage 3: Microservices**! In Stage 2, we saw how distributed systems handle message queues, Redis clusters, CAP trade-offs, sagas, consensus, unique IDs, object storage, and real-time sockets. Notice we kept splitting responsibilities into names like `Order Service`, `Payment Service`, and `Inventory Service`.
+In Stages 1 and 2, we learned how to handle more users and more data. Now a different kind of growth causes trouble: **more programmers**.
 
-Now pause and ask a crucial practical question: **Should every Spring Boot project be split into 12 separate microservices from Day 1?**
+Our shop is one Spring Boot app. It has users, products, orders and payments, all in one project. With 5 developers, this was lovely. Now there are 60:
 
-No! Many startups split too early into 15 tiny services for a 4-person engineering team—spending months debugging Docker, Kafka sagas, and network timeouts instead of shipping customer features! Conversely, cramming 200 developers into one tangled codebase with zero internal boundaries creates deployment bottlenecks where one team's typo breaks everyone else's release.
+- A small change to the search page means releasing the whole shop.
+- A memory bug in the reports crashes the checkout.
+- Two teams change the same class, and one team breaks the other's work.
 
-What breaks if we pick the wrong architecture? Starting with microservices too early multiplies operational cost and turns simple joins into slow distributed sagas; letting a monolith rot without module boundaries slows down large engineering teams. Let's compare **Monolith**, **Modular Monolith**, and **Microservices**, and trace when and how to split safely.
+People say, "Let's use microservices!" Is that the right answer? Sometimes. This lesson shows you how to decide.
 
-## Monolith, Modular Monolith, and Microservices compared
+> **In one minute:** A monolith is one app that does everything. Microservices are many small apps, each with its own database. Microservices let teams work independently, but add many new problems. Start with one well-organised app, and split it only for a clear reason.
 
-Think of running a growing restaurant:
-- **Big-Ball-of-Mud Monolith:** One crowded kitchen where every chef shares the exact same mixing bowls, grabs ingredients directly off each other's counters, and shuts down the whole restaurant whenever someone fixes one oven.
-- **Modular Monolith:** Still **one restaurant and one building** (one Spring Boot JAR deployment), yet clear internal stations exist (`Orders`, `Payments`, `Inventory`) with explicit pass-through rules—so `Orders` asks `Payments` via an agreed interface instead of reaching directly into `payments` tables!
-- **Microservices:** Separate specialized buildings across town (`Orders` service + `Orders DB`, `Payments` service + `Payments DB`, `Inventory` service + `Inventory DB`) communicating over HTTP/gRPC or Kafka, each owned, scaled, and deployed independently.
+## Three ways to organise an app
+
+Think of restaurants.
+
+### 1. The messy monolith
+
+One big kitchen. Every cook uses the same pots and takes ingredients from anyone's shelf. It works with three cooks. With thirty, it is chaos.
+
+In code, any class can call any other class and read any table.
+
+### 2. The modular monolith
+
+Still one building, but with clear stations: grill, salad and dessert. If the grill needs a salad, it **asks** the salad station. It does not take things from its fridge.
+
+In code, there is still one app and one release. But orders may use payments only through a clear entrance, such as `PaymentService`. They never touch the payment tables.
+
+### 3. Microservices
+
+Separate shops in the city: a pizza shop, a salad shop and a bakery. Each one has its own kitchen, opening hours and staff.
+
+In code, each service is its own app with its **own database**. They talk over the network.
 
 ```mermaid
 flowchart TD
-    subgraph Monolith["Monolith / Modular Monolith (1 Deployable App)"]
-        M["Users, Orders, Payments modules"] --> MDB[("One Shared Database")]
+    subgraph M["Modular monolith: one app"]
+        O["Orders"] --> P["Payments"]
+        O --> S["Stock"]
     end
-    subgraph Microservices["Microservices (Independent Apps & DBs)"]
-        U["User Service"] --> UDB[("User DB")]
-        O["Order Service"] --> ODB[("Order DB")]
-        P["Payment Service"] --> PDB[("Payment DB")]
-    end
+    M --> D[("One database")]
 ```
-
-Notice the golden rule on the right side of the diagram: **each microservice MUST own its own private database (or schema)!** If `Order Service` and `Payment Service` both run SQL queries directly against the exact same `payments` table, you do NOT have microservices—you built a **distributed monolith** with double the network headaches and zero independent deployment safety.
-
-## What actually changes when you cross the network
-
-Before splitting one Spring Boot module into its own microservice, compare what changes behind the scenes:
 
 ```mermaid
 flowchart TD
-    InProc["Monolith In-Process Call (0.001 ms)"] --> LocalTx["1 ACID @Transactional DB Commit"]
-    NetCall["Microservice HTTP/gRPC Call (15 ms)"] --> NetRisk["Timeouts, Retries, Idempotency + Sagas"]
+    O["Order service"] --> OD[("Order DB")]
+    O -->|"Network call"| P["Payment service"]
+    P --> PD[("Payment DB")]
+    O -->|"Network call"| S["Stock service"]
+    S --> SD[("Stock DB")]
 ```
 
-This diagram highlights why crossing a network boundary is never free: a reliable method call inside JVM RAM becomes an unreliable remote packet hop.
+## What changes when you split?
 
-1. **Speed:** Calling `paymentService.charge(orderId)` inside one JVM takes **nanoseconds (~0.001 ms)** in RAM. Calling `POST http://payment-service/charge` over HTTP/gRPC takes **5 to 50 ms**—5,000x to 50,000x slower—plus JSON serialization and TCP overhead!
-2. **Failures:** In-process method calls never fail from packet drops. Over a network, calls time out, connections drop, and retries can duplicate work (remember **Idempotency** from Stage 2?).
-3. **Transactions:** Inside one monolith, `@Transactional` rolls back order + payment + inventory cleanly in 1 ACID database. Across microservices, you need **Sagas**, compensating actions, and the **Transactional Outbox**!
-4. **Joins & Reporting:** Inside one MySQL database, `JOIN orders ON users.id = orders.user_id` takes 2 ms. Across `Order DB` and `User DB`, SQL `JOIN` is impossible—you must query both services via API or replicate read projections asynchronously into Elasticsearch/warehouse tables.
+The code may look almost the same. But one thing is very different: a method call becomes a **network call**.
 
-Yet why do massive teams *still* choose microservices when ready? Because once you have `80+` developers and vastly unequal traffic across features:
-- **Independent deploys:** The Search team deploys `10 times a day` without waiting for Checkout's freeze window or risking a checkout bug.
-- **Independent scaling:** If `Video Transcoder Service` needs `32 CPU cores` while `Auth Service` needs `2 CPU cores`, microservices scale only the heavy CPU consumer instead of cloning the entire monolith 20 times!
-- **Fault isolation (with proper isolation patterns):** A memory leak in the `Recommendation` service crashes only Recommendation pods instead of killing `Checkout` too.
+| | Inside one app | Between services |
+| :--- | :--- | :--- |
+| Time for a call | Less than 0.001 ms | About 1 to 50 ms |
+| Can the call get lost? | No | Yes |
+| Undo everything on an error | `@Transactional` | You need a saga |
+| Join orders and users | One SQL `JOIN` | Two calls, then combine in code |
+| Find a bug | One log | Logs from many services |
+| Number of things to run | 1 | 10, 50 or more |
 
-## How to split cleanly: Modular Monolith and Strangler Fig
+You already know the solutions for most of these problems. Sagas, outboxes and idempotency are from Stage 2. But look at the cost: **every one of them is extra work that a monolith does not need.**
 
-The smartest real-world path is **Modular Monolith first -> Microservices only where clear pain demands it**. Let's trace how to extract one module (say, `Notification Service` or `Order Service`) cleanly using the **Strangler Fig** pattern:
+### What do you gain?
 
-1. **Enforce boundaries inside the Monolith first:** Package code by business domain (`user`, `order`, `payment`), disallow cross-module JPA table joins, and communicate via clean Java service interfaces or Spring application events.
-2. **Identify a strong extraction driver:** For example, `Media Processing` spikes CPU to 95% and crashes the rest of the monolith, OR `30` engineers on Checkout keep stepping on `30` engineers in Search.
-3. **Stand up the new service + private DB:** Create a standalone `order-service` Spring Boot app with its own `Orders DB` (migrating its tables via replication/dual-write cutover).
-4. **Route traffic gradually (Strangler Fig):** Place an API router/gateway in front of the monolith and route `/api/orders/**` incrementally (`10% -> 50% -> 100%`) to the new `Order Service`, leaving the old code unexecuted until deleted.
+- **Independent releases:** the search team can release ten times a day without asking anyone.
+- **Independent scaling:** if video processing needs 20 servers and login needs 2, you can do exactly that.
+- **Separate failures:** if recommendations crash, checkout can continue, **if** you wrote it to handle that.
+- **Different tools:** one team may use Python for machine learning.
+
+The first one is usually the real reason. Microservices mostly solve a **people** problem.
+
+## The worst of both worlds
+
+Suppose you split the app, but:
+
+- All services read the same database tables.
+- To release the order service, you must release payments and stock on the same day.
+- If one service is down, all of them are down.
+
+This is called a **distributed monolith**. You pay the full price of microservices and get none of the benefits.
+
+Two simple tests can tell you if you have one:
+
+1. Can I release this service **alone**?
+2. Does any other service read **my** tables directly?
+
+The answers should be yes and no.
+
+### Why must each service have its own database?
+
+Imagine that the report team reads your `orders` table directly. Next month, you rename a column. Their service breaks, and you did not even know they used it.
+
+If they have to ask your API instead, you can change your tables freely. You only need to keep the API the same.
+
+## How to split, if you must
+
+Do not rewrite everything at once. A big rewrite takes years, and the old system keeps changing in the meantime.
+
+There is a safer method called the **strangler fig**. It is named after a plant that slowly grows around a tree until it replaces it.
+
+1. **Tidy up first.** Make clear modules inside the monolith.
+2. **Pick one part** with a real reason to leave, such as image processing, which uses all the CPU.
+3. **Build it** as a new service with its own database.
+4. **Put a router in front.** Send 5% of the traffic to the new service, then 50%, then 100%.
+5. **Delete the old code.** Then choose the next part, or stop.
 
 ```mermaid
 flowchart TD
-    Client["Client Traffic"] --> Proxy["API Gateway / Router"]
-    Proxy -->|"/api/users/** (still here)"| Mono["Existing Monolith"]
-    Proxy -->|"/api/orders/** (extracted)"| NewOrder["New Order Microservice"]
-    Mono --> MDB[("Monolith DB")]
-    NewOrder --> ODB[("Order Private DB")]
+    U["Users"] --> R["Router"]
+    R -->|"/images"| N["New image service"]
+    R -->|"Everything else"| M["Old monolith"]
+    N --> ND[("Image DB")]
+    M --> MD[("Old DB")]
 ```
 
-Notice why starting as a **Modular Monolith** makes Step 3 dramatically easier: because `order` already avoided foreign keys into `users` tables and talked only through clean interfaces, extracting it means turning an internal interface call into an HTTP/Kafka call instead of untangling 400 spaghetti SQL queries!
+If something goes wrong, the router sends the traffic back to the old code. You are never more than one step away from safety.
 
 ## Spring Boot connection
 
-Most Spring Boot tutorials organize packages **by technical layer** (`controller/`, `service/`, `repository/`, `entity/`). That looks tidy for 5 classes, yet turns into tangled spaghetti with 100 classes because every package mixes `User`, `Order`, `Payment`, and `Shipping` together!
+You can start today, without any microservices. Organise your project by **business area**, not by type of class.
 
-Instead, structure your Spring Boot monolith **by feature / module** (and consider **Spring Modulith** to verify zero illegal cross-module dependencies at build time):
+Many beginners do this:
 
 ```java
-// GOOD: Package by business feature (modular boundaries inside 1 Spring Boot app)
-com.myshop
-  ├── user
-  │     ├── UserController.java
-  │     ├── UserService.java          // public API of the user module
-  │     └── internal/UserRepo.java    // package-private or internal!
-  ├── order
-  │     ├── OrderController.java
-  │     ├── OrderService.java
-  │     └── internal/OrderEntity.java // never @ManyToOne to UserEntity!
-  └── payment
-        ├── PaymentEventHandler.java
-        └── internal/PaymentRepo.java
+com.myshop.controller   // all controllers
+com.myshop.service      // all services
+com.myshop.repository   // all repositories
 ```
 
-Look closely at two habits inside that structure:
-- Store `userId` (`Long`) inside `OrderEntity` instead of a JPA `@ManyToOne UserEntity` relationship across module boundaries. Keeping loose ID references means splitting `order` into its own service later requires zero database schema surgery!
-- Using **Spring Modulith** (`@ApplicationModuleListener`), modules inside the monolith can even publish domain events (`OrderCreatedEvent`) backed by a transactional event publication log—giving you the clean decoupling of Kafka **without** operating a Kafka cluster until you truly extract microservices.
+To change one thing about orders, you must open every package. And any service can use any repository.
+
+This is better:
+
+```java
+com.myshop.order
+    OrderController     // package-private
+    OrderService        // public: the entrance to this module
+    OrderRepository     // package-private: hidden from others
+    Order               // package-private
+
+com.myshop.payment
+    PaymentService      // public
+    PaymentRepository   // package-private
+```
+
+In Java, a class without `public` can be used only inside its own package. So the compiler itself stops other modules from using `OrderRepository`.
+
+Also avoid links between entities of different modules:
+
+```java
+@Entity
+class Order {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private Long userId;   // Just the ID, not @ManyToOne User
+}
+```
+
+If `Order` holds only the user's ID, the two modules can be separated later without much pain.
+
+**Spring Modulith** is an official Spring project that helps with this. It can test that modules do not use each other's private parts.
 
 ## Real-world example
 
-**Amazon** and **Netflix** are famously documented examples of evolving from early monolithic architectures into large microservice ecosystems as engineering teams scaled into the thousands and traffic exploded globally. Crucially, neither started at 100 microservices on Day 1—they split once organizational deployment speed, independent scaling of hotspots (such as Netflix video streaming vs account billing), and strict failure isolation outweighed operational overhead.
+**Amazon** and **Netflix** are famous for their microservices, and both have spoken about it publicly. But remember two things:
 
-By contrast, companies like **Shopify** and **Stack Overflow** (publicly discussed in engineering blogs) deliberately stayed with well-structured **modular monoliths** far longer than industry hype suggested, deploying hundreds of changes safely while keeping local transactions simple and latency ultra-low.
+1. They **began** with large, single apps. They split them when they had grown a lot.
+2. They have thousands of engineers, and many of them build tools only for running these services.
+
+**Shopify** has written about the other way. It kept its main system as one large app and worked on giving it clear modules inside.
+
+Both ways can work for very large companies. The right question is not "What do big companies do?" but "What problem do **we** have?"
 
 ## Trade-offs
 
-| Architecture | Advantages | Disadvantages | Best Fit |
-| :--- | :--- | :--- | :--- |
-| **Monolith (Classic)** | Fastest Day-1 development; simple single deploy; 1 ACID DB; nanosecond function calls | Tangled code slows big teams; single crash/leak affects all features | Tiny prototypes, 1–5 developer MVPs |
-| **Modular Monolith** | Clean feature boundaries; still 1 deploy and 1 ACID DB; painless future extraction | Requires discipline against cross-module DB joins; still shares runtime/scaling unit | Almost every new production startup or small/mid team (5–40 engineers) |
-| **Microservices** | Independent team deploys, tech stacks, failure zones, and per-service scaling | High ops burden (K8s, tracing, gateways, CI/CD); network latency; Sagas/eventual consistency | Large orgs (40+ devs), sharply uneven resource workloads (AI/video vs CRUD), strict compliance isolation |
+| | Modular monolith | Microservices |
+| :--- | :--- | :--- |
+| Start a new project | Fast | Slow |
+| Speed of calls | Very fast | Slower |
+| Transactions | Easy | Hard |
+| Many teams | They must coordinate | They work alone |
+| Scaling | The whole app | Each part |
+| Running it | One thing | Many things, plus tools |
+
+A simple guide:
+
+| Your situation | Choose |
+| :--- | :--- |
+| A new product or a small team | Modular monolith |
+| One part needs very different hardware | Take out that one part |
+| Many teams block each other every week | Split step by step |
 
 ## Confusion trap
 
-### Mistake 1: Building a "Distributed Monolith"
-**Wrong idea:** "We split into 6 Spring Boot repos, so we now have microservices!"
-**Correct idea:** If `Service A`, `Service B`, and `Service C` share the exact same database tables, OR if changing one field forces all 6 services to deploy together in lockstep, you built a **distributed monolith**—getting all the network/ops pain of microservices with none of the independence!
+### Mistake 1: "Microservices are faster"
+**Wrong idea:** Smaller apps mean quicker answers.
+**Correct idea:** Network calls are much slower than method calls. One request is often **slower** after splitting. What becomes faster is the work of large teams.
 
-### Mistake 2: Choosing Microservices on Day 1 because "big tech uses them"
-**Wrong idea:** "Netflix uses hundreds of microservices, so our new 3-person e-commerce MVP should start with 8 microservices."
-**Correct idea:** Starting with 8 services before knowing your true domain boundaries almost guarantees drawing the wrong boundaries, wasting months on infrastructure, and burning out a tiny team. Start with a **Modular Monolith** and extract services only when traffic, team size, or deployment friction proves the need.
+### Mistake 2: "Big companies use them, so we should start with them"
+**Wrong idea:** Copy Netflix from day one.
+**Correct idea:** At the start, you do not know where the right borders are. Moving code between packages is easy. Moving it between services is hard.
 
-### Mistake 3: Letting Microservices query each other's databases directly
-**Wrong idea:** "Calling an API takes 10 ms; let's just give `Shipping Service` read access to `Order DB`'s tables."
-**Correct idea:** Sharing a database couples both services forever: if the Order team renames a column, Shipping crashes in production! Communicate strictly through versioned APIs or events, never raw tables.
+### Mistake 3: "Sharing one database is fine"
+**Wrong idea:** Separate apps are enough.
+**Correct idea:** If services share tables, no team can change them safely. Each service should own its data.
+
+### Mistake 4: "A monolith cannot scale"
+**Wrong idea:** One app means one server.
+**Correct idea:** You can run many copies of a monolith behind a load balancer. That is what we did in Stage 1.
 
 ## Interview tip
 
-If asked: **"Would you build this system as a monolith or microservices?"**
+**Question:** "Would you use microservices for this system?"
 
-Give a mature, pragmatic engineering answer:
-> I would **start with a Modular Monolith** packaged by domain (`user`, `order`, `payment`), keeping strict interfaces and zero cross-module foreign keys so everything deploys cleanly with local ACID transactions and zero network overhead. Then I would name the exact **triggers to extract a service**: for example, extracting **Media Transcoding** into its own microservice because it needs heavy GPU/CPU autoscaling separate from REST APIs, or splitting **Payments** when a dedicated compliance/security team needs independent releases and isolated credentials.
+**A strong answer:**
 
-Follow-up question to expect:
-- *"If you extract `Order` from the monolith, how do you migrate safely without downtime?"* Describe the **Strangler Fig** pattern behind an API gateway plus private DB extraction.
+> I would start with a modular monolith. It is quicker to build, calls are fast, and transactions are easy. I would keep clear modules, so that each one could become a service later. I would split out a part when there is a good reason, for example when it needs very different scaling, or when several teams block each other's releases. Each service would then own its database, and I would move step by step, with a router in front.
+
+**Follow-up questions:**
+
+- "What is a distributed monolith?" Services that must be released together or share tables. You get the costs without the benefits.
+- "How big should a service be?" It should match one business area and one team. The number of lines does not matter.
+- "How do you do transactions across services?" With a saga and an outbox.
 
 ## Key takeaways
 
-1. A **Monolith** ships as one deployable unit; **Microservices** split into independently deployed apps, each owning its private database.
-2. A **Modular Monolith** gives the clean code boundaries of microservices with the simplicity, speed, and ACID transactions of one deployment.
-3. Moving a call from inside one JVM (`0.001 ms`) across a network (`5–50 ms`) introduces timeouts, retries, idempotency requirements, and Sagas.
-4. Splitting code that must always change and deploy together—or shares raw DB tables—creates a worst-of-both-worlds **distributed monolith**.
-5. Package Spring Boot applications **by business feature** (`order/`, `payment/`) rather than only by layer (`controller/`, `service/`), and avoid cross-module JPA entity relationships.
-6. Extract microservices gradually with the **Strangler Fig** pattern when independent scaling, heavy resource isolation, or large multi-team autonomy clearly justifies the operational cost.
+1. A **monolith** is one app with one release.
+2. A **modular monolith** is one app with clear borders inside.
+3. **Microservices** are separate apps, each with its own database.
+4. Splitting turns method calls into slow, unreliable network calls.
+5. The main benefit is that teams can release independently.
+6. Avoid the **distributed monolith**: test whether you can release each service alone.
+7. Split step by step, with a router in front. Do not rewrite everything.
+8. For a new project, start with a modular monolith.
 
 ## Quick check
 
-### What should each microservice own?
-Each microservice should own its own **private database (or isolated schema)** and expose data to other services only via well-defined APIs or asynchronous events, never shared tables.
+### What is the difference between a modular monolith and microservices?
+A modular monolith is one app with clear parts inside. Microservices are separate apps that talk over the network.
 
-### What is a modular monolith?
-A single deployable application organized internally into strict, independent domain modules with clear boundaries and zero cross-module database joins, making future extraction straightforward.
+### Why is one request often slower with microservices?
+Method calls inside one app take almost no time. Network calls take milliseconds, and there may be several.
 
-### What is a "distributed monolith"?
-A system split into multiple network deployments that remains tightly coupled—sharing the same database tables or always requiring synchronized deployments together—giving microservice complexity with none of the agility.
+### Two services read the same table. Why is that a problem?
+If one team changes the table, the other service breaks. Each service should own its data.
 
-### Why is starting with microservices risky for a small team?
-You pay heavy infrastructure costs (service discovery, gateways, distributed tracing, Sagas, separate CI/CD) before domain boundaries are even stable, slowing feature delivery drastically.
+### All services must be released on the same day. What is this called?
+A distributed monolith. It has the costs of microservices without the main benefit.
 
-### How should you structure packages in a Spring Boot monolith to stay split-ready?
-Package by **business feature** (`com.app.order`, `com.app.payment`) rather than technical layer, store plain foreign IDs (`Long userId`) instead of cross-module `@ManyToOne` mappings, and communicate via clean interfaces or domain events.
+### How do you move from a monolith to services safely?
+One part at a time. Put a router in front and send a little traffic to the new service first.
 
-### When does extracting a microservice genuinely pay off?
-When a subsystem has sharply different scaling/hardware needs (e.g., video encoding vs CRUD), strict security/compliance boundaries, or a large independent team whose release cadence is blocked by the rest of the codebase.
+### Can a monolith run on ten servers?
+Yes. Run ten copies behind a load balancer, as long as the app is stateless.
 
 ## Next
 
-Next: **Service Discovery** — suppose you *do* split `Order` and `Payment` into separate Spring Boot microservices running in auto-scaling containers whose IP addresses start, crash, and change constantly. How does `Order Service` find healthy `Payment Service` instances without hardcoding IP addresses?
+**Service Discovery.** Suppose you now have an order service and three copies of a payment service. Their addresses change all the time. Next, you will learn how services find each other.

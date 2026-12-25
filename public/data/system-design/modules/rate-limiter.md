@@ -1,280 +1,422 @@
 ## What and why
 
-In our previous case study (URL Shortener), we relied on a **rate limiter** at the API Gateway to stop bots from flooding `POST /links` and exhausting our database or short-code quota. We also saw how rate limiting protects `POST /login` against credential-stuffing attacks.
+In the last lesson, we protected our URL shortener by limiting the number of requests. We just said "limit them". But how does that work when many servers share the traffic?
 
-Now let's design that **Distributed Rate Limiter** itself! On Day 1 with one Spring Boot server, keeping an `in-memory HashMap` works fine. The moment you run **5 API Gateway instances** behind a Load Balancer, local per-pod memory fails badly: a limit of `100 requests/min` silently becomes **`500 requests/min`** (`100 × 5 pods`), and clients bypassing sticky sessions hit a fresh counter on every pod!
+Three things can go wrong without a limit:
 
-What breaks without an accurate, low-latency distributed rate limiter? Attackers spam APIs into outages, one noisy customer steals all DB threads from paying tenants (**noisy neighbor**), and naive Redis `GET` + `SET` counters suffer race conditions that let bursts slip straight through. All figures below are **illustrative design assumptions**, not any vendor's proprietary specs.
+- **An attack:** someone tries 10,000 passwords per minute on your login page.
+- **An accident:** a customer's script has a bug and calls your API in an endless loop.
+- **Unfairness:** one user takes so much that everybody else gets slow answers.
 
-## Functional and non-functional requirements
+> **In one minute:** A rate limiter counts how many requests each user makes. If there are too many, it refuses with code 429 and says when to try again. The counters live in Redis, so that all servers share them.
+
+Think of a ride in a theme park. A member of staff lets 20 people in every five minutes. If you arrive too early, you wait. Nobody is angry with you, but the ride does not break.
+
+## What must it do?
 
 ### Functional requirements
-1. **Enforce configurable limits:** Limit requests per `userId`, `IP address`, `API key`, or specific route (e.g., `POST /login`: `5 req/min`, `GET /feed`: `100 req/min`, Free vs Pro tiers).
-2. **Clear client feedback:** Reject excess requests with **`HTTP 429 Too Many Requests`**, returning `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `Retry-After` headers.
-3. **Flexible rules:** Support dynamic rule updates without redeploying gateway pods.
+
+1. Limit requests per user, per API key or per IP address.
+2. Have different rules for different endpoints. For example, 5 logins per minute, but 100 product pages per minute.
+3. Tell the caller clearly that they were too fast, and when they may try again.
+4. Allow rules to be changed without a new release.
 
 ### Non-functional requirements
-- **Tiny latency overhead:** Rate limit check must add **`< 2–5 ms`** on the hot path since **every single API request** runs through it!
-- **Shared state across gateway nodes:** Multiple API Gateway instances must enforce one unified quota per client.
-- **Controlled failure behavior:** Decide cleanly per route whether to **fail-open** (allow on Redis outage) or **fail-closed** (block sensitive routes on Redis outage).
 
-## Estimation with arithmetic
+- **Very fast:** it runs before **every** request, so it may add only about 1 to 5 ms.
+- **Shared:** the limit must be right even with many servers.
+- **Safe when it fails:** if the rate limiter has a problem, the shop must not stop.
+- **Small:** counters for millions of users must fit into memory.
 
-Let's size our **assumed** SaaS API platform:
-- **Traffic volume:** Assume **5,000 requests/sec** average across all endpoints, peaking at `5x` = **25,000 requests/sec**.
-  - Every incoming request triggers **1 atomic rate-limit check** -> **25,000 Redis Lua ops/sec** peak (easily handled by 1–3 Redis primaries, since one Redis shard serves ~80k–100k simple Lua ops/sec!).
-- **Memory for counters:**
-  - Assume **2 million active users/IP keys** in the current window.
-  - Suppose each Redis key (`rl:api:user-991` + hash fields `{tokens, ts}`) uses **`120 bytes`**: `2,000,000 × 120 bytes =` **240 MB** of RAM!
-  - Even at **20 million** active keys, total memory stays around **2.4 GB**—fitting easily inside one small Redis Cluster!
+Does it have to be perfectly exact? Usually not. If someone gets 102 requests instead of 100, nobody is hurt. This freedom helps us a lot.
+
+## Estimation
+
+Assumptions:
+
+- 5,000 requests per second on average.
+- 1 million different users are active per day.
+
+| What | Calculation | Result |
+| :--- | :--- | :--- |
+| At the busiest time | 5,000 × 5 | **25,000 checks per second** |
+| Memory per user | One small entry | About **200 bytes** |
+| Memory in total | 1 million × 200 bytes | **200 MB** |
+
+**So we need:** something very fast with little data. This is a perfect job for Redis. One Redis server can often handle 25,000 small operations per second, but we should test it and keep some room.
+
+MySQL would be a bad choice. We would write to disk 25,000 times per second for numbers that nobody needs a minute later.
 
 ## API design
 
-Rate limiters normally intercept inside the **API Gateway filter** rather than requiring clients to call a separate endpoint.
-
-When a request is **allowed (`200 OK`)**, include helpful headers:
+A rate limiter normally has no address of its own. It sits in front of the others. What the caller sees is the answer when they are too fast:
 
 ```http
-HTTP/1.1 200 OK
-X-RateLimit-Limit: 100
-X-RateLimit-Remaining: 42
-```
+GET /api/v1/orders
 
-When **throttled (`429 Too Many Requests`)**:
-
-```http
 HTTP/1.1 429 Too Many Requests
+Retry-After: 12
 X-RateLimit-Limit: 100
 X-RateLimit-Remaining: 0
-Retry-After: 18
-Content-Type: application/json
 
 {
-  "error": "rate_limit_exceeded",
-  "message": "Too many requests. Retry after 18 seconds."
+  "code": "TOO_MANY_REQUESTS",
+  "message": "Please try again in 12 seconds"
 }
 ```
 
-Internal admin/rule updates use config files (`YAML` / Config Server) or `PUT /internal/rate-limit-rules/{routeId}` cached locally on gateways for `30s`.
+- `429` means "too many requests".
+- `Retry-After` says how many seconds to wait. Well-written programs read this.
+- The `X-RateLimit` headers are a common habit, not an official standard. Send them with normal answers as well, so that callers can slow down in time.
+
+The rules can be a simple list:
+
+| Endpoint | Limit | Counted per |
+| :--- | :--- | :--- |
+| `POST /login` | 5 per minute | Account and IP address |
+| `GET /products` | 100 per minute | User |
+| `POST /payments` | 10 per minute | User |
 
 ## Data model
 
-Rule definitions sit in Config/MySQL (`route_pattern`, `key_type`, `capacity`, `refill_rate_per_sec`), cached inside gateway JVM RAM, while live runtime counters sit strictly in **Redis Cluster** using TTL expiration so stale keys auto-delete:
+In Redis, we need one small entry for each user and rule. The name of the key contains both:
 
-- **Token Bucket (Hash per key):** `Key = rl:{route}:{userId}`, fields `tokens` (float/int) and `last_refill_ms` (epoch ms), with `EXPIRE` equal to bucket fill time.
-- **Sliding Window Counter (2 tiny Integer keys):** `rl:{route}:{userId}:{currentMin}` and `rl:{route}:{userId}:{prevMin}`.
+`limit:login:user42`
+
+What is inside depends on the method, as you will see soon. Every key gets a **TTL**, so that Redis forgets users who are gone. Without it, memory would fill up slowly.
 
 ## Simple design
 
-Initially, place the rate limiter straight inside one gateway speaking to one Redis server:
+With one server, you can keep a counter in memory:
 
 ```mermaid
 flowchart TD
-    C["Client"] --> GW["API Gateway"]
-    GW -->|"1. Check & decrement"| R[("Single Redis")]
-    GW -->|"Allowed"| Svc["Backend Microservice"]
-    GW -->|"Over limit"| E429["Return HTTP 429 + Retry-After"]
+    A["Request from user 42"] --> B{"Fewer than 100 this minute?"}
+    B -->|"Yes"| C["Count it and continue"]
+    B -->|"No"| D["Answer 429"]
 ```
+
+For one server, this is a good solution. You do not even need Redis.
 
 ## What breaks as traffic grows
 
-Four classic bugs break naive rate limiters as concurrency rises:
-
-1. **In-memory counters break horizontal scaling:** With 4 stateless API Gateways keeping local counters, `100 req/min` lets `400 req/min` pass unless shared in Redis.
-2. **`GET` then `SET` race condition:** Two concurrent requests from User `42` both read `count = 4` (`limit = 5`), both increment to `5`, and both write `5`—letting `6` or `10` requests sneak past the limit!
-3. **Fixed-window boundary burst (2x spike):** If `limit = 100/min`, User `42` sends `100` calls at `12:00:58` and `100` calls at `12:01:02`—**200 requests hit your DB in 4 seconds**, double your intended cap!
-4. **Redis hot-key / outage cascade:** If Redis slows to `200 ms`, every single API call across your entire company stalls for `200 ms` unless tightly bounded!
+1. **Several servers count separately.** With 4 servers and a limit of 100, a user can make up to **400** requests, because each server sees only its own part.
+2. **Two requests at the same moment.** Both read "99", both think that one more is fine, and both write "100". There were 101 requests.
+3. **The edge of the minute.** You will see this problem in the first deep dive.
+4. **Redis becomes slow.** Every request waits for it. A small helper would then stop the whole shop.
 
 ## Final architecture
 
-Use stateless API Gateways caching rate-limit rules in local RAM, calling a sharded **Redis Cluster** executing **atomic Lua scripts**, with graceful **fail-open/fail-closed** fallbacks:
+```mermaid
+flowchart TD
+    U["Users"] --> LB["Load balancer"]
+    LB --> G1["Gateway 1"]
+    LB --> G2["Gateway 2"]
+    G1 --> R["Redis: shared counters"]
+    G2 --> R
+    G1 --> S["Services"]
+    G2 --> S
+    C["List of rules"] -.-> G1
+    C -.-> G2
+```
+
+- The limiter runs inside the **API gateway**. Requests that are refused never reach the services.
+- All gateways share the counters in **Redis**.
+- The rules are kept in the memory of each gateway and are loaded again every minute or so.
+
+## Deep dive 1: how do you count?
+
+There are four well-known methods. We use a limit of 100 per minute.
+
+### Method 1: fixed window
+
+Count from 12:00:00 to 12:00:59. Then start again at zero.
+
+- **Good:** very easy. One number for each user.
+- **Bad:** the edge. Someone sends 100 requests at 12:00:58 and another 100 at 12:01:01. Both are allowed. That makes **200 requests in 3 seconds**.
 
 ```mermaid
 flowchart TD
-    C["Clients"] --> LB["Edge Load Balancer"]
-    LB --> GW1["API Gateway 1 (Local Rule Cache)"]
-    LB --> GW2["API Gateway 2 (Local Rule Cache)"]
-    GW1 -->|"Atomic Lua EVALSHA (< 2ms)"| RC[("Redis Cluster (Sharded by client key)")]
-    GW2 -->|"Atomic Lua EVALSHA (< 2ms)"| RC
-    GW1 -->|"Allowed"| Back["Backend Microservices"]
-    GW1 -->|"Rejected"| X429["429 + Retry-After"]
+    A["12:00:58: 100 requests"] --> B["Allowed: the first minute is full"]
+    B --> C["12:01:00: the counter goes back to 0"]
+    C --> D["12:01:01: 100 more requests"]
+    D --> E["Allowed too: 200 in 3 seconds"]
 ```
 
-Notice why sharding Redis Cluster by `{clientId}` scales linearly: all keys for `user-42` live cleanly on one Redis primary, executing in one single-threaded atomic Lua pass (`1 network round-trip`, ~`1 ms`!).
+### Method 2: a list of times
 
-## Deep dive 1: Comparing the 4 rate-limiting algorithms
+Save the time of each request. For a new one, count how many happened in the last 60 seconds.
 
-Let's walk through all four classic algorithms with concrete small numbers (`limit = 5 requests/minute`):
+- **Good:** exact.
+- **Bad:** it needs a lot of memory. With a limit of 1,000, you save 1,000 times for each user.
+
+### Method 3: sliding window counter
+
+Use two counters: this minute and the last one. Then estimate.
+
+Suppose it is 12:01:15. A quarter of the minute has passed. So three quarters of the last 60 seconds belong to the minute before.
+
+- Last minute: 80 requests. This minute: 30 so far.
+- Estimate: `80 × 0.75 + 30 = 90`
+- 90 is below 100, so the request is allowed.
+
+This method is:
+
+- **Good:** very little memory, and no problem at the edge.
+- **Bad:** an estimate, because it assumes that the requests were spread evenly. That is close enough.
+
+### Method 4: token bucket
+
+Imagine a bucket that can hold 20 coins. Every second, 2 new coins fall in. If it is full, extra coins are lost. Each request costs one coin. No coin, no request.
 
 ```mermaid
 flowchart TD
-    Alg["Choose Rate Limiting Algorithm"] --> Fix["Fixed Window: 2x edge burst possible, tiny RAM"]
-    Alg --> SLog["Sliding Window Log: Exact timestamps, high RAM"]
-    Alg --> SWC["Sliding Window Counter: Weighted estimate, tiny RAM"]
-    Alg --> TB["Token Bucket: Refills steadily, allows burst up to B"]
+    F["2 new coins per second"] --> B["Bucket: at most 20 coins"]
+    R["A request arrives"] --> Q{"Is there a coin?"}
+    B --> Q
+    Q -->|"Yes"| A["Take one and continue"]
+    Q -->|"No"| X["Answer 429"]
 ```
 
-1. **Fixed Window Counter:** Counter resets cleanly on every minute boundary (`12:00`, `12:01`). Tiny memory (`1 integer`), easy `INCR + EXPIRE`, **catch:** `5` requests at `12:00:59` + `5` requests at `12:01:01` lets **`10` requests pass in 2 seconds**!
-2. **Sliding Window Log:** Store every allowed timestamp inside a Redis Sorted Set (`ZSET`). When a request arrives at `t = 65s`, remove entries `< 5s` (`ZREMRANGEBYSCORE`), count remaining (`ZCARD < 5?`). **100% exact**, **catch:** storing `1,000` timestamps per user consumes huge RAM at high limits!
-3. **Sliding Window Counter (Hybrid):** Keep counts only for `previous minute` and `current minute`. Example at `12:01:15` (25% into the new minute, so 75% overlaps `12:00`): if `12:00` had `4` requests and `12:01` currently has `1`, weighted estimate = `4 × 0.75 + 1 = 4 < 5` -> Allow! Tiny RAM (`2 ints`) and eliminates boundary bursts cleanly!
-4. **Token Bucket (industry favorite for APIs):** A bucket holds up to `capacity = 5` tokens and refills at `1 token/sec`. Each allowed call consumes `1` token (calculated lazily using `(now - lastRefill) * rate`, no background timer needed!). Lets healthy users send a short burst up to `5`, then paces them smoothly at `1/sec`. (Compare **Leaky Bucket**: enforces a strict flat output queue rate with zero bursts—great for downstream payment partner webhooks that crash on spikes!)
+- After a quiet time, the bucket is full. The user can make 20 quick requests.
+- After that, they get 2 per second.
+- **Good:** it allows short bursts, which are normal. Opening one page may cause 10 requests at once.
+- **Bad:** you have to choose two numbers instead of one.
 
-## Deep dive 2: Atomic Redis Lua scripts (fixing race conditions)
+### Which one?
 
-Never run `GET tokens` in Java, calculate new tokens in Java, and call `SET tokens`! Between `GET` and `SET`, 10 parallel requests read the exact same stale value.
+| Method | Memory | Exact? | Allows bursts |
+| :--- | :--- | :--- | :--- |
+| Fixed window | Very little | Weak at the edge | Double at the edge |
+| List of times | A lot | Yes | No |
+| Sliding window counter | Very little | Almost | No |
+| Token bucket | Very little | Yes | Yes, as many as you choose |
 
-Instead, send a tiny **Lua script** to Redis (`EVALSHA`). Because Redis executes each Lua script atomically on its single command thread, zero interleaving is possible:
+For a public API, the **token bucket** is a good first choice.
+
+## Deep dive 2: two requests at the same moment
+
+Look at this order of events, with a limit of 100:
 
 ```mermaid
 sequenceDiagram
-    participant T1 as Gateway Thread 1
-    participant T2 as Gateway Thread 2
-    participant R as Redis (Single-Threaded Lua)
-    T1->>R: EVALSHA TokenBucket(user-42, now)
-    T2->>R: EVALSHA TokenBucket(user-42, now)
-    Note over R: Runs T1 completely: refill, 1 -> 0 tokens, return ALLOWED (0 left)
-    R-->>T1: ALLOWED (remaining=0)
-    Note over R: Next runs T2: 0 tokens left!
-    R-->>T2: REJECTED (429, retryAfter=1s)
+    participant G1 as Gateway 1
+    participant R as Redis
+    participant G2 as Gateway 2
+    G1->>R: How many?
+    R-->>G1: 99
+    G2->>R: How many?
+    R-->>G2: 99
+    Note over G1,G2: Both think: one more is fine
+    G1->>R: Write 100
+    G2->>R: Write 100
+    Note over R: 101 requests were allowed
 ```
 
-Notice: `1` network round trip, zero distributed locks, and 100% exact concurrency safety!
+This is called a **race condition**. The result depends on who is faster.
 
-## Failure handling: Fail-Open vs Fail-Closed
+The solution is to do reading, checking and writing in **one** step that nobody can interrupt. Such a step is called **atomic**.
 
-What happens if a Redis Cluster primary lags past `10 ms` or becomes unreachable? You **must** choose explicitly between **fail-open** and **fail-closed** per endpoint!
+In Redis, you can send a small program, called a **Lua script**. Redis runs it completely before it does anything else. For our token bucket:
 
-```mermaid
-flowchart TD
-    Err["Redis Timeout (> 5ms) or Down"] --> Route{"Critical auth/payment endpoint?"}
-    Route -->|"No (Feed / Search)"| Open["Fail-Open: Local fallback limit or Allow"]
-    Route -->|"Yes (/login, /otp, /pay)"| Closed["Fail-Closed: Return 429/503 OR tight local pod limit"]
+```lua
+local capacity = tonumber(ARGV[1])
+local perSecond = tonumber(ARGV[2])
+
+local time = redis.call('TIME')
+local now = tonumber(time[1]) + tonumber(time[2]) / 1000000
+
+local saved = redis.call('HMGET', KEYS[1], 'tokens', 'last')
+local tokens = tonumber(saved[1]) or capacity
+local last = tonumber(saved[2]) or now
+
+tokens = math.min(capacity, tokens + (now - last) * perSecond)
+
+local allowed = 0
+if tokens >= 1 then
+  tokens = tokens - 1
+  allowed = 1
+end
+
+redis.call('HSET', KEYS[1], 'tokens', tokens, 'last', now)
+redis.call('EXPIRE', KEYS[1], math.ceil(capacity / perSecond) + 1)
+return allowed
 ```
 
-1. **Fail-Open (general browsing/catalog APIs):** If Redis times out in `5 ms`, do NOT crash the whole site because the rate limiter blinked! Log a warning metric, fall back briefly to an approximate local Caffeine/Bucket4j counter on each gateway pod, or let requests pass until Redis recovers.
-2. **Fail-Closed (login, OTP SMS, money transfers):** Letting attackers bypass `/otp` or `/login` limits during a Redis blip could rack up thousands of SMS bills or brute-force passwords—so fail closed (`503`/`429`) or enforce ultra-tight local pod limits!
+Step by step:
 
-Also watch **stale client keys**: always attach a `TTL` on every Redis bucket/counter so inactive IP keys vanish cleanly without leaking memory.
+1. Read how many coins were left, and when we last looked.
+2. Add the coins that have fallen in since then. Nobody has to refill buckets all the time.
+3. If there is at least one coin, take it.
+4. Save the result. The key disappears when the bucket would be full again anyway.
+
+We use the clock of **Redis**, because the clocks of our gateways may differ a little. This way of writing it needs Redis 5 or newer.
+
+You do not have to learn this script by heart. In an interview, it is enough to say **why** it must be one step.
+
+## Failure handling
+
+### Redis does not answer
+
+First, set a very short timeout, such as 20 ms. Then decide:
+
+| | Let requests through | Refuse requests |
+| :--- | :--- | :--- |
+| Name | **Fail open** | **Fail closed** |
+| Effect | The shop works, without limits | Users get errors |
+| Fits | Product pages, search | Login, sending text messages |
+
+Why refuse for logins? Because an attacker could overload Redis on purpose, and then try passwords without any limit.
+
+A middle way: if Redis is down, each gateway counts by itself for a while. This is not exact, but much better than nothing.
+
+### Other questions
+
+- **Many people behind one IP address:** a whole college may share one. So limit by user when someone is logged in, and use the IP address only for guests, with a higher limit.
+- **False addresses:** a header such as `X-Forwarded-For` can be faked. Trust it only if your own load balancer has set it.
+- **A huge attack:** a rate limiter in your gateway cannot stop millions of requests per second. That is the job of a CDN or a special protection service in front of it.
 
 ## How to present it in a 45-minute interview
 
-- **0–5 min:** Clarify where it sits (API Gateway middleware vs standalone sidecar), keys (`IP`, `userId`, `API key`), latency (`< 5 ms`), and fail-open vs fail-closed preference.
-- **5–10 min:** Quick math (`25k` checks/sec peak, `~240 MB–2.4 GB` Redis RAM for millions of active keys).
-- **10–25 min:** Draw Gateway cluster -> Redis Cluster + local Rule Cache; explain why per-pod JVM maps fail horizontally (`N × limit`).
-- **25–38 min:** Compare **Token Bucket** vs **Sliding Window Counter** vs **Fixed Window**, and trace **atomic Redis Lua (`EVALSHA`)** eliminating `GET`/`SET` race conditions.
-- **38–45 min:** Discuss `5 ms` Redis timeouts, **fail-open vs fail-closed**, `429` + `Retry-After`, and protecting internal downstream services against noisy neighbors.
+| Time | What to do |
+| :--- | :--- |
+| 0 to 5 min | Ask: limit whom? Where does it sit? How exact? |
+| 5 to 10 min | Maths: 25,000 checks per second, 200 MB |
+| 10 to 20 min | One server first. Then show why separate counters fail |
+| 20 to 35 min | Compare the methods, and explain the race condition |
+| 35 to 45 min | Redis fails: open or closed? Shared IP addresses |
+
+**Do not list all four methods in detail.** Explain the edge problem, and then choose one and give your reason.
 
 ## Spring Boot connection
 
-In Spring Boot microservices, you have two clean options: **Spring Cloud Gateway's built-in `RedisRateLimiter`** (which implements Token Bucket via Redis Lua automatically!), OR a custom **`OncePerRequestFilter` / Bucket4j** filter using `StringRedisTemplate`.
-
-First, **Spring Cloud Gateway (`RequestRateLimiter` Token Bucket)** in `application.yml`:
+**Spring Cloud Gateway** already has a token bucket that uses Redis. Add `spring-boot-starter-data-redis-reactive` to the gateway:
 
 ```yaml
 spring:
   cloud:
     gateway:
       routes:
-        - id: api-limited-route
-          uri: lb://order-service
+        - id: orders
+          uri: http://order-service:8080
           predicates:
-            - Path=/api/**
+            - Path=/api/orders/**
           filters:
             - name: RequestRateLimiter
               args:
-                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.replenishRate: 2
                 redis-rate-limiter.burstCapacity: 20
-                redis-rate-limiter.requestedTokens: 1
-                key-resolver: "#{@userKeyResolver}"
+                key-resolver: "#{@userKey}"
 ```
+
+- `replenishRate` is the number of new coins per second.
+- `burstCapacity` is the size of the bucket.
+- In newer versions, these settings are under `spring.cloud.gateway.server.webflux`.
+
+The gateway must know whom to count:
 
 ```java
 @Configuration
-public class RateLimitKeyConfig {
+public class RateLimitConfig {
 
     @Bean
-    public KeyResolver userKeyResolver() {
-        // Limit per authenticated X-User-Id header, falling back to client IP.
-        return exchange -> Mono.justOrEmpty(
-            exchange.getRequest().getHeaders().getFirst("X-User-Id")
-        ).defaultIfEmpty(
-            Objects.requireNonNull(exchange.getRequest().getRemoteAddress()).getAddress().getHostAddress()
-        );
+    KeyResolver userKey() {
+        return exchange -> exchange.getPrincipal()
+                .map(Principal::getName)
+                .defaultIfEmpty("guest:" + clientAddress(exchange));
+    }
+
+    private static String clientAddress(ServerWebExchange exchange) {
+        InetSocketAddress address = exchange.getRequest().getRemoteAddress();
+        return address == null ? "unknown" : address.getAddress().getHostAddress();
     }
 }
 ```
 
-Line by line:
-- `replenishRate: 10` adds `10` tokens/sec continuously to each user's bucket.
-- `burstCapacity: 20` allows short legitimate bursts up to `20` requests before throttling.
-- `KeyResolver` picks the rate-limit partition key (`userId` when signed in, else client IP—making sure edge Load Balancers pass trusted `X-Forwarded-For`!).
-- Behind the scenes, Spring Cloud Gateway executes its built-in **Redis Lua script** atomically and injects `X-RateLimit-Remaining` and `429 Too Many Requests` headers automatically. (Always verify Spring Cloud version compatibility and wrap with a strict `spring.data.redis.timeout: 50ms` so Redis blips fail-open cleanly!)
+- For logged-in users, we use the name from the **checked** login.
+- Never use a header such as `X-User-Id` that comes directly from outside. Anyone could write a new number for each request and avoid the limit.
+- If a load balancer stands in front, set up forwarded headers. Otherwise all guests seem to have the address of the load balancer, and share one limit.
+
+**Good to know:** if Redis cannot be reached, this limiter lets requests through. So for logins, you need an extra protection.
+
+If you have one normal Spring Boot app without a gateway, look at the library **Bucket4j**.
 
 ## Real-world example
 
-Public API platforms such as **GitHub**, **Stripe**, and **Cloudflare** enforce multi-tier rate limits (`per-second burst` + `per-hour quota`) at their API gateways and return standard `429` + `Retry-After` + `X-RateLimit-Remaining` headers so well-behaved SDKs back off automatically. Internally, distributed Token Bucket / Sliding Window counters backed by sharded in-memory stores (such as Redis Lua scripts, Envoy rate limit services, or Bucket4j with Redis) keep one noisy client from degrading shared databases for everyone else.
+**GitHub** and **Stripe** describe their limits in their public documentation. Both answer with 429 in many cases, and tell programs to slow down and try again later. Stripe has also written publicly about using token buckets.
+
+Look at any large public API before you design your own. You will find the same ideas: a limit per user, clear headers and a hint about when to come back.
 
 ## Trade-offs
 
-| Algorithm / Choice | Advantages | Disadvantages | Best Fit |
-| :--- | :--- | :--- | :--- |
-| **Token Bucket (Redis Lua)** | Tiny RAM (2 fields/key); handles legitimate user bursts (`burstCapacity`) smoothly; steady average rate | Slightly trickier Lua math than fixed `INCR` | General public APIs, API Gateways, Spring Cloud Gateway |
-| **Sliding Window Counter** | Tiny RAM (2 ints/key); stops 2x edge boundary bursts | Approximate weight on prior window rather than exact per-ms log | Strict steady request quotas without needing explicit burst tuning |
-| **Sliding Window Log (`ZSET`)** | 100% exact down to millisecond | High Redis RAM (stores every request timestamp in window) | Low-volume ultra-strict endpoints (`/otp` `5/hr`, `/password-reset`) |
-| **Fail-Open vs Fail-Closed** | Fail-open preserves uptime on Redis blink; Fail-closed preserves strict security | Fail-open temporarily lowers protection; Fail-closed causes user errors if Redis dies | Fail-open for feeds/catalog; Fail-closed (or local fallback) for `/login`, payments |
+| Decision | We chose | We gave up |
+| :--- | :--- | :--- |
+| Counters in Redis | One limit for all servers | An extra 1 ms for each request |
+| Token bucket | Short bursts are fine | Two numbers to choose |
+| Fail open for products | The shop stays open | No protection for a while |
+| In the gateway | One place for everything | It does not limit calls between services |
+
+Could you count in memory on each server and only sometimes compare with Redis? Yes. It is faster but less exact. Very large systems do this.
 
 ## Confusion trap
 
-### Mistake 1: Keeping rate-limit counters in each server's local Java `Map`
-**Wrong idea:** "A `ConcurrentHashMap<String, AtomicInteger>` inside my Spring Boot filter enforces 100 req/min."
-**Correct idea:** Behind a Load Balancer with 6 Spring Boot pods, 100 per pod lets **`600 req/min`** pass if round-robined! Always centralize distributed counters in Redis (or accept explicit approximate `limit / N` local-pod division during fallbacks).
+### Mistake 1: "Each server can count for itself"
+**Wrong idea:** With 4 servers, I set the limit to 25 each.
+**Correct idea:** Traffic is never shared perfectly, and the number of servers changes. Use shared counters.
 
-### Mistake 2: Running `GET` then `SET` from Java instead of an atomic Redis Lua script
-**Wrong idea:** "Read token count from Redis, subtract 1 in Java, and call `redis.set(...)`."
-**Correct idea:** Concurrent threads race between `GET` and `SET`, reading identical old counts and letting bursts pass! Always execute read-calculate-write atomically inside Redis via Lua (`EVALSHA`).
+### Mistake 2: "Read the number, check it and write it back"
+**Wrong idea:** Three quick commands are fine.
+**Correct idea:** Another server can act in between. Do it in one atomic step.
 
-### Mistake 3: Forgetting Fixed-Window 2x boundary spikes (and forgetting Redis timeouts)
-**Wrong idea:** "Fixed window `100/min` guarantees at most 100 requests hit my backend in any 2-second burst."
-**Correct idea:** `100` calls at `12:00:59` plus `100` calls at `12:01:00` pushes **200 requests in 2 seconds**! Use **Token Bucket** or **Sliding Window Counter**, and enforce tiny `5–20 ms` Redis timeouts with explicit fail-open/fail-closed behavior.
+### Mistake 3: "If the rate limiter is down, block everything"
+**Wrong idea:** Safety always comes first.
+**Correct idea:** For product pages, that means a closed shop because of a small helper. Decide for each endpoint.
 
 ## Interview tip
 
-Stand out immediately by mentioning **atomic execution**, **algorithm choice**, and **failure policy**:
-> I place the rate limiter inside the **API Gateway** (caching rules in gateway RAM and sharing live state in a **Redis Cluster** sharded by `clientId`). My default algorithm is **Token Bucket** executed inside an **atomic Redis Lua script** (`1` round-trip, zero `GET/SET` race conditions, supports controlled bursts without 2x fixed-window boundary spikes), returning `429 Too Many Requests` with `Retry-After`. Crucially, I configure strict `5–10 ms` Redis timeouts and state explicitly whether each route **fails-open** (catalog/feed uptime first) or **fails-closed** (`/login` and payments security first).
+**Question:** "Design a rate limiter for an API with many servers."
 
-Follow-up question to expect:
-- *"What if a proxy puts 10,000 office users behind one corporate NAT IP?"* Rate-limit authenticated traffic by `userId` or `apiKey`, reserving `IP` limits primarily for unauthenticated `/login` endpoints!
+**A strong answer:**
+
+> I would put it into the API gateway, so that refused requests never reach our services. The counters are in Redis, because all gateways must share them. I would use a token bucket. It allows short bursts and needs only two small values per user. Reading and updating must be one atomic step, so I would use a Lua script. Callers that are too fast get a 429 with Retry-After. If Redis fails, product pages stay open, but the login is protected more strictly.
+
+**Follow-up questions:**
+
+- "What is the problem with a fixed window?" At the edge of the minute, someone can send double the limit in a few seconds.
+- "How do you limit people who are not logged in?" By IP address, with a higher limit, because many people may share one.
+- "Is this enough against a large attack?" No. A CDN or a protection service must stop most of it earlier.
 
 ## Key takeaways
 
-1. In-memory rate limiters fail horizontally behind load balancers because each pod counts independently; share counters in **Redis Cluster**.
-2. Rate limits must run **fast (`< 2–5 ms`)** at the **API Gateway**, returning **`HTTP 429`** with `X-RateLimit-Remaining` and `Retry-After` headers.
-3. **Fixed Window** allows **2x bursts** across minute boundaries; **Sliding Window Log** eats lots of RAM; **Token Bucket** and **Sliding Window Counter** give the best production balance.
-4. Always run rate-limit read + update atomically inside **Redis Lua scripts (`EVALSHA`)**—never `GET` then `SET` in Java.
-5. Decide **fail-open** (keep feeds/catalog alive on Redis timeout) vs **fail-closed** (protect `/login` and payments) intentionally per route.
-6. Set TTLs on every Redis counter key so idle keys never leak memory.
-7. Spring Boot integrates rate limiting cleanly via **Spring Cloud Gateway `RequestRateLimiter`** (`RedisRateLimiter`) or **Bucket4j + Redis**.
+1. A **rate limiter** protects against attacks, bugs and unfair use.
+2. Refuse with **429** and say when to try again.
+3. With several servers, keep the counters in **Redis**.
+4. A **fixed window** allows double the limit at the edge.
+5. A **token bucket** allows short bursts and needs little memory.
+6. Read, check and write in **one atomic step**.
+7. Decide for each endpoint: **fail open** or **fail closed**.
+8. Never trust a user ID or an address that the caller can fake.
 
 ## Quick check
 
-### Which rate-limiting algorithm allows controlled bursts up to a capacity while refilling at a steady rate?
-**Token Bucket** — tokens accumulate at a fixed refill rate up to a maximum `burstCapacity`, allowing brief bursts without letting clients exceed the sustained average rate.
+### There are 5 servers with separate counters and a limit of 100. How many requests can a user make?
+Up to 500, because each server counts only its own requests.
 
-### Which HTTP status code and headers signal that a client is rate-limited?
-**`HTTP 429 Too Many Requests`**, paired with headers such as **`Retry-After`**, `X-RateLimit-Limit`, and `X-RateLimit-Remaining: 0`.
+### What is the weak point of a fixed window?
+The edge. A user can send the full limit at the end of one minute and again at the start of the next.
 
-### Why do in-memory per-server counters fail behind a Load Balancer?
-Because each gateway instance tracks only the requests that happen to land on it—`100 req/min` across `5` stateless pods effectively allows up to `500 req/min`.
+### A bucket holds 10 coins and gets 1 per second. It is full. How many requests can be made at once?
+10. After that, one per second.
 
-### Why must Redis rate-limit updates run inside a Lua script instead of `GET` followed by `SET`?
-Without atomic execution, concurrent threads read the same stale count simultaneously during `GET` and overwrite each other during `SET`, allowing extra requests past the limit.
+### Why must reading and writing be one step?
+Otherwise two requests can read the same number, and both are allowed.
 
-### What is the boundary burst flaw in Fixed Window rate limiting?
-With a `100/min` fixed window, a client can send `100` calls at `12:00:59` and `100` calls at `12:01:01`, pushing `200` requests in 2 seconds across the boundary.
+### Redis is down. What should happen to the login page?
+It should stay protected, for example with a strict local limit. Otherwise attackers could try passwords freely.
 
-### When should a rate limiter fail-open vs fail-closed during a Redis outage?
-Fail-open (allow or fall back to approximate local pod limits) for general browsing/feed routes where availability matters most; fail-closed for sensitive routes like `/login`, `/otp`, or fund transfers.
+### Why is limiting by IP address sometimes unfair?
+Many people, such as a whole college, can share one address.
 
 ## Next
 
-Next: **Pastebin** — we know how to shorten links (`URL Shortener`) and throttle abusers (`Rate Limiter`). Now what changes when each short link points not to a tiny redirect URL, but to **up to 10 MB of uploaded text or logs** that must be stored cheaply, cached fast, and expired cleanly?
+**Pastebin.** Our URL shortener stored a short link. What if users want to share a whole page of text? Next, you will see how larger content changes the design.

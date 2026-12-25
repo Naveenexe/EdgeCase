@@ -1,179 +1,281 @@
 ## What and why
 
-Look back across Stage 1 (Modules 1 through 11). You now understand how requests travel, where bottlenecks hide, how Load Balancers, Redis, CDNs, Indexes, Read Replicas, Sharding, and Consistent Hashing work.
+You now know many tools: load balancers, caches, CDNs, indexes, replicas, shards and consistent hashing. Now comes the question that decides everything: **which of them do we actually need?**
 
-Now walk into an engineering meeting or System Design interview and hear:
-*"We expect 1 million daily users. Should we run 1 MySQL server or 12 shards? Do we need 2 Spring Boot servers or 40?"*
+Suppose an interviewer says, "Design an app with 1 million users." Is that one server or one hundred? You cannot answer by feeling. You need some quick maths.
 
-If you guess wildly—adding 12 shards and 40 servers for an app receiving 200 requests/sec—you waste months of engineering time and thousands of dollars on idle cloud bills. If you guess too small—putting 5 TB/day of video on one box—your server fills its disk in hours and crashes.
+> **In one minute:** Estimation means using easy, rounded numbers to guess how much traffic, storage and network you need. You do not need the exact answer. You need to know whether it is 10, 1,000 or 100,000, because each leads to a different design.
 
-Think of planning catering for a wedding. You do not measure every grain of rice down to `0.1 gram`! You do fast rounded arithmetic: *"200 guests * 2 plates = 400 plates -> we need 3 serving counters, not 1 and not 50."*
+Think of planning food for a wedding. You do not count every grain of rice. You say, "200 guests, about 100 grams each, so 20 kg." That is good enough to go shopping.
 
-**Back-of-the-Envelope Estimation** is that exact quick rounded math: turning vague traffic goals into concrete **requests per second (`QPS`), peak load, storage (`GB`/`TB`), bandwidth (`Mbps`), and server counts** in two minutes—so your architecture choices match reality.
+## The numbers to remember
 
-## The numbers every backend engineer rounds by
+You need only a few.
 
-Precision is **not** the goal; getting the **right order of magnitude** (`10` vs `1,000` vs `100,000`) is! Memorize just a few easy rounded anchors:
+### Time
 
-- **Seconds in 1 day:** Exact = `86,400`. Round aggressively to **`100,000` (`10^5`)** during mental math (makes dividing daily totals effortless—just drop 5 zeros!).
-- **Seconds in 1 month / 1 year:** `~2.5 million` (`2.5 * 10^6`) seconds/month; `~30 million` (`3 * 10^7`) seconds/year.
-- **Byte prefixes (always write the unit!):**
-  - `1 Byte = 8 bits` (**Critical!** Storage uses **Bytes (`MB`, `GB`, `TB`)**, while internet speeds use **bits (`Mbps`, `Gbps`)**!).
-  - `1 KB` ≈ `10^3 Bytes` (tiny text tweet/post)
-  - `1 MB` ≈ `10^6 Bytes` (one compressed web photo)
-  - `1 GB` ≈ `10^9 Bytes`
-  - `1 TB` ≈ `10^{12} Bytes` (1,000 GB)
+| Period | Exact | Round it to |
+| :--- | :--- | :--- |
+| One day | 86,400 seconds | 100,000 |
+| One month | About 2.6 million seconds | 2.5 million |
+| One year | About 31.5 million seconds | 30 million |
 
-Here is the 5-step estimation pipeline used in every design:
+Rounding a day to 100,000 makes division easy: just remove five zeros. So 20,000,000 requests per day is about **200 per second**.
 
-```mermaid
-flowchart TD
-    DAU["1. Daily Active Users (Assumed)"] --> REQ["2. Total Daily Requests"]
-    REQ --> AVG["3. Average QPS (Divide by 100,000)"]
-    AVG --> PK["4. Peak QPS (x3 to x5 Multiplier)"]
-    PK --> CAP["5. Server, DB Storage & Bandwidth Plan"]
-```
+### Size
 
-## Full worked example (with clear assumptions)
+| Unit | About | Example |
+| :--- | :--- | :--- |
+| 1 KB | 1,000 bytes | A short post with its details |
+| 1 MB | 1,000 KB | A photo |
+| 1 GB | 1,000 MB | A film in normal quality |
+| 1 TB | 1,000 GB | A laptop's disk |
 
-Let's walk through a concrete design—suppose we are sizing a social feed backend (all numbers are **illustrative assumptions**):
+### Bytes and bits
 
-### Step 1: Average and Peak Read Traffic (QPS)
-- Assume **`1,000,000` Daily Active Users (DAU)**.
-- Assume each user triggers **`20` API requests/day** (opening feed, viewing profiles, checking notifications).
-- Total daily requests = `1,000,000 * 20 = 20,000,000 requests/day`.
-- Average QPS = `20,000,000 / 86,400` ≈ **`230 req/s`** (or rounding seconds/day to `100,000`: **`200 req/s`**!).
-- **Peak QPS:** Users do not click evenly at 3 AM! Assume peak hours carry **`3x`** (often `3x` to `5x`) average load: `230 * 3` ≈ **`700 req/s` peak**.
+This one catches many people. Storage is measured in **bytes** (B). Network speed is measured in **bits** (b).
 
-Look what `700 req/s` immediately tells you: with a 90% Redis cache hit rate, Spring Boot serves ~`630 req/s` from Redis and MySQL only handles `70 req/s`—**one primary + one standby replica handles this easily!** You do **not** need 10 database shards!
+**1 byte = 8 bits.** So to send 100 megabytes per second, you need 800 megabits per second.
 
-### Step 2: Write Traffic (QPS)
-- Assume **`100,000` new posts created per day**.
-- Average Write QPS = `100,000 / 100,000` = **`1 write/sec`** (`~3–5 writes/sec` at peak).
-- **Read-to-Write Ratio:** `200 reads/sec` vs `1 write/sec` = **`200:1` read-heavy**. That single insight tells you immediately to optimize for **Caching + CDN + Read Replicas**, not write sharding!
+## The four questions
 
-### Step 3: Storage Estimation (Text vs Media)
-- **Database text rows:** `100,000` new posts/day * `1 KB` per row = `100 MB/day`.
-  - Per year: `100 MB * 365` ≈ **`36.5 GB/year`**.
-  - Over 5 years: `36.5 GB * 5` ≈ **`182 GB`** (plus ~`2x` for indexes and replicas -> ~`360–500 GB` total!).
-  - Conclusion: Fits comfortably inside **one MySQL cluster** without sharding!
-- **Now add images (watch what changes!):** Suppose `20%` of those `100,000` posts include a `1 MB` photo (`20,000` photos/day).
-  - Daily image storage = `20,000 * 1 MB` = **`20 GB/day`**.
-  - Per year: `20 GB * 365` ≈ **`7.3 TB/year`** -> **`36.5 TB` over 5 years**!
-  - Conclusion: Never put `36.5 TB` of BLOBs inside MySQL or local Spring Boot disks! Put images in **Object Storage (S3) + CDN**.
-
-### Step 4: Bandwidth (Ingress & Egress)
-- **API JSON egress at peak:** `700 req/s * 10 KB` average response = **`7 MB/s`** (`7 * 8 = 56 Mbps`—modest!).
-- **Media egress at peak:** Suppose `700` feed loads/sec download `500 KB` of images each = **`350 MB/s`** = **`2.8 Gbps`**—which would saturate a single server network card! That proves why **CDN edge offloading** (Module 6) is mandatory!
-
-## How numbers drive your architecture decisions
-
-Notice how estimation stops guesswork and directly tells you **which Stage 1 tool to pick**:
+Every estimate answers the same four questions:
 
 ```mermaid
 flowchart TD
-    EST["Estimated Peak Numbers"] -->|"Peak < 1k QPS, DB < 500 GB"| SML["1-2 Spring Boot + Indexed MySQL + Redis"]
-    EST -->|"Reads 10k+ QPS"| MED["Load Balancer + Redis Cluster + Read Replicas"]
-    EST -->|"Media TB/yr or Gbps Egress"| CDN["Object Storage (S3) + CDN Edge Cache"]
-    EST -->|"Writes 10k+ QPS or Multi-TB SQL"| SHD["Database Sharding + Async Queues"]
+    A["How many users per day?"] --> B["1. How many requests per second?"]
+    B --> C["2. How many at the busiest time?"]
+    A --> D["3. How much storage?"]
+    A --> E["4. How much network?"]
+    C --> F["Now choose the design"]
+    D --> F
+    E --> F
 ```
 
-Always connect your arithmetic back to an engineering conclusion—never leave raw numbers floating without saying what they change in the design!
+**QPS** means "queries per second". People use it for requests per second too.
+
+## A full example
+
+Let's design a small photo-sharing app. We begin by writing down our **assumptions**. In an interview, say them aloud, so the interviewer can correct you.
+
+- 1,000,000 people use it every day.
+- Each person makes 20 requests per day.
+- 100,000 new posts are created per day.
+- Each post has 1 KB of text and one photo of 500 KB.
+
+### Step 1: Requests per second
+
+- Requests per day: `1,000,000 × 20 = 20,000,000`
+- Per second: `20,000,000 / 100,000 =` **200**
+
+The exact answer is 231. For our purpose, 200 and 231 are the same.
+
+### Step 2: The busiest time
+
+People do not spread their visits evenly. Few of them are awake at 4 AM, and many are online at 8 PM. So we multiply the average, often by 3 to 5.
+
+- Peak: `200 × 5 =` **1,000 requests per second**
+
+**Always plan for the peak.** Systems do not fail on a quiet afternoon. They fail at the busiest moment.
+
+### Step 3: Reads and writes
+
+- New posts per second: `100,000 / 100,000 =` **1**
+- Everything else is reading, so about **199** out of 200.
+
+This app is **read-heavy**. That tells you what to focus on: a cache and a CDN, not sharding.
+
+### Step 4: Storage
+
+Keep small text and large files apart, because they go to different places.
+
+| | Per day | Per year |
+| :--- | :--- | :--- |
+| Text | `100,000 × 1 KB = 100 MB` | About 37 GB |
+| Photos | `100,000 × 500 KB = 50 GB` | About 18 TB |
+
+For the database, double or triple the number to leave room for indexes and other overhead: `37 × 3 =` about **110 GB** per year. That fits on one machine. Every replica then needs the same amount again.
+
+The photos need 18 TB per year. They should not be in MySQL at all. They belong in **object storage**, a service made for large files.
+
+### Step 5: Network
+
+Suppose each person looks at 20 photos per day:
+
+- Photos per day: `1,000,000 × 20 = 20,000,000`
+- Data per day: `20,000,000 × 500 KB = 10 TB`
+- Per second: `10 TB / 100,000 = 100 MB per second`
+- In bits: `100 × 8 =` **800 megabits per second**
+- At the peak, 5 times more: **4 gigabits per second**
+
+That is a lot for our own servers, so a CDN should send the photos.
+
+## Turn numbers into a design
+
+An estimate is useless if you stop at the number. Always finish with "**so we need**":
+
+| Number | So we need |
+| :--- | :--- |
+| 1,000 requests per second at peak | 2 or 3 app servers and a load balancer |
+| 199 of 200 requests are reads | A cache such as Redis |
+| 1 write per second | One MySQL primary is plenty. No sharding |
+| 18 TB of photos per year | Object storage |
+| 4 Gbps of photos at peak | A CDN |
+
+```mermaid
+flowchart TD
+    U["Users"] --> C["CDN sends the photos"]
+    U --> L["Load balancer"]
+    L --> S["3 Spring Boot servers"]
+    S --> R["Redis"]
+    S --> M[("1 MySQL and 1 replica")]
+    C --> O["Object storage"]
+```
+
+Look at what is **missing**: shards, dozens of services and huge clusters. The maths told us we do not need them.
+
+### How many servers?
+
+Suppose testing shows that one server handles 500 requests per second.
+
+- For the peak: `1,000 / 500 = 2` servers.
+- If one fails, the other gets all 1,000 and falls over.
+- So we run **3**. If one fails, two can still do the work.
+
+This is often written as **N + 1**: what you need, plus one spare.
+
+## A quick guide to choosing
+
+```mermaid
+flowchart TD
+    A{"Is the peak above what one server can do?"} -->|"Yes"| B["Add servers and a load balancer"]
+    A -->|"No"| C["Start with one, plus a spare"]
+    B --> D{"Mostly reads?"}
+    D -->|"Yes"| E["Cache, then replicas"]
+    D -->|"No"| F{"Too many writes for one database?"}
+    F -->|"Yes"| G["Consider sharding"]
+    F -->|"No"| H["One primary is enough"]
+```
 
 ## Spring Boot connection
 
-Back-of-the-envelope numbers estimate **demand** (what traffic arrives). How do you know **supply**—how many requests/sec *your* actual Spring Boot + Hibernate + MySQL service handles before `p99` explodes?
+How many requests can **your** server handle? Do not trust a number from the internet. It depends on your code, your queries and your machine.
 
-**Never guess single-server capacity—measure it with a load test!** Tools like **k6**, **Gatling**, or **Apache JMeter** simulate `500`, `1,000`, and `2,000` concurrent virtual users hitting your staging server so you observe real limits directly:
+Test it with a tool such as **k6** or **JMeter**. They pretend to be many users at once. Here is a small k6 test:
+
+```javascript
+import http from 'k6/http';
+
+export const options = {
+  vus: 100,          // 100 users at the same time
+  duration: '1m',    // for one minute
+};
+
+export default function () {
+  http.get('http://localhost:8080/api/v1/posts');
+}
+```
+
+While it runs, watch these limits in your app:
 
 ```properties
-# Example metrics to watch during a k6 / JMeter load test on Spring Boot 3
 server.tomcat.threads.max=200
 spring.datasource.hikari.maximum-pool-size=20
 management.endpoints.web.exposure.include=health,metrics
 ```
 
-Suppose your k6 run shows one 4-vCPU Spring Boot instance hits `800 req/s` cleanly (`p99 = 90 ms`) before CPU hits 75% and HikariCP starts queuing. If your estimated Peak QPS is **`2,400 req/s`**:
-- Minimum instances = `2,400 / 800 = 3` servers.
-- Add **`+1` or `30–50%` safety headroom** (so one server crash or deploy still leaves enough capacity!) -> run **4 to 5 instances** behind your Load Balancer!
+You can also estimate a limit yourself. With 20 database connections, and 10 ms per query:
+
+- One connection: `1,000 / 10 = 100` queries per second.
+- All 20: `20 × 100 =` **2,000 queries per second**, at best.
+
+If each request runs 2 queries, the limit is about 1,000 requests per second.
+
+**Test safely:** use a copy of your system, never the real one. And do not test a server that you do not own.
 
 ## Real-world example
 
-Think of food delivery apps (like Zomato or Swiggy—illustrative traffic shape). Daily traffic does **not** arrive smoothly at 3 AM and 4 PM. Roughly half of all daily orders surge inside narrow **lunch (`12:30–2:00 PM`)** and **dinner (`7:30–9:30 PM`)** windows, making peak QPS **5x to 10x** higher than the 24-hour average! Sizing servers using the 24-hour average fails every evening at 8 PM right when users are hungriest.
+Think of a food delivery app. The numbers are illustrative.
+
+- 1 million orders per day.
+- The average is `1,000,000 / 100,000 = 10` orders per second.
+
+It sounds small. But people order at lunch and dinner, and very little in between. Suppose half of all orders arrive within 3 hours:
+
+- `500,000 / 10,800 seconds =` about **46 per second**
+
+That is nearly 5 times the average. On a festival evening it could be much more. If you plan for 10, the app fails exactly when everyone is hungry.
 
 ## Trade-offs
 
-- **Provisioning strictly for Peak 24/7:**
-  - *Advantage:* Zero lag or cold-start delays when sudden traffic spikes hit.
-  - *Disadvantage:* Expensive—servers sit 70% idle overnight.
-- **Autoscaling around Average + Headroom:**
-  - *Advantage:* Saves cloud bills during quiet overnight hours.
-  - *Disadvantage:* Launching new Spring Boot JVM pods takes 30–120 seconds (too slow for instant flash-sale spikes unless warm standby headroom is kept), and scaling app servers still leaves MySQL write capacity fixed.
-- **When to run estimation:** Do a 2-minute estimation upfront before writing infrastructure code, and update assumptions with real Actuator/k6 numbers as real user traffic arrives.
+| | Quick estimate | Real test |
+| :--- | :--- | :--- |
+| Time | A few minutes | Hours or days |
+| Accuracy | Roughly right | Much closer |
+| Use it for | Interviews and first designs | Decisions about real money |
+
+**When is an estimate enough?** When being wrong by 2 times would not change your design. If 1,000 or 2,000 requests both mean "three or four servers", you can move on.
 
 ## Confusion trap
 
-### Mistake 1: "My bandwidth estimate is `100 MB/s`, so a `100 Mbps` network card is enough."
-- **Wrong idea:** Treating `MB` (Megabytes) and `Mb` (Megabits) as equal.
-- **Correct idea:** **`1 Byte = 8 bits`**! `100 MB/s` requires **`800 Mbps`** (almost 1 Gigabit/sec). Always write `Bytes` vs `bits` explicitly on every calculation step!
+### Mistake 1: "100 MB per second fits in a 100 Mbps connection"
+**Wrong idea:** The numbers match, so it fits.
+**Correct idea:** MB is megabytes and Mb is megabits. You need `100 × 8 = 800` Mbps.
 
-### Mistake 2: "Average traffic is `200 req/s`, and 1 server handles `300 req/s`, so 1 server is plenty."
-- **Wrong idea:** Sizing infrastructure from 24-hour averages.
-- **Correct idea:** **Systems break at peak, not at average.** If evening peak hits `3x–5x` (`600–1,000 req/s`), a single `300 req/s` server falls over completely during rush hour.
+### Mistake 2: "The average is 200, and one server does 300, so one is enough"
+**Wrong idea:** Plan for the average.
+**Correct idea:** At the peak there may be 1,000. One server would fail, and there would be no spare.
 
-### Mistake 3: "Spending 15 minutes calculating exact bytes like `365 * 86,400 = 31,536,000` in an interview."
-- **Wrong idea:** Interviewers test exact mental multiplication.
-- **Correct idea:** Slow arithmetic wastes time you need for architecture. Round boldly (`86,400 -> 100,000`, `365 -> 400`, `1,024 -> 1,000`), state assumptions clearly out loud, and check order of magnitude!
-
-```mermaid
-flowchart TD
-    TRAP["Common Estimation Mistakes"] --> T1["Bits vs Bytes (1 MB/s = 8 Mbps)"]
-    TRAP --> T2["Using Average instead of Peak (3x-5x)"]
-    TRAP --> T3["Forgetting Indexes + Replicas (x2-3 Storage)"]
-```
+### Mistake 3: "I must calculate it exactly"
+**Wrong idea:** Dividing by 86,400 gives a better design than dividing by 100,000.
+**Correct idea:** Your assumptions are guesses anyway. Exact maths on guesses is still a guess. Round, and move on.
 
 ## Interview tip
 
-**Interviewer question:** *"Before designing this system, estimate QPS and 5-year storage for 5 million daily users."*
+**Question:** "Estimate the traffic and storage for this app."
 
-**Strong approach:**
-Follow 4 crisp rules out loud so the interviewer follows every number effortlessly:
-1. **State assumptions clearly:** *"Let's assume 5M DAU, 10 reads/day, 1 post/day at 1 KB text and 10% having 1 MB photos."*
-2. **Round aggressively:** Divide daily totals by `100,000` (`10^5` seconds/day) instead of `86,400`.
-3. **Label every unit:** Keep `req/s`, `KB`, `GB`, `TB`, and `Mbps` explicit on every line.
-4. **End with the design takeaway:** *"That gives ~1,500–2,500 peak read QPS and ~180 TB of images over 5 years—so 1 sharded or replicated DB isn't even needed for text yet, while S3 + CDN is mandatory for photos."*
+**A strong answer:**
+
+> Let me assume 1 million daily users with 20 requests each. That is 20 million a day, or about 200 per second. At the peak, I would plan for 5 times that, so 1,000. There are about 100,000 posts per day, or 1 write per second, so it is read-heavy. The text is around 100 MB per day, and the photos around 50 GB per day. So one MySQL primary is enough. I would put photos in object storage behind a CDN, and use Redis for reads.
+
+Notice the order: assumptions, simple maths, and then a **decision**.
+
+**Follow-up questions:**
+
+- "What if it grows 100 times?" Multiply and look again. 100 writes per second is still fine for one database, but 100,000 reads per second needs a lot more caching.
+- "Where did the 5 come from?" It is an assumption. Real traffic data would replace it.
 
 ## Key takeaways
 
-1. Back-of-the-envelope estimation uses quick rounded math to size **QPS, peak load, storage, and bandwidth** before designing.
-2. Round `86,400` seconds/day to **`100,000` (`10^5`)** so dividing daily counts takes two seconds mentally.
-3. Always calculate **Peak QPS** (`3x–5x` average, or higher for spiky events like meal times/flash sales)—systems fail at peak.
-4. Keep **Bytes (`B`, `KB`, `MB`, `GB`, `TB`)** separate from **bits (`Mbps`, `Gbps`)**: `1 Byte = 8 bits`.
-5. Multiply raw SQL data by **`2x–3x`** to account for B+Tree indexes and database replicas/backups.
-6. Always separate **small database rows** (`KB`) from **heavy media** (`MB`/`GB` images & videos -> S3 + CDN).
-7. Measure real single-instance Spring Boot capacity with **k6 or JMeter** instead of guessing, and keep spare failover headroom.
-8. Every estimate must end with a concrete architecture conclusion (e.g., *"Redis + 1 DB suffices"* vs *"Needs Sharding"*).
+1. Round a day to **100,000 seconds**, so dividing is easy.
+2. Say your **assumptions** first.
+3. Always plan for the **peak**, often 3 to 5 times the average.
+4. Work out reads and writes separately. The ratio shapes the design.
+5. Keep small text and large files apart.
+6. **1 byte = 8 bits.** Do not mix them up.
+7. Keep a spare server, so that one failure does not stop you.
+8. Finish every number with "**so we need**".
 
 ## Quick check
 
-### Roughly how many seconds are in a day, and what number do engineers round it to?
-A day has `86,400` seconds, which engineers usually round to **`100,000` (`10^5`)** during quick back-of-the-envelope estimates so dividing daily request totals is fast and clean.
+### 50 million requests arrive per day. How many is that per second?
+`50,000,000 / 100,000 = 500` per second on average.
 
-### Why must you multiply average QPS by 3x–5x (or more) before sizing servers?
-Because real user traffic clusters during daytime, evening, or event rushes rather than arriving evenly 24 hours a day. Systems crash during peak bursts, not at the 24-hour average.
+### The average is 500 per second. What should you plan for?
+The peak. With 3 to 5 times the average, that is 1,500 to 2,500 per second.
 
-### If a video API pushes `50 MB/s` of data, is a `100 Mbps` network connection enough?
-No! `50 MB/s` is 50 Mega**bytes** per second, which equals `50 * 8 = 400 Mbps` (Mega**bits** per second)—four times bigger than a `100 Mbps` link.
+### You must send 50 MB per second. What connection speed do you need?
+`50 × 8 = 400` megabits per second, plus some spare.
 
-### Why do engineers separate text rows from user photos/videos during storage estimation?
-Text records (`~1 KB` each) often total only tens of GB per year and fit cleanly in MySQL, whereas photos (`~1–2 MB` each) add up to **terabytes per year** and belong in Object Storage + a CDN rather than inside SQL tables.
+### 200,000 photos of 1 MB are uploaded per day. How much storage is needed per year?
+200 GB per day. Over 365 days, that is about 73 TB.
 
-### Why should you still multiply raw text storage estimates by 2x–3x when provisioning database disks?
-Raw row size ignores **B+Tree secondary indexes**, database logs (`binlog`/WAL), **read replicas**, and snapshots/backups—all of which multiply physical disk consumption.
+### An app has 300 reads for every write, and 2 writes per second. Do you need sharding?
+No. Two writes per second is easy for one database. Focus on caching the reads.
 
-### How do you determine how many requests per second ONE Spring Boot instance can actually handle?
-Do not guess from theoretical hardware specs—run a real **load test (k6, JMeter, or Gatling)** against a staging instance connected to MySQL/Redis to observe when CPU, Tomcat threads, or HikariCP causes `p99` latency to spike.
+### You need 4 servers at the peak. How many should you run?
+At least 5, so that the others can cope when one fails.
 
 ## Next
 
-**Module 13: Message Queues and Kafka** (Stage 2: Distributed Systems begins!) — You have finished all Stage 1 single-path scaling fundamentals! Now what happens when an API call (`POST /orders`) triggers slow work—sending emails, generating invoices, updating analytics—that does NOT need to block the user's HTTP response?
+**Message Queues and Kafka.** You have finished Stage 1. So far, the user waits while every step is done. In Stage 2, you will learn how to do slow work later, so that the user gets an answer at once.
