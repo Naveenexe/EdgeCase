@@ -1,6 +1,8 @@
 # EdgeCase · DSA Roadmap Tracker
 
-**Solve in order.** EdgeCase is a curated, sequential Data Structures & Algorithms (DSA) practice tracker built around **500 LeetCode problems** organized across **32 chapters** and **30 company prep tracks**, with spaced-repetition reviews, progressive hints, solve timing, and topic notes.
+**Solve in order.** EdgeCase is a curated, sequential Data Structures & Algorithms (DSA) practice tracker built around **500 LeetCode problems** organized across **32 chapters** and **30 company prep tracks**, with spaced-repetition reviews, progressive hints, solve timing, topic notes, and System Design lessons.
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed and when.
 
 ---
 
@@ -23,7 +25,11 @@
 
 - **Topic Notes Handbook (`/notes`)**
   - Accessible directly from the **Home** header and the **Navigation Bar**.
-  - Create notes organized by any custom or suggested topic, give each note a title, and write/edit with automatic local persistence, topic filtering, and full-text search.
+  - Create notes organized by any custom or suggested topic, give each note a title, and write/edit with automatic saving (synced to your account when signed in), topic filtering, and full-text search.
+
+- **System Design Lessons (`/system-design`)**
+  - 51 topics in 6 stages, written in simple English for Java and Spring Boot learners. **42 lessons are ready** and 9 are marked **Coming soon**.
+  - Diagrams, tap-to-reveal quick checks, read progress, and personal notes for each lesson.
 
 - **Company Prep & Interview Planner (`/companies`, `/companies/:slug`, `/settings`)**
   - Dedicated problem sets for **30 tech companies**.
@@ -45,6 +51,7 @@
 - **Frontend:** React 19, React Router v7, Vite 6
 - **Styling:** Custom CSS (`src/theme.css`, `src/index.css`) with CSS design tokens
 - **Icons & Highlighting:** `lucide-react`, `prismjs` (Java & Python)
+- **Lessons & Diagrams:** `react-markdown`, `remark-gfm`, `mermaid`
 - **Backend / Sync:** Supabase PostgreSQL + `SECURITY DEFINER` RPC functions (`supabase/`)
 - **Deployment:** Vite SPA build (`vercel.json` configured with SPA fallback rewrite)
 
@@ -62,11 +69,13 @@
 │       ├── chapters.json       # 32 DSA chapters metadata
 │       ├── questions.json      # 500 sequenced problems metadata
 │       ├── companies.json      # 30 company problem mappings
-│       └── solutions/          # Per-chapter hints, approaches & Java/Python code
+│       ├── solutions/          # Per-chapter hints, approaches & Java/Python code
+│       └── system-design/      # Lesson list (index.json) & Markdown lessons
 ├── supabase/
 │   ├── schema.sql              # Core tables (app_users, progress, reviews, activity)
 │   ├── functions.sql           # Auth & state RPC functions
-│   └── migration-v3.sql        # Stats, interview plan & user solutions schema/RPCs
+│   ├── migration-v3.sql        # Stats, interview plan & user solutions schema/RPCs
+│   └── migration-v4-notes.sql  # Sync for topic notes & System Design notes
 └── src/
     ├── App.jsx                 # Root layout, routing & modal orchestration
     ├── main.jsx                # React root & BrowserRouter mount
@@ -79,7 +88,7 @@
     ├── services/
     │   └── api.js              # Supabase REST RPC client & PIN SHA-256 helper
     ├── components/             # Navbar, MobileNav, AuthView, ActivityCard, SolveTimer, etc.
-    └── pages/                  # Dashboard, Roadmap, Question, Today, Notes, Companies, Stats, Settings
+    └── pages/                  # Dashboard, Roadmap, Question, Today, Notes, SystemDesign, Companies, Stats, Settings
 ```
 
 ---
@@ -116,6 +125,7 @@ Run the SQL scripts in your Supabase SQL Editor in order:
 1. `supabase/schema.sql`
 2. `supabase/functions.sql`
 3. `supabase/migration-v3.sql`
+4. `supabase/migration-v4-notes.sql`
 
 ### 4. Run Locally
 
@@ -144,3 +154,4 @@ Feature visibility can be toggled in `src/config/features.js`:
 - `timerStats`: Enable question solve timer and `/stats`
 - `interviewPlan`: Enable interview date & target planning
 - `activityV2`: Enable the 12-week activity heatmap
+- `systemDesign`: Enable `/system-design` and its Home card
