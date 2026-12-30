@@ -4,6 +4,7 @@ What changed in EdgeCase, newest first. Live at https://edge-case-dsa.vercel.app
 
 ## 2026-12-30
 
+- **System Design is complete:** added the last nine lessons (Zomato, Netflix, Amazon, Google Drive, Distributed Cache, Docker, Docker Compose, AWS Basics and CI/CD). All 51 are now open.
 - Added this changelog.
 - Updated the README with System Design and the current database scripts.
 

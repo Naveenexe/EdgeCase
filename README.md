@@ -28,7 +28,7 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed and when.
   - Create notes organized by any custom or suggested topic, give each note a title, and write/edit with automatic saving (synced to your account when signed in), topic filtering, and full-text search.
 
 - **System Design Lessons (`/system-design`)**
-  - 51 topics in 6 stages, written in simple English for Java and Spring Boot learners. **42 lessons are ready** and 9 are marked **Coming soon**.
+  - 51 topics in 6 stages, written in simple English for Java and Spring Boot learners. **All 51 lessons are ready.**
   - Diagrams, tap-to-reveal quick checks, read progress, and personal notes for each lesson.
 
 - **Company Prep & Interview Planner (`/companies`, `/companies/:slug`, `/settings`)**
