@@ -20,23 +20,30 @@ import MermaidDiagram from './MermaidDiagram';
 import { loadSdNotesMap } from './sdStorage';
 import NoteRenderer from '../notes/NoteRenderer';
 import NoteEditor from '../notes/NoteEditor';
+import CodeBlock from '../notes/CodeBlock';
+import LessonSection from './LessonSection';
+import { splitSections } from './lessonSections';
 
 const moduleContentCache = new Map();
 
 function splitQuickCheck(markdownText) {
   if (!markdownText) {
-    return { bodyMarkdown: '', quickCheckItems: [] };
+    return { bodyMarkdown: '', quickCheckItems: [], closingMarkdown: '' };
   }
 
   const lines = markdownText.split(/\r?\n/);
   const qcHeadingIndex = lines.findIndex((line) => /^##\s+Quick check\s*$/i.test(line));
 
   if (qcHeadingIndex === -1) {
-    return { bodyMarkdown: markdownText, quickCheckItems: [] };
+    return { bodyMarkdown: markdownText, quickCheckItems: [], closingMarkdown: '' };
   }
 
   const bodyMarkdown = lines.slice(0, qcHeadingIndex).join('\n').trimEnd();
-  const qcLines = lines.slice(qcHeadingIndex + 1);
+  const afterQc = lines.slice(qcHeadingIndex + 1);
+  const nextHeadingIndex = afterQc.findIndex((line) => /^##\s+/.test(line));
+  const qcLines = nextHeadingIndex === -1 ? afterQc : afterQc.slice(0, nextHeadingIndex);
+  const closingMarkdown =
+    nextHeadingIndex === -1 ? '' : afterQc.slice(nextHeadingIndex).join('\n').trim();
 
   const items = [];
   let currentQuestion = null;
@@ -65,7 +72,7 @@ function splitQuickCheck(markdownText) {
     });
   }
 
-  return { bodyMarkdown, quickCheckItems: items };
+  return { bodyMarkdown, quickCheckItems: items, closingMarkdown };
 }
 
 export default function ModuleReader({
@@ -204,10 +211,14 @@ export default function ModuleReader({
     }
   };
 
-  const { bodyMarkdown, quickCheckItems } = useMemo(
-    () => splitQuickCheck(markdown),
-    [markdown]
-  );
+  const { sections, closingSections, quickCheckItems } = useMemo(() => {
+    const { bodyMarkdown, quickCheckItems: items, closingMarkdown } = splitQuickCheck(markdown);
+    return {
+      sections: splitSections(bodyMarkdown),
+      closingSections: splitSections(closingMarkdown),
+      quickCheckItems: items
+    };
+  }, [markdown]);
 
   const toggleQuestion = (idx) => {
     setRevealedSet((prev) => {
@@ -242,7 +253,13 @@ export default function ModuleReader({
         if (isMermaid) {
           return <>{children}</>;
         }
-        return <pre className="sd-code-block">{children}</pre>;
+        const langClass = classList.find((cls) => String(cls).startsWith('language-'));
+        return (
+          <CodeBlock
+            language={langClass ? String(langClass).replace('language-', '') : ''}
+            code={firstChild?.children?.map((child) => child.value || '').join('') || ''}
+          />
+        );
       },
       code({ className, children, ...props }) {
         if (/language-mermaid/.test(className || '')) {
@@ -255,6 +272,13 @@ export default function ModuleReader({
             {children}
           </code>
         );
+      },
+      p({ node, children }) {
+        const first = node?.children?.[0];
+        const label = first?.tagName === 'strong' ? first.children?.[0]?.value : '';
+        const tone =
+          label === 'Wrong idea:' ? 'sd-idea is-wrong' : label === 'Correct idea:' ? 'sd-idea is-right' : undefined;
+        return <p className={tone}>{children}</p>;
       },
       table({ children }) {
         return (
@@ -303,10 +327,14 @@ export default function ModuleReader({
         </div>
       ) : (
         <>
-          <div className="sd-markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-              {bodyMarkdown}
-            </ReactMarkdown>
+          <div className="sd-lesson-stack">
+            {sections.map((section, idx) => (
+              <LessonSection
+                key={`${slug}-${idx}`}
+                section={section}
+                components={markdownComponents}
+              />
+            ))}
           </div>
 
           {/* Quick Check Section with tap-to-reveal answers */}
@@ -361,6 +389,14 @@ export default function ModuleReader({
               </div>
             </section>
           )}
+
+          {closingSections.map((section, idx) => (
+            <LessonSection
+              key={`${slug}-closing-${idx}`}
+              section={section}
+              components={markdownComponents}
+            />
+          ))}
 
           {/* Personal Note Box (Auto-saves per user & slug in localStorage) */}
           <section className="sd-notes-section" aria-label="Module personal notes">

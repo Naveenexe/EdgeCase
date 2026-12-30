@@ -491,7 +491,7 @@
   }
 
   .sd-reader-card {
-    padding: 18px !important;
+    padding: 14px !important;
     min-height: 320px;
   }
 
@@ -563,39 +563,59 @@
   gap: 14px;
 }
 
-.sd-markdown {
+/* Each "## " section is a card, the same look as the Notes preview */
+.sd-lesson-stack {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
+  min-width: 0;
+}
+
+.sd-lesson-section .nv-section-header {
+  padding: 12px 20px;
+}
+
+.sd-lesson-section .nv-section-title {
+  font-size: 1.15rem;
+}
+
+.sd-lesson-section .nv-section-body {
+  padding: 20px;
+}
+
+.sd-markdown {
+  --sd-line: 70ch;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   min-width: 0;
   max-width: 100%;
   color: var(--text-color);
-  font-size: var(--text-base);
-  line-height: 1.68;
+  font-size: 1.05rem;
+  line-height: 1.72;
   overflow-wrap: break-word;
 }
 
-.sd-markdown h2 {
-  font-size: var(--text-lg);
-  font-weight: 800;
-  color: var(--text-color);
-  margin: 14px 0 2px 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--glass-border);
-  letter-spacing: -0.01em;
-}
-
-.sd-markdown > h2:first-child {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: none;
+/* Text stays at a comfortable line length; tables, code and diagrams use the full width */
+.sd-markdown > p,
+.sd-markdown > ul,
+.sd-markdown > ol,
+.sd-markdown > blockquote {
+  max-width: var(--sd-line);
 }
 
 .sd-markdown h3 {
-  font-size: var(--text-base);
-  font-weight: 700;
+  font-size: 1.1rem;
+  font-weight: 800;
+  line-height: 1.35;
   color: var(--text-color);
-  margin: 10px 0 2px 0;
+  margin: 0;
+}
+
+.sd-markdown > h3:not(:first-child) {
+  margin-top: 10px;
+  padding-top: 20px;
+  border-top: 1px solid var(--progress-track);
 }
 
 .sd-markdown p {
@@ -605,14 +625,19 @@
 .sd-markdown ul,
 .sd-markdown ol {
   margin: 0;
-  padding-left: 1.35rem;
+  padding-left: 1.5rem;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 9px;
 }
 
 .sd-markdown li {
-  line-height: 1.6;
+  line-height: 1.65;
+}
+
+.sd-markdown li::marker {
+  color: var(--accent);
+  font-weight: 700;
 }
 
 .sd-markdown strong {
@@ -621,12 +646,41 @@
 }
 
 .sd-markdown blockquote {
-  margin: 4px 0;
-  padding: 10px 14px;
-  border-left: 3px solid var(--accent);
-  background: var(--glass-surface);
+  margin: 0;
+  padding: 14px 18px;
+  border-left: 4px solid var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 38%, transparent);
   border-radius: 0 var(--radius-input) var(--radius-input) 0;
-  color: var(--text-muted);
+  color: var(--text-color);
+}
+
+/* "Wrong idea" and "Correct idea" in the Confusion trap section */
+.sd-markdown .sd-idea {
+  padding: 11px 16px;
+  border-radius: var(--radius-input);
+}
+
+.sd-markdown .sd-idea.is-wrong {
+  background: color-mix(in srgb, var(--hard-pill-bg) 45%, transparent);
+}
+
+.sd-markdown .sd-idea.is-right {
+  background: color-mix(in srgb, var(--easy-pill-bg) 50%, transparent);
+}
+
+.sd-markdown .sd-idea,
+.sd-markdown .sd-idea strong {
+  color: var(--text-color);
+}
+
+@media (max-width: 767.98px) {
+  .sd-lesson-section .nv-section-header {
+    padding: 11px 14px;
+  }
+
+  .sd-lesson-section .nv-section-body {
+    padding: 16px 14px;
+  }
 }
 
 .sd-inline-code {
@@ -640,41 +694,28 @@
   word-break: break-word;
 }
 
-.sd-code-block {
-  background: var(--code-bg);
-  color: var(--code-text);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: var(--radius-inner);
-  padding: 14px 16px;
-  font-family: var(--font-code);
-  font-size: var(--text-sm);
-  line-height: 1.55;
-  overflow-x: auto;
-  max-width: 100%;
-  box-sizing: border-box;
-  margin: 4px 0;
-}
-
 .sd-table-wrap {
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
   border-radius: var(--radius-inner);
-  border: 1px solid var(--glass-border);
+  border: 1px solid var(--progress-track);
   background: var(--glass-surface);
 }
 
 .sd-table-wrap table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
+  line-height: 1.55;
 }
 
 .sd-table-wrap th,
 .sd-table-wrap td {
-  padding: 10px 12px;
+  padding: 11px 14px;
   text-align: left;
-  border-bottom: 1px solid var(--glass-border);
+  vertical-align: top;
+  border-bottom: 1px solid var(--progress-track);
 }
 
 .sd-table-wrap th {
